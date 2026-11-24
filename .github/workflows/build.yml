@@ -2,7 +2,7 @@ name: NineBotTrace iPhone build and core tests
 on:
   push:
     branches: [main, 'trace/**']
-    paths: ['App/**','Core/**','Tests/**','Tools/**','Package.swift','NineBotTrace.xcodeproj/**','.github/workflows/**']
+    paths: ['App/**','Core/**','ArchiveReader/**','Tests/**','Tools/**','Package.swift','NineBotTrace.xcodeproj/**','.github/workflows/**']
   workflow_dispatch:
 permissions:
   contents: read

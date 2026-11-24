@@ -6,6 +6,7 @@ import CoreLocation
 import Network
 import NetworkExtension
 import CryptoKit
+import GameController
 
 struct Candidate: Identifiable {
     let id: UUID
@@ -17,6 +18,8 @@ private struct LocalSession: Codable { let report: Report; let wallStart: Double
 final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegate, CLLocationManagerDelegate {
     @Published private(set) var candidates:[Candidate]=[]
     @Published var selected:UUID?
+    @Published var observeStandardController=false
+    @Published private(set) var controllerStatus="未开启标准控制器观察"
     @Published private(set) var discovering=false
     @Published private(set) var recording=false
     @Published private(set) var status="请停车后开始，只读观测"
@@ -49,6 +52,7 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
     private var pending:(rssi:Int,uuids:[String],man:Int,service:Int,connectable:Bool?)?
     private var reports=0, changes=0
     private var markerUntil=0.0
+    private var controllerButtons:[GCControllerButtonInput]=[]
     private var now:Double { ProcessInfo.processInfo.systemUptime }
     private static var directory:URL {
         FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("NineBotTrace",isDirectory:true)
@@ -121,9 +125,9 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
         guard recording,peripheral.identifier==target else { return }
         let manufacturer=data[CBAdvertisementDataManufacturerDataKey] as? Data ?? Data()
         let serviceData=data[CBAdvertisementDataServiceDataKey] as? [CBUUID:Data] ?? [:]
-        let uuids=((data[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? [])+
-                   (data[CBAdvertisementDataOverflowServiceUUIDsKey] as? [CBUUID] ?? [])+
-                   Array(serviceData.keys)).map(\.uuidString).sorted()
+        let advertised = data[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
+        let overflow = data[CBAdvertisementDataOverflowServiceUUIDsKey] as? [CBUUID] ?? []
+        let uuids = (advertised + overflow + Array(serviceData.keys)).map(\.uuidString).sorted()
         // Digest exists only in RAM for detecting changes. Never exported.
         var h=SHA256(); h.update(data:manufacturer)
         for u in uuids { h.update(data:Data(u.utf8)) }
@@ -153,6 +157,7 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
             if central==nil { central=CBCentralManager(delegate:self,queue:.main) }
             else { configureRadio() }
         }
+        observeControllerIfRequested()
         let session=ticket, monitor=NWPathMonitor(); self.monitor=monitor
         monitor.pathUpdateHandler={ [weak self] p in
             let kind:Path
@@ -220,11 +225,34 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
         guard recording,now>=markerUntil else { return }
         markerUntil=now+5
         record(.marker) { $0.marker=marker }
-        status="标记「"+marker.title+"」，请在5秒内按对应显示/媒体键一次"
+        status="标记「"+marker.title+"」；5秒观测窗已开始"
     }
-    func key(_ key:Key) {
+    private func observeControllerIfRequested() {
+        controllerStatus="未开启标准控制器观察"
+        guard observeStandardController else { return }
+        let controllers=GCController.controllers()
+        guard controllers.count==1,let gamepad=controllers.first?.extendedGamepad else {
+            controllerStatus="没有唯一的已连接标准扩展控制器；不主动发现或连接"
+            return
+        }
+        let inputs:[(GCControllerButtonInput,Key)]=[(gamepad.dpad.up,.up),(gamepad.dpad.down,.down),
+            (gamepad.dpad.left,.left),(gamepad.dpad.right,.right),(gamepad.buttonA,.enter),(gamepad.buttonB,.escape)]
+        let session=ticket
+        for (button,key) in inputs {
+            controllerButtons.append(button)
+            button.pressedChangedHandler={ [weak self] _,_,pressed in
+                guard pressed else { return }
+                DispatchQueue.main.async {
+                    guard let self,self.recording,self.ticket==session else { return }
+                    self.key(key,origin:.standardController)
+                }
+            }
+        }
+        controllerStatus="仅观察系统交付给本App的标准控制器输入，车辆身份未核实"
+    }
+    func key(_ key:Key,origin:KeyOrigin = .focusedKeyboard) {
         guard recording else { return }; keyCount+=1
-        record(.key) { $0.key=key }
+        record(.key) { $0.key=key; $0.keyOrigin=origin }
     }
     func stop(_ reason:Stop = .user) {
         guard recording else { return }
@@ -232,7 +260,17 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
         timer?.invalidate(); timer=nil
         monitor?.cancel(); monitor=nil
         central?.stopScan()
-        if var r=recorder { report=r.finish(reason,now:now) }
+        for button in controllerButtons { button.pressedChangedHandler=nil }
+        controllerButtons=[]
+        if var r=recorder {
+            let t=now
+            if let p=pending,reports>0,r.limit(t)==nil {
+                let ad=Advertisement(rssi:p.rssi,uuids:p.uuids,manufacturerLength:p.man,
+                    serviceDataLength:p.service,reports:reports,changes:changes,connectable:p.connectable)
+                _=r.add(Event(ms:r.ms(t),kind:.advertisement,advertisement:ad),now:t)
+            }
+            report=r.finish(reason,now:t)
+        }
         recorder=nil; target=nil; fingerprint=nil; pending=nil; identity=nil
         candidates=[]; selected=nil; links=[]
         status="已结束，仅保留脱敏事件"; persist()
@@ -256,9 +294,7 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             let result:Result<[PacketLogger.Link],Error>
             do {
-                let handle=try FileHandle(forReadingFrom:url); defer { try? handle.close() }
-                let data=try handle.read(upToCount:PacketLogger.maxBytes+1) ?? Data()
-                result = .success(try PacketLogger.parse(data,wallStart:anchor,durationMs:duration))
+                result = .success(try ArchiveImport.read(url,wallStart:anchor,durationMs:duration))
             } catch { result = .failure(error) }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }; self.importing=false
@@ -267,7 +303,7 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
                 case .success(let candidates):
                     self.links=candidates
                     self.status=candidates.isEmpty ? "时间窗内没有可解析的完整ATT数据；不代表没有蓝牙通信" : "请选择属于自己车辆的匿名链路；工具不能自动确认对应车型"
-                case .failure: self.status="导入失败：仅支持不超过32MB、时间窗匹配的PacketLogger文件"
+                case .failure: self.status="导入失败：文件格式、大小、解压预算或系统日志不受支持。不会导出未完整解析的数据。"
                 }
             }
         }

@@ -52,6 +52,8 @@ struct TraceView:View {
                             }.foregroundStyle(.primary)
                         }
                         Text("只在本机显示发现名单。请选择自己的车；同名不等于同一车辆。未选择时只记录网络与本App按键。").font(.caption).foregroundStyle(.secondary)
+                        Toggle("可选：观察唯一已连接的标准控制器",isOn:$trace.observeStandardController)
+                        Text("仅当车辆确为该控制器时开启。不会搜索或连接手柄，也不抢占音乐控制。").font(.caption).foregroundStyle(.secondary)
                         Button("开始180秒观测") { trace.start(); focus=true }
                             .buttonStyle(.borderedProminent).disabled(!parked || trace.importing)
                     }
@@ -59,6 +61,7 @@ struct TraceView:View {
                     Section("2 · 记录") {
                         Text("\(trace.seconds) 秒 · \(trace.count) 事件 · \(trace.advCount) 广播 · \(trace.keyCount) 标准键")
                         Text("Wi-Fi："+trace.wifiStatus).font(.caption)
+                        Text(trace.controllerStatus).font(.caption)
                         Text("点击标记，然后5秒内按对应原车显示键。标记不是检测结果。").font(.caption)
                         LazyVGrid(columns:[GridItem(.adaptive(minimum:90))],spacing:8) {
                             ForEach(Marker.allCases,id:\.self) { marker in
@@ -82,8 +85,8 @@ struct TraceView:View {
                     Section("3 · 系统日志证据（可选）") {
                         Link("Apple 官方 Bluetooth 诊断配置",destination:URL(string:"https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios")!)
                         Button("建立3分钟官方App操作时间窗") { systemConfirm=true }.disabled(!parked || trace.importing)
-                        Text("先按Apple说明启用日志。时间窗只记本地时间基准，可切换官方App；不启动后台监听。之后从系统归档提取 .pklg。").font(.caption)
-                        Button(trace.importing ? "分析中…":"导入本地 .pklg（只读元数据）") { importer=true }
+                        Text("先按Apple说明启用日志。时间窗只记本地时间基准，可切换官方App；不启动后台监听。之后从Files导入系统 .tar.gz 或 .pklg；工具在本机有界读取，不保存原始文件。").font(.caption)
+                        Button(trace.importing ? "分析中…":"导入 .pklg / 系统 .tar.gz（元数据）") { importer=true }
                             .disabled(trace.report==nil || trace.importing)
                         ForEach(trace.links) { link in
                             Button("匿名链路 \(link.id)：\(link.events.count) 条ATT事件") {

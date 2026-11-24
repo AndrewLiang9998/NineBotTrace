@@ -35,6 +35,7 @@ enum Marker: String, Codable, CaseIterable {
         }
     }
 }
+enum KeyOrigin: String, Codable { case focusedKeyboard, standardController }
 enum Key: String, Codable { case up, down, left, right, enter, escape, space }
 enum Stop: String, Codable { case user, duration, eventLimit, background, systemWindow }
 struct Advertisement: Codable, Equatable {
@@ -69,6 +70,7 @@ struct Event: Codable {
     var radio: Radio? = nil
     var marker: Marker? = nil
     var key: Key? = nil
+    var keyOrigin: KeyOrigin? = nil
 }
 enum Direction: String, Codable { case phoneToPeer, peerToPhone }
 enum ATTKind: String, Codable { case read, write, notify, indicate, confirm, response, other }
@@ -97,7 +99,7 @@ struct Report: Codable {
     var coverage: [String] {
         ["BLE: selected advertising device only; no GATT connection",
          "Wi-Fi: path/category/identity change only",
-         "Keys: allowlisted focused-app hardware events only",
+         "Keys: allowlisted focused-app hardware keyboard or explicitly enabled existing controller events; no vehicle identity proof",
          "Markers: operator annotations, not button detection",
          "HCI: optional imported selected ACL/ATT metadata; no payload or verified peer identity",
          "No global cross-app capture or vehicle control"]
