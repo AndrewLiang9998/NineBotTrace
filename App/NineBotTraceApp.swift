@@ -77,7 +77,7 @@ struct DiagnosticPage:View {
     }
     var body:some View {
         Group { if guided { GuidedTrace(trace:trace) } else { TraceView(trace:trace) } }
-            .navigationBarBackButtonHidden(trace.busy || trace.saveFailed)
+            .navigationBarBackButtonHidden(trace.busy)
             .onChange(of:phase) { _,new in
                 if new == .background { trace.background() }
                 else if new == .active { trace.foreground() }
@@ -121,6 +121,9 @@ struct GuidedTrace:View {
             else {preparation}
         }
         .navigationTitle(projection ? "投屏测试":"按键测试").navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if let lastButton {chosen=lastButton}
+        }
         .fileImporter(isPresented:$importer,allowedContentTypes:[.data]) { result in
             if case .success(let url)=result {
                 didUpload=false
@@ -185,8 +188,8 @@ struct GuidedTrace:View {
         if marks.count<=1 && wait>0 {Text("保持静止，不按任何键。").font(.title3.bold())}
         Picker("要测试的按钮",selection:$chosen){
             ForEach(trace.purpose.markers.filter{$0 != .baseline},id:\.self){m in Text(m.title).tag(m)}
-        }.disabled(wait>0 || (lastButton != nil && tries(lastButton!)<3 && tries(chosen)==0))
-        let active=lastButton != nil && tries(lastButton!)<3 ? lastButton!:chosen
+        }.disabled(wait>0)
+        let active=chosen
         if wait>0 && marks.count>1 {
             Text("请现在短按一次车上的「\(lastButton?.title ?? chosen.title)」；然后不要再按。").font(.title3.bold())
         } else {
@@ -198,7 +201,7 @@ struct GuidedTrace:View {
                 Text("这个键已测完，选择下一个按钮，或结束测试。")
             }
         }
-        Text("每次按手机上的准备按钮后，10秒内只短按一次对应车键；软件自动记录时序。").font(.caption)
+        Text("每次按手机上的准备按钮后，10秒内只短按一次对应车键。同一个键尽量测试满3次；没有的键直接跳过。").font(.caption)
     }
     @ViewBuilder private var completed:some View {
         Section("3 · 把本次记录发给我们") {
@@ -287,6 +290,7 @@ struct TraceView:View {
             Section {
                 Text(trace.method.title).font(.headline)
                 Text(trace.status).font(.callout)
+                if trace.saveFailed {Button("重新保存"){trace.retrySave()}.buttonStyle(.borderedProminent)}
                 if !legacy {
                     Toggle("我已停车，只测试显示与媒体",isOn:$parked).disabled(trace.recording || trace.systemReferenceOpen)
                     Text("只读观测；不发送车辆命令。出现导航异常立即停止。").font(.caption).foregroundStyle(.secondary)

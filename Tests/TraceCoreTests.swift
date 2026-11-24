@@ -139,8 +139,8 @@ final class TraceCoreTests:XCTestCase {
             var out=r;out.candidateSummaries=summary
             let encoded=String(decoding:try out.json(),as:UTF8.self)
             XCTAssertFalse(encoded.contains("attributeAlias"))
-            XCTAssertFalse(encoded.contains("1234"))
-            XCTAssertFalse(encoded.contains("4567"))
+            XCTAssertFalse(encoded.contains("\"linkAlias\""))
+            XCTAssertFalse(encoded.contains("\"valueBytes\""))
             XCTAssertNil(out.hci)
         }
     }

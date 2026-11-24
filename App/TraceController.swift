@@ -113,7 +113,7 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
         return max(0,Int(ceil(Double(previous+gap)/1000-elapsed)))
     }
     var canFinishGuided:Bool {
-        systemReferenceOpen && !saveFailed
+        systemReferenceOpen
     }
     func retrySave() {persist()}
 
@@ -443,7 +443,7 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
             try directory.setResourceValues(values)
             try JSONEncoder().encode(LocalSession(report:report,wallStart:wallStart,systemOpen:systemReferenceOpen,uptimeStart:uptimeStart)).write(to:savedURL,options:[.atomic,.completeFileProtection])
             refreshExport()
-        } catch {saveFailed=true;status="本机保存失败，请点击重新保存，不要退出或开始新测试。"}
+        } catch {saveFailed=true;status="本机保存失败，请先结束测试或点击重新保存；退出前请确认保存成功。"}
     }
     private func refreshExport() {
         exportURL=nil
