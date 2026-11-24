@@ -12,11 +12,16 @@ struct CaptureGuide:View {
     @State private var exporting=false
     @State private var uploading=false
     @State private var rawUploading=false
+    @State private var uploadSettings=false
     @State private var stopConfirm=false
     var body:some View {
         List {
             Section {
                 Text("MMAX2 三步采集").font(.title2.bold())
+                Text("① 第一次先准备系统日志和上传配置\n② 选认证、启动或保活，跟着按钮操作\n③ 选择这次系统日志，点上传")
+                Button("设置上传（只需一次）"){uploadSettings=true}.disabled(capture.running || capture.copying)
+                    .accessibilityIdentifier("capture.settings")
+                Link("第一次：打开 Apple 蓝牙日志设置说明",destination:URL(string:"https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios")!)
                 Text(capture.status).accessibilityIdentifier("capture.status")
                 if capture.failed{Button("重试保存 / 读取"){capture.retry()}}
                 Text("本页记录操作时间；真正的蓝牙日志由 Apple 系统记录。导入后可直接用手机上传完整蓝牙日志到你的私有 GitHub，本机保留原件。")
@@ -52,6 +57,7 @@ struct CaptureGuide:View {
         .sheet(isPresented:$rawUploading){
             if let session=capture.session,let folder=capture.folder{RawUploadView(session:session,folder:folder)}
         }
+        .sheet(isPresented:$uploadSettings){UploadCredentialSetupView()}
         .confirmationDialog("提前结束并保留已有操作时间？",isPresented:$stopConfirm,titleVisibility:.visible){
             Button("结束并保留记录",role:.destructive){capture.mark(.interrupted)}
             Button("继续采集",role:.cancel){}
@@ -109,13 +115,14 @@ struct CaptureGuide:View {
         Section("本轮已保存 · "+s.kind.title) {
             Text(s.marks.last!.action.title).accessibilityIdentifier("capture.result")
             if !s.clockValid{Text("手机时间变化或重启使时间关联失效；原始文件仍可保留，但需重新采集用于精确对照。").foregroundStyle(.orange)}
-            Text("下一步：按 Apple Bluetooth Instructions 生成本次 sysdiagnose，存到‘文件’，然后选择原始文件。也可选择 Mac 取得并传回的 .pklg。")
-            Button(capture.copying ? "正在复制原件…":"保留原始日志到本机"){importing=true}
+            Text("接下来：生成这次系统日志 → 保存到「文件」→ 选择它 → 上传。下面有详细找文件步骤。")
+            Button(capture.copying ? "正在保存，请稍等…":"第1步：选择这次系统日志"){importing=true}
                 .disabled(capture.copying || capture.failed).accessibilityIdentifier("capture.import")
             Text("已保留完整原件 \(s.rawFiles.count) 份").accessibilityIdentifier("capture.rawCount")
-            Button("上传完整蓝牙日志＋时间线到私有 GitHub"){rawUploading=true}
+            Button("第2步：上传这次完整日志"){rawUploading=true}
                 .disabled(capture.copying || capture.failed || s.rawFiles.isEmpty)
                 .accessibilityIdentifier("capture.rawUpload")
+            DisclosureGroup("其他方式（平时不用）") {
             Button("导出本次文件夹供 Mac 分析"){exporting=true}
                 .disabled(capture.copying || capture.failed).accessibilityIdentifier("capture.export")
             if s.rawFiles.isEmpty{Text("目前只有操作时间线；没有原始通信。可先导出时间线，在 Mac 上与原始日志放在一起。").font(.caption)}
@@ -126,6 +133,7 @@ struct CaptureGuide:View {
             if let report=s.uploadReport(),s.uploadReceipt?.matches(report)==true {Text("这份摘要已上传成功").foregroundStyle(.green)}
             Text("完整日志和摘要都支持蜂窝数据、普通 Wi-Fi。采集结束后若车机热点不能上网，先断开该热点；在系统设置允许 NineBotTrace 使用蜂窝数据。需要分析协议时请选择上方完整日志上传。")
                 .font(.caption)
+            }.accessibilityIdentifier("capture.more")
             DisclosureGroup("查看操作时间与原件摘要") {
                 ForEach(Array(s.marks.enumerated()),id:\.offset){_,mark in Text("\(mark.elapsedMs/1000)s · \(mark.action.title)")}
                 ForEach(s.rawFiles,id:\.filename){raw in Text("\(raw.filename)\n\(raw.bytes) bytes\nSHA-256 \(raw.sha256)").font(.caption).textSelection(.enabled)}
@@ -135,8 +143,11 @@ struct CaptureGuide:View {
     private var help:some View {
         Section("第一次设置与日志导出") {
             Link("Apple 官方蓝牙日志 Profile / Instructions",destination:URL(string:"https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios")!)
-            Text("找到 Bluetooth for iOS/iPadOS，按对应 Instructions 安装 Profile、重启或开始记录。开发者模式不能代替日志配置。记录可能有有效期，测试前确认。")
-            Text("做完一轮立即按官方 Instructions 生成 sysdiagnose。等待生成后，在设置 → 隐私与安全性 → 分析与改进 → 分析数据里找对应时间的新文件，分享并存储到‘我的 iPhone’。具体位置以该系统说明为准。")
+            Text("第一次：打开上面的 Apple 页面，找到「Bluetooth for iOS/iPadOS」。下载 Profile（日志配置文件），到 iPhone「设置」按提示安装。是否需要重启、如何开始记录，以旁边 Instructions 为准。")
+            Text("每轮做完：同时短按音量加、音量减、侧边键，然后松开，触发系统日志。Apple 的说明为约0.25秒；不要持续长按，若出现关机或紧急呼叫界面就松开取消。成功时通常会短震一次。以当前 Bluetooth Instructions 为准。")
+            Text("等约10分钟，再打开「设置」→「隐私与安全性」→「分析与改进」→「分析数据」，找刚才时间、名字以 sysdiagnose 开头的文件。没有就再等几分钟；不要选其他日期的旧文件。")
+            Link("查看 Apple 的系统日志按键说明",destination:URL(string:"https://podcasters.apple.com/assets/iOS-sysdiagnose-logging-instructions.pdf")!)
+            Text("打开那个文件 → 点分享 →「存储到文件」→ 选「我的 iPhone」。回到这里，点「第1步：选择这次系统日志」，选刚才保存的文件。保存完成后点「第2步：上传这次完整日志」。")
             Text("每轮单独导出，建议认证、启动各重复2次，保活连续5分钟。认证轮不解绑、不删配对；保活轮不划掉九号出行。操作全程停车。")
             Text("保存的是完整原件副本，不会因解析器暂不支持而丢弃字节。系统可能省略通信或仍含应用层密文；采集成功不等于已经解出认证或保活指令。")
             Text("原件保存在 App 本机空间并排除系统备份；卸载 App 会丢失。导出副本需自行保管。超大文件可直接留 Mac，只导出本轮时间线。")

@@ -42,7 +42,7 @@ final class RawCaptureTests:XCTestCase {
     }
     func testSelectiveTarExtractionNeverUsesArchivePaths()throws {
         let raw=Data([0,255,1,2,3])
-        let tar=member("../../private.txt",Data("NOT_FOR_UPLOAD".utf8))+
+        let tar=member("../../private.txt",Data("NOT_FOR_UPLOAD".utf8)) +
             member("../../escape.pklg",raw)+member("link.pklg",Data(),type:50)+Data(repeating:0,count:1024)
         let (bundle,_,_)=try prepare(tar,suffix:"tar")
         XCTAssertEqual(try restored(bundle),raw)

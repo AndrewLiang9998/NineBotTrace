@@ -44,6 +44,7 @@ final class GuidedFlowTests:XCTestCase {
         XCTAssertTrue(count.label.contains("0"),"No system log has been imported")
         let rawUpload=app.buttons["capture.rawUpload"];visible(rawUpload,in:app)
         XCTAssertFalse(rawUpload.isEnabled,"No original logs means no raw upload")
+        let more=app.buttons["capture.more"];visible(more,in:app);more.tap()
         let export=app.buttons["capture.export"];visible(export,in:app);XCTAssertTrue(export.isEnabled)
         let upload=app.buttons["capture.upload"];visible(upload,in:app);upload.tap()
         let send=app.buttons["upload.send"];visible(send,in:app)

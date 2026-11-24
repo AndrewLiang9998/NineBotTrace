@@ -2,6 +2,33 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+struct UploadCredentialSetupView:View {
+    @State private var importing=false
+    @State private var status=PersonalUploadCredential.value.isEmpty ? "还没有设置上传":"已经设置好了，以后会自动使用"
+    @Environment(\.dismiss) private var dismiss
+    var body:some View {
+        NavigationStack {
+            List {
+                Section("只需设置一次") {
+                    Text(status).accessibilityIdentifier("setup.status")
+                    Text("先把提供给你的 NineBotTrace-Upload-Setup.plist 保存到 iPhone 的「文件」。点下面的按钮选择它，不用输入长串字符。")
+                    Button("选择上传配置文件"){importing=true}.accessibilityIdentifier("setup.import")
+                    Text("设置好后，每轮采集直接点上传。配置保存在这台手机的钥匙串里，不会混进车辆日志。").font(.caption)
+                }
+                Section("如果以后上传失败") {
+                    Text("先确认手机能上网。如果提示凭据过期，再用新配置重新设置一次。这个文件包含你的私人上传权限，请只在自己设备上保管。")
+                }
+            }
+            .navigationTitle("设置上传")
+            .toolbar{ToolbarItem(placement:.confirmationAction){Button("完成"){dismiss()}}}
+            .fileImporter(isPresented:$importing,allowedContentTypes:[.data]){result in
+                do {_ = try PersonalUploadCredential.importFile(try result.get());status="设置成功，以后上传不用再输入。"}
+                catch {status="没有设置成功。请保持手机解锁，选择提供给你的上传配置文件，再试一次。"}
+            }
+        }
+    }
+}
+
 @MainActor final class RawUploadModel:ObservableObject {
     @Published var bundle:PreparedRawCapture?
     @Published var status="准备上传完整蓝牙日志"
@@ -13,7 +40,7 @@ import UniformTypeIdentifiers
     private let cooldownKey="rawUpload.retryAfter"
     func prepare(_ session:CaptureSession,folder:URL) {
         guard !busy else{return}
-        busy=true;status="正在核验原件并在手机提取蓝牙日志…";UIApplication.shared.isIdleTimerDisabled=true
+        busy=true;status="正在整理这次日志，请稍等…";UIApplication.shared.isIdleTimerDisabled=true
         let job=Task.detached(priority:.userInitiated){try RawCaptureBuilder.prepare(session:session,folder:folder)}
         preparation=job
         work=Task {
@@ -22,7 +49,8 @@ import UniformTypeIdentifiers
                 let result=try await job.value;try Task.checkCancellation()
                 bundle=result
                 let m=try result.manifest
-                status="已准备 \(m.files.count) 份完整蓝牙日志，\(m.files.reduce(Int64(0)){$0+$1.bytes}) 字节。原件仍保留本机。"
+                let size=ByteCountFormatter.string(fromByteCount:m.files.reduce(Int64(0)){$0+$1.bytes},countStyle:.file)
+                status="整理好了：\(m.files.count) 份蓝牙日志，共 \(size)。手机里也保留了一份。"
                 let receipt=result.folder.appendingPathComponent("uploaded.json")
                 if FileManager.default.fileExists(atPath:receipt.path) {
                     status += " 此准备包已有本地上传回执。"
@@ -43,7 +71,7 @@ import UniformTypeIdentifiers
                 let result=try await RawUploadTransaction.run(bundle,token:token,progress:{done,total in
                     await MainActor.run {
                         self.fraction=Double(done)/Double(total)
-                        self.status="已核验 \(done)/\(total) 个上传项目。中断后点击继续即可。"
+                        self.status="正在上传，已完成 \(Int(self.fraction*100))%。中断后可以继续。"
                     }
                 },transport:{request in
                     let (data,response)=try await network.data(for:request)
@@ -72,7 +100,7 @@ import UniformTypeIdentifiers
         if error is URLError{return "网络中断或不可达。请断开无互联网的车机热点，确认允许蜂窝网络，然后继续上传。"}
         if let e=error as? UploadTransaction.Failure {
             switch e {
-            case .token:return "请输入仅授权 NineBotTrace 仓库的 fine-grained token。"
+            case .token:return "请先点「上传设置」，导入提供给你的配置文件。"
             case .identity:return "目标不是预期的私有 NineBotTrace 仓库；未上传原始日志。"
             default:break
             }
@@ -85,45 +113,31 @@ struct RawUploadView:View {
     let folder:URL
     @StateObject private var model=RawUploadModel()
     @State private var token=PersonalUploadCredential.value
-    @State private var consent=false
-    @State private var importingCredential=false
+    @State private var settings=false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     var body:some View {
         NavigationStack {
             List {
-                Section("完整蓝牙数据 → 私有 GitHub") {
+                Section("上传这次采集") {
                     Text(model.status).accessibilityIdentifier("raw.status")
-                    Text("目标：AndrewLiang9998/NineBotTrace")
-                    Text("上传完整 .pklg 原始字节、车型/版本、绝对时间及操作标记。蓝牙日志可能包含设备标识、认证材料和其他设备的蓝牙通信，请只在自己的私有仓库保管。完整 sysdiagnose 的其他文件不会上传。")
-                    Text("这会使用手机流量。Base64 编码及请求封装有额外流量开销；请保持此页前台，切后台会暂停。")
+                    Text("发到你的私有 NineBotTrace 仓库，供分析认证、启动和保活。上传的是完整蓝牙日志和本轮操作记录，可能包含设备与认证信息；手机原件会保留。")
+                    Text("请让手机能上网，并保持这个页面打开。支持手机流量；如果还连着车辆热点，请先断开热点。")
                 }
                 Section {
                     if model.bundle == nil {
-                        Button("在手机提取并核验蓝牙日志"){model.prepare(session,folder:folder)}
+                        Button("重新整理日志"){model.prepare(session,folder:folder)}
                             .disabled(model.busy).accessibilityIdentifier("raw.prepare")
                     }
-                    if let bundle=model.bundle,let m=try? bundle.manifest {
-                        ForEach(m.files,id:\.name){f in Text("\(f.name) · \(f.bytes) 字节\nSHA-256 \(f.sha256)").font(.caption).textSelection(.enabled)}
-                        Text("目录指纹：\(bundle.digest)").font(.caption).textSelection(.enabled)
-                    }
                     if !PersonalUploadCredential.value.isEmpty {
-                        Text("本机钥匙串已有上传凭据，无需再次输入。")
+                        Text("上传已设置好，无需输入。")
                     }
-                    Button("首次导入上传配置（只需一次）"){importingCredential=true}
-                        .disabled(model.busy).accessibilityIdentifier("raw.importCredential")
-                    DisclosureGroup("更换上传凭据（仅失效时需要）") {
-                        SecureField("GitHub fine-grained token",text:$token)
-                            .textInputAutocapitalization(.never).autocorrectionDisabled().disabled(model.busy)
-                            .accessibilityIdentifier("raw.token")
-                    }
-                    Text("导入配置后凭据保存在本机钥匙串，以后自动使用；不进入源码、安装包或采集日志。手动替换的值会在成功上传后保存。").font(.caption)
-                    Button(consent ? "已确认上传本轮完整蓝牙数据":"确认将本轮完整蓝牙数据上传到上述私有仓库"){consent.toggle()}
-                        .disabled(model.busy).accessibilityIdentifier("raw.consent")
-                    Button("上传 / 继续上传"){
+                    Button(PersonalUploadCredential.value.isEmpty ? "先设置上传（只需一次）":"上传设置"){settings=true}
+                        .disabled(model.busy).accessibilityIdentifier("raw.settings")
+                    Button("上传到我的私有仓库 / 继续上传"){
                         let value=token.trimmingCharacters(in:.whitespacesAndNewlines)
                         model.upload(token:value)
-                    }.disabled(model.busy || model.bundle == nil || !consent || !UploadPolicy.validToken(token.trimmingCharacters(in:.whitespacesAndNewlines)))
+                    }.disabled(model.busy || model.bundle == nil || !UploadPolicy.validToken(token.trimmingCharacters(in:.whitespacesAndNewlines)))
                         .accessibilityIdentifier("raw.send")
                     if model.busy {
                         ProgressView(value:model.fraction)
@@ -131,12 +145,18 @@ struct RawUploadView:View {
                     }
                     if let link=model.link,let url=URL(string:link) {
                         Link("查看已上传的完整数据",destination:url)
-                        Text(link).font(.caption).textSelection(.enabled)
+                        Button("复制结果链接，发给分析者"){UIPasteboard.general.string=link;model.status="结果链接已复制。把链接发给分析者即可，手机里的日志仍保留。"}
                     }
                 }
                 Section("上传完成后") {
-                    Text("将成功页的目录链接发给分析者。仓库中的 manifest.json 与全部 .b64 分块可以逐字节还原 .pklg；分块不是摘要。无需先用 Mac 解包或转发。")
-                    Text("没有 manifest.json 的远端目录表示尚未完成。重试会核对并跳过相同分块，不覆盖不同内容。本机副本不自动删除；卸载 App 前请确认远端上传完整或另行导出。")
+                    Text("点「复制结果链接」并发给分析者，就可以直接分析，不用再通过 Mac 转文件。")
+                    Text("中断了就回来点继续，不用重新采集。手机里的原件不会自动删除；卸载 App 前请先确认上传成功。")
+                    DisclosureGroup("高级：文件校验信息") {
+                        if let bundle=model.bundle,let m=try? bundle.manifest {
+                            ForEach(m.files,id:\.name){f in Text("\(f.name) · \(f.bytes) 字节\nSHA-256 \(f.sha256)").font(.caption).textSelection(.enabled)}
+                            Text("清单：\(bundle.digest)").font(.caption).textSelection(.enabled)
+                        }
+                    }
                 }
             }
             .navigationTitle("上传原始蓝牙日志")
@@ -144,12 +164,8 @@ struct RawUploadView:View {
             .interactiveDismissDisabled(model.busy)
             .onChange(of:phase){_,value in if value == .background{model.background()}}
             .onDisappear{model.cancel();token=""}
-            .fileImporter(isPresented:$importingCredential,allowedContentTypes:[.data]){result in
-                do {
-                    let url=try result.get();token=try PersonalUploadCredential.importFile(url)
-                    model.status="上传凭据已保存到本机钥匙串，以后无需输入。上传时会核对私有仓库。"
-                } catch {model.status="配置未导入，请确认选择的是 NineBotTrace 上传配置，并保持手机解锁。"}
-            }
+            .sheet(isPresented:$settings,onDismiss:{token=PersonalUploadCredential.value}){UploadCredentialSetupView()}
+            .task{if model.bundle==nil{model.prepare(session,folder:folder)}}
         }
     }
 }
