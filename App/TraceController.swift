@@ -7,6 +7,7 @@ import Network
 import NetworkExtension
 import CryptoKit
 import GameController
+import Darwin
 
 struct Candidate: Identifiable {
     let id: UUID
@@ -18,6 +19,8 @@ private struct LocalSession: Codable {
     let report: Report; let wallStart: Double
     var systemOpen:Bool? = nil
     var uptimeStart:Double? = nil
+    var clockVersion:Int? = nil
+    var receipt:UploadReceipt? = nil
 }
 final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegate, CLLocationManagerDelegate {
     let purpose:TracePurpose
@@ -44,6 +47,8 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
     @Published private(set) var systemReferenceOpen=false
     @Published private(set) var archiveStatus="尚未导入系统日志"
     @Published private(set) var saveFailed=false
+    @Published private(set) var receipt:UploadReceipt?
+    var currentUploaded:Bool {report.map{receipt?.matches($0)==true} ?? false}
     private var parsedLogs=0, unsupportedLogs=0
     private var central:CBCentralManager?
     private var location:CLLocationManager?
@@ -68,7 +73,7 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
     private var reports=0, changes=0
     private var markerUntil=0.0
     private var controllerButtons:[GCControllerButtonInput]=[]
-    private var now:Double { ProcessInfo.processInfo.systemUptime }
+    private var now:Double { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW))/1_000_000_000 }
     private var directory:URL {
         let root=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("NineBotTrace",isDirectory:true)
         return purpose == .legacy ? root:root.appendingPathComponent(slot.storageComponent,isDirectory:true)
@@ -77,16 +82,31 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
     init(purpose:TracePurpose,method:Source) {
         self.purpose=purpose;self.method=method
         super.init()
-        if let data=try? Data(contentsOf:savedURL),data.count<=2_000_000,
-           let saved=try? JSONDecoder().decode(LocalSession.self,from:data),saved.report.schemaVersion==1,
-           purpose == .legacy || (saved.report.purpose==purpose && saved.report.source==method) {
-            report=saved.report;wallStart=saved.wallStart;uptimeStart=saved.uptimeStart
+        loadSaved()
+    }
+    private func loadSaved() {
+        guard report==nil else{return}
+        guard UIApplication.shared.isProtectedDataAvailable else {
+            saveFailed=true;status="请解锁手机，软件会重新读取已保存报告。";return
+        }
+        do {
+            let data=try Data(contentsOf:savedURL)
+            guard data.count<=2_000_000 else {throw CocoaError(.fileReadCorruptFile)}
+            let saved=try JSONDecoder().decode(LocalSession.self,from:data)
+            guard saved.report.schemaVersion==1,purpose == .legacy || (saved.report.purpose==purpose && saved.report.source==method) else {throw CocoaError(.fileReadCorruptFile)}
+            report=saved.report;wallStart=saved.wallStart;receipt=saved.receipt
+            uptimeStart=saved.clockVersion==2 ? saved.uptimeStart:nil
+            saveFailed=false
             systemReferenceOpen=purpose != .legacy && method == .systemWindow && saved.systemOpen == true
-            if systemReferenceOpen { tickSystem(); if systemReferenceOpen { armSystemTimer() } }
-            else { refreshExport() }
+            if systemReferenceOpen {tickSystem();if systemReferenceOpen{armSystemTimer()}}
+            else {status="已恢复本机报告";refreshExport()}
             if let e=report?.archiveEvidence {
                 archiveStatus="已保存：可解析 \(e.parsedLogs) 份 / 不支持 \(e.unsupportedLogs) 份 / 候选 \(e.candidateLinks) 条"
             }
+        } catch let e as CocoaError where e.code == .fileReadNoSuchFile || e.code == .fileNoSuchFile {
+            saveFailed=false;status="请停车后开始，只读观测"
+        } catch {
+            saveFailed=true;status="旧报告暂时无法读取，未覆盖任何文件。请重新读取；若持续失败请联系开发者。"
         }
     }
     deinit { timer?.invalidate();systemTimer?.invalidate();monitor?.cancel() }
@@ -105,7 +125,15 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
         systemSeconds=Int(min(180,delta))
         if delta>=180 { finishSystemWindow() }
     }
-    func foreground() { tickSystem(); if systemReferenceOpen && systemTimer==nil { armSystemTimer() } }
+    func foreground() {
+        if saveFailed && UIApplication.shared.isProtectedDataAvailable {retrySave()}
+        tickSystem();if systemReferenceOpen && systemTimer==nil {armSystemTimer()}
+    }
+    func protectedDataAvailable() {if saveFailed {retrySave()}}
+    func markUploaded(_ sent:Report) {
+        guard !busy,let report,UploadReceipt(sent).matches(report) else{return}
+        receipt=UploadReceipt(sent);status="报告已发送";persist()
+    }
     var nextMarkIn:Int {
         guard systemReferenceOpen,let report,let elapsed=systemElapsed() else {return 0}
         let previous=report.events.last?.ms ?? 0
@@ -115,7 +143,7 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
     var canFinishGuided:Bool {
         systemReferenceOpen
     }
-    func retrySave() {persist()}
+    func retrySave() {if report==nil{loadSaved()}else{persist()}}
 
     func leave() { stopDiscovery(); if recording { stop(.background) }; systemTimer?.invalidate();systemTimer=nil }
     var canImport:Bool { method == .systemWindow && report != nil && report?.stop != .clockChanged && !busy && purpose != .legacy }
@@ -202,7 +230,7 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
         target=candidates.contains(where:{$0.id==selected}) ? selected:nil
         ticket=UUID(); wallStart=Date().timeIntervalSince1970
         recorder=Recorder(start:now,selectedBLE:target != nil,purpose:purpose)
-        recording=true; report=nil; exportURL=nil; links=[]; archiveStatus="尚未导入系统日志"
+        recording=true;report=nil;receipt=nil;exportURL=nil;links=[];archiveStatus="尚未导入系统日志"
         seconds=0; count=0; advCount=0; keyCount=0
         reports=0; changes=0; pending=nil; fingerprint=nil
         sampled=false; identity=nil; path = .unavailable; wifi = .unavailable
@@ -338,10 +366,10 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
     func systemWindow() {
         guard purpose != .legacy,method == .systemWindow,!busy,!saveFailed else { return }
         stopDiscovery(); candidates=[];selected=nil;links=[];archiveStatus="尚未导入系统日志"
-        systemReferenceOpen=true;systemSeconds=0;exportURL=nil
+        systemReferenceOpen=true;systemSeconds=0;exportURL=nil;receipt=nil
         wallStart=Date().timeIntervalSince1970;uptimeStart=now
         report=Report(schemaVersion:1,sessionID:UUID(),source:.systemWindow,durationMs:180000,
-            selectedBLE:false,stop:.systemWindow,events:[Event(ms:0,kind:.marker,marker:.baseline)],purpose:purpose)
+            selectedBLE:false,stop:.systemWindow,events:[Event(ms:0,kind:.marker,marker:.baseline)],purpose:purpose,buttonTrials:purpose == .buttons ? []:nil)
         status="已记录基线时间；请保持静止10秒后标记操作。系统时间窗本身不抓包。"
         persist();armSystemTimer()
     }
@@ -353,8 +381,22 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
         guard report.events.count<36,report.events.last.map({ms-$0.ms>=gap}) ?? true else {
             status="请等待 \(gap/1000) 秒，避免标记窗口重叠";return
         }
-        report.events.append(Event(ms:ms,kind:.marker,marker:marker))
+        if purpose == .buttons {
+            guard report.beginTrial(marker,at:ms) else {
+                status="请先完成当前按键确认，或剩余时间不足；可以结束并另做一次测试。";return
+            }
+        } else {
+            guard report.permitsProjectionMarker(marker) else {status="请按当前步骤操作";return}
+            report.events.append(Event(ms:ms,kind:.marker,marker:marker))
+        }
         self.report=report;status="已记录人工标记「"+marker.title+"」；请按上方流程操作";persist()
+    }
+    func resolveButtonTrial(confirmed:Bool) {
+        guard systemReferenceOpen,!saveFailed,var report,let delta=systemElapsed(),delta<180 else{return}
+        guard report.decideTrial(confirmed:confirmed,at:Int(delta*1000)) else {
+            status="请等待10秒观察结束，再确认或重试。";return
+        }
+        self.report=report;status=confirmed ? "已记录你的按键确认（不是自动识别）":"本次不计入完成次数，可以重试";persist()
     }
     func finishSystemWindow() {
         guard systemReferenceOpen,var report,report.source == .systemWindow else { return }
@@ -368,6 +410,7 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
             report.stop = .clockChanged
             status="系统时间与单调时钟不一致，本次时间关联无效。保留标记供参考，但禁止导入关联；请重建。"
         }
+        report.interruptTrial(at:report.durationMs)
         report.revised();self.report=report;persist()
     }
     func loadPacketLogger(_ url:URL,includeCandidateSummaries:Bool = false) {
@@ -393,11 +436,11 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
                         report.candidateSummaries=includeCandidateSummaries ? CandidateAnalysis.summarize(report:current,links:parsed.links.map(\.selection)):nil
                         report.archiveEvidence=ArchiveEvidence(parsedLogs:parsed.parsed,unsupportedLogs:parsed.unsupported,
                             candidateLinks:parsed.links.count,retainedEvents:parsed.links.reduce(0){$0+$1.events.count},
-                            omittedEvents:parsed.links.reduce(0){$0+$1.omitted})
+                            omittedEvents:parsed.links.reduce(0){$0+$1.omitted},parserCoverage:parsed.coverage)
                         report.revised();self.report=report;self.persist()
                     }
                     self.archiveStatus="支持日志 \(parsed.parsed) 份；无法解析 \(parsed.unsupported) 份；匿名候选 \(parsed.links.count) 条。仅代表可观察范围。"
-                    self.status=parsed.links.isEmpty ? "时间窗内没有可解析的完整ATT数据；不代表没有蓝牙通信" : "请比较标记前后的候选事件，无法确定车辆身份时不要选择。"
+                    if !self.saveFailed {self.status=parsed.links.isEmpty ? "未找到可读事件，可以发送情况报告" : "本次日志已整理，可以发送脱敏报告。"}
                 case .failure(let error):
                     self.archiveStatus="这次导入失败；之前保存的报告仍保留。"
                     if let reason=error as? ArchiveImport.Failure {
@@ -430,18 +473,19 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
                 if FileManager.default.fileExists(atPath:old.path) {try FileManager.default.removeItem(at:old)}
             }
         } catch { status="删除未完全成功，请重试";return }
-        report=nil;exportURL=nil;links=[];wallStart=0;uptimeStart=nil;systemReferenceOpen=false
+        report=nil;receipt=nil;exportURL=nil;links=[];wallStart=0;uptimeStart=nil;systemReferenceOpen=false
         candidates=[];selected=nil;archiveStatus="尚未导入系统日志";status="当前诊断槽本机报告已清除"
     }
     private func persist() {
         guard let report else { return }
         exportURL=nil;saveFailed=false
+        guard UIApplication.shared.isProtectedDataAvailable else {saveFailed=true;status="手机已锁定，解锁后重新保存";return}
         do {
             try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
             var directory=self.directory
             var values=URLResourceValues(); values.isExcludedFromBackup=true
             try directory.setResourceValues(values)
-            try JSONEncoder().encode(LocalSession(report:report,wallStart:wallStart,systemOpen:systemReferenceOpen,uptimeStart:uptimeStart)).write(to:savedURL,options:[.atomic,.completeFileProtection])
+            try JSONEncoder().encode(LocalSession(report:report,wallStart:wallStart,systemOpen:systemReferenceOpen,uptimeStart:uptimeStart,clockVersion:2,receipt:receipt)).write(to:savedURL,options:[.atomic,.completeFileProtection])
             refreshExport()
         } catch {saveFailed=true;status="本机保存失败，请先结束测试或点击重新保存；退出前请确认保存成功。"}
     }

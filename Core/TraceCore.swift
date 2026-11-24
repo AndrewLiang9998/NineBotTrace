@@ -35,12 +35,26 @@ enum WindowClock {
         return b
     }
 }
+struct ParseCoverage: Codable {
+    var inWindowRecords=0
+    var completeATT=0
+    var fragmentedACL=0
+    var otherChannelACL=0
+    var malformedACL=0
+    var otherRecords=0
+    mutating func merge(_ other:Self) {
+        inWindowRecords+=other.inWindowRecords;completeATT+=other.completeATT
+        fragmentedACL+=other.fragmentedACL;otherChannelACL+=other.otherChannelACL
+        malformedACL+=other.malformedACL;otherRecords+=other.otherRecords
+    }
+}
 struct ArchiveEvidence: Codable {
     let parsedLogs:Int
     let unsupportedLogs:Int
     let candidateLinks:Int
     let retainedEvents:Int
     let omittedEvents:Int
+    var parserCoverage:ParseCoverage? = nil
 }
 enum Radio: String, Codable { case ready, unavailable, denied, unknown }
 enum Path: String, Codable { case wifi, cellular, wired, other, unavailable }
@@ -139,6 +153,11 @@ struct CandidateSummary: Codable {
     struct Count: Codable {
         let marker:Marker; let startMs:Int; let durationMs:Int
         let inbound:Int; let outbound:Int; let notifications:Int
+        var patterns:[Pattern]? = nil
+    }
+    struct Pattern:Codable {
+        let direction:Direction;let kind:ATTKind
+        let sizeBucket:String;let count:Int;let twoSecondBins:[Int]
     }
     let rank:Int
     let supportingWindows:Int
@@ -158,7 +177,7 @@ struct CandidateAnalysis {
             }
             let baseRate=Double(count(b))/Double(b.durationMs)
             let actions=windows.filter { w in
-                w.durationMs>=1000 && (projection ? w.marker == .navigationOn: w.marker != .baseline)
+                projection ? (w.durationMs>=1000 && w.marker == .navigationOn):report.usableButtonWindow(w)
             }
             let hits=actions.filter { w in
                 let excess=Double(count(w))-baseRate*Double(w.durationMs)
@@ -171,7 +190,21 @@ struct CandidateAnalysis {
                 guard repeated.contains(where:{ k,group in group.count>=3 && (matched[k]?.count ?? 0)>=2 }) else {continue}
             }
             let score=hits.reduce(0.0){$0+max(0,Double(count($1))-baseRate*Double($1.durationMs))}
-            let counts=windows.prefix(36).map{w in CandidateSummary.Count(marker:w.marker,startMs:w.ms,durationMs:w.durationMs,inbound:w.attInbound,outbound:w.attOutbound,notifications:w.notificationCount)}
+            let counts=windows.filter { w in projection || w.marker == .baseline || report.usableButtonWindow(w) }.prefix(36).map { w -> CandidateSummary.Count in
+                var count=CandidateSummary.Count(marker:w.marker,startMs:w.ms,durationMs:w.durationMs,inbound:w.attInbound,outbound:w.attOutbound,notifications:w.notificationCount)
+                let packets=link.events.filter{$0.ms>=w.ms && $0.ms<w.ms+w.durationMs}
+                func bucket(_ n:Int)->String {
+                    if n==0{return "0"};if n<=8{return "1-8"};if n<=16{return "9-16"};if n<=32{return "17-32"};if n<=64{return "33-64"};return "65+"
+                }
+                let groups=Dictionary(grouping:packets){p in "\(p.direction.rawValue)|\(p.kind.rawValue)|\(bucket(p.valueBytes))"}
+                count.patterns=groups.sorted{a,b in a.value.count==b.value.count ? a.key<b.key:a.value.count>b.value.count}.prefix(6).compactMap{g in
+                    guard let p=g.value.first else{return nil}
+                    var bins=[Int](repeating:0,count:max(1,min(30,(w.durationMs+1999)/2000)))
+                    for event in g.value {let i=(event.ms-w.ms)/2000;if bins.indices.contains(i){bins[i]+=1}}
+                    return CandidateSummary.Pattern(direction:p.direction,kind:p.kind,sizeBucket:bucket(p.valueBytes),count:g.value.count,twoSecondBins:bins)
+                }
+                return count
+            }
             ranked.append((hits.count,score,counts))
         }
         return ranked.sorted {
@@ -181,6 +214,20 @@ struct CandidateAnalysis {
             CandidateSummary(rank:i+1,supportingWindows:item.support,counts:item.counts)
         }
     }
+}
+enum TrialOutcome:String,Codable {case pending, confirmed, retry, interrupted}
+struct ButtonTrial:Codable {
+    let marker:Marker
+    let startMs:Int
+    var outcome:TrialOutcome = .pending
+    var decisionMs:Int? = nil
+    static let observationMs=10000
+}
+struct UploadReceipt:Codable {
+    let sessionID:UUID
+    let revision:UUID?
+    init(_ report:Report) {sessionID=report.sessionID;revision=report.revision}
+    func matches(_ report:Report)->Bool {sessionID==report.sessionID && revision==report.revision}
 }
 struct Report: Codable {
     let schemaVersion: Int
@@ -195,8 +242,50 @@ struct Report: Codable {
     var revision: UUID? = nil
     var archiveEvidence: ArchiveEvidence? = nil
     var candidateSummaries: [CandidateSummary]? = nil
+    var buttonTrials:[ButtonTrial]? = nil
     var effectivePurpose:TracePurpose { purpose ?? .legacy }
     mutating func revised() { revision=UUID() }
+    var pendingTrial:ButtonTrial? {buttonTrials?.last.flatMap{$0.outcome == .pending ? $0:nil}}
+    func confirmedCount(_ marker:Marker)->Int {
+        (buttonTrials ?? []).filter{$0.marker==marker && $0.outcome == .confirmed}.count
+    }
+    mutating func beginTrial(_ marker:Marker,at ms:Int)->Bool {
+        guard effectivePurpose == .buttons,source == .systemWindow,marker != .baseline,
+            effectivePurpose.permits(marker),pendingTrial==nil,confirmedCount(marker)<3,
+            ms>=10000,ms<=durationMs-ButtonTrial.observationMs,events.count<36,
+            ms >= (events.last?.ms ?? 0)+ButtonTrial.observationMs,
+            ms >= (buttonTrials?.last?.decisionMs ?? 0) else {return false}
+        if buttonTrials==nil {buttonTrials=[]}
+        buttonTrials?.append(ButtonTrial(marker:marker,startMs:ms))
+        events.append(Event(ms:ms,kind:.marker,marker:marker));return true
+    }
+    mutating func decideTrial(confirmed:Bool,at ms:Int)->Bool {
+        guard let trial=pendingTrial,ms>=trial.startMs+ButtonTrial.observationMs,ms<=durationMs,
+            let index=buttonTrials?.indices.last else {return false}
+        buttonTrials?[index].outcome=confirmed ? .confirmed:.retry
+        buttonTrials?[index].decisionMs=ms
+        return true
+    }
+    mutating func interruptTrial(at ms:Int) {
+        guard let trial=pendingTrial,let index=buttonTrials?.indices.last else {return}
+        buttonTrials?[index].outcome = .interrupted
+        buttonTrials?[index].decisionMs=max(trial.startMs,ms)
+    }
+    func permitsProjectionMarker(_ marker:Marker)->Bool {
+        guard effectivePurpose == .projection,source == .systemWindow else {return false}
+        let m=events.compactMap(\.marker)
+        if !m.contains(.navigationOn) {return marker == .navigationOn}
+        if !m.contains(.navigationVisible) && !m.contains(.navigationNotVisible) {return marker == .navigationVisible || marker == .navigationNotVisible}
+        if !m.contains(.navigationOff) {return marker == .navigationOff}
+        if !m.contains(.navigationEnded) {return marker == .navigationEnded}
+        return false
+    }
+    func usableButtonWindow(_ w:Window)->Bool {
+        guard effectivePurpose == .buttons,w.marker != .baseline else {return false}
+        guard let buttonTrials else {return w.durationMs>=1000}
+        return w.durationMs>=ButtonTrial.observationMs &&
+            buttonTrials.contains{$0.marker==w.marker && $0.startMs==w.ms && $0.outcome == .confirmed}
+    }
     var coverage: [String] {
         ["Purpose: " + effectivePurpose.rawValue,
          "BLE: selected advertising device only; no GATT connection",
@@ -204,7 +293,9 @@ struct Report: Codable {
          "Keys: allowlisted focused-app hardware keyboard or explicitly enabled existing controller events; no vehicle identity proof",
          "Markers: operator annotations, not button detection",
          "HCI: optional imported selected ACL/ATT metadata; no payload or verified peer identity",
-         "Candidate summaries: correlation only, unverified, aggregated by operator window; no peer IDs or ATT payloads",
+         "Candidate summaries: correlation only; bounded direction, kind, size bands and two-second counts; no peer IDs or ATT payloads",
+         "Confirmed button trials are operator confirmations, not detection; retry/interrupted are excluded from new candidate scoring",
+         "Parser coverage: complete fixed ATT only; skipped fragment/other channel/malformed and other records counted",
          "No global cross-app capture or vehicle control"]
     }
     struct Window: Codable {
@@ -214,6 +305,7 @@ struct Report: Codable {
         let networkChanges:Int; let notificationCount:Int
         let attAvailable:Bool
         let signatures:[Signature]
+        var trialOutcome:TrialOutcome? = nil
     }
     struct Signature:Codable {
         let direction:Direction;let kind:ATTKind;let attributeAlias:Int?;let valueBytes:Int;let count:Int
@@ -245,7 +337,7 @@ struct Report: Codable {
                 attOutbound:packets.filter{$0.direction == .phoneToPeer}.count,
                 networkChanges:recent.filter{$0.network?.changed == true}.count,
                 notificationCount:packets.filter{$0.direction == .peerToPhone && ($0.kind == .notify || $0.kind == .indicate)}.count,
-                attAvailable:selection != nil,signatures:signatures)
+                attAvailable:selection != nil,signatures:signatures,trialOutcome:buttonTrials?.first(where:{$0.startMs==e.ms && $0.marker==marker})?.outcome)
         }
     }
     private struct Export: Encodable {

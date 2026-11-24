@@ -154,6 +154,63 @@ final class TraceCoreTests:XCTestCase {
             XCTAssertEqual(CandidateAnalysis.summarize(report:r,links:[h]).count,1)
         }
     }
+    func testConfirmedButtonTrialAndSafeStop()throws {
+        for _ in 0..<100 {
+            var r=Report(schemaVersion:1,sessionID:UUID(),source:.systemWindow,durationMs:180000,selectedBLE:false,
+                stop:.systemWindow,events:[Event(ms:0,kind:.marker,marker:.baseline)],purpose:.buttons,buttonTrials:[])
+            XCTAssertFalse(r.beginTrial(.navigationOn,at:10000))
+            XCTAssertFalse(r.beginTrial(.up,at:9999))
+            XCTAssertTrue(r.beginTrial(.up,at:10000))
+            XCTAssertFalse(r.beginTrial(.down,at:20000))
+            XCTAssertFalse(r.decideTrial(confirmed:true,at:19999))
+            XCTAssertTrue(r.decideTrial(confirmed:false,at:20000))
+            XCTAssertEqual(r.confirmedCount(.up),0)
+            XCTAssertTrue(r.beginTrial(.up,at:20000))
+            XCTAssertTrue(r.decideTrial(confirmed:true,at:30000))
+            XCTAssertEqual(r.confirmedCount(.up),1)
+            XCTAssertTrue(r.beginTrial(.up,at:30000))
+            r.interruptTrial(at:31000);r.durationMs=31000
+            XCTAssertNil(r.pendingTrial);XCTAssertEqual(r.confirmedCount(.up),1)
+            XCTAssertEqual(r.windows.map(\.trialOutcome),[nil,.retry,.confirmed,.interrupted])
+            XCTAssertEqual(r.windows.filter{r.usableButtonWindow($0)}.map(\.ms),[20000])
+            XCTAssertFalse(r.beginTrial(.up,at:31000))
+            let restored=try JSONDecoder().decode(Report.self,from:JSONEncoder().encode(r))
+            XCTAssertEqual(restored.confirmedCount(.up),1)
+        }
+    }
+    func testProjectionOrderAndPersistentReceipt()throws {
+        for _ in 0..<100 {
+            var r=Report(schemaVersion:1,sessionID:UUID(),source:.systemWindow,durationMs:30000,selectedBLE:false,
+                stop:.systemWindow,events:[Event(ms:0,kind:.marker,marker:.baseline)],purpose:.projection)
+            XCTAssertFalse(r.permitsProjectionMarker(.navigationVisible))
+            XCTAssertTrue(r.permitsProjectionMarker(.navigationOn))
+            r.events.append(Event(ms:10000,kind:.marker,marker:.navigationOn))
+            XCTAssertFalse(r.permitsProjectionMarker(.navigationOff))
+            XCTAssertTrue(r.permitsProjectionMarker(.navigationNotVisible))
+            r.events.append(Event(ms:15000,kind:.marker,marker:.navigationNotVisible))
+            XCTAssertFalse(r.permitsProjectionMarker(.navigationVisible))
+            XCTAssertTrue(r.permitsProjectionMarker(.navigationOff))
+            let receipt=try JSONDecoder().decode(UploadReceipt.self,from:JSONEncoder().encode(UploadReceipt(r)))
+            XCTAssertTrue(receipt.matches(r))
+            r.revised();XCTAssertFalse(receipt.matches(r))
+        }
+    }
+    func testPacketCoverageAccounting()throws {
+        for _ in 0..<100 {
+            var data=frame(3,att(1))
+            var frag=att(2);frag[1]=0x10;data.append(frame(3,frag))
+            var other=att(3);other[6]=6;data.append(frame(3,other))
+            data.append(frame(3,[1,0,8,0]))
+            data.append(frame(0,[0,0]))
+            let p=try PacketLogger.detailed(data,wallStart:1000,durationMs:2000)
+            XCTAssertEqual(p.coverage.inWindowRecords,5)
+            XCTAssertEqual(p.coverage.completeATT,1)
+            XCTAssertEqual(p.coverage.fragmentedACL,1)
+            XCTAssertEqual(p.coverage.otherChannelACL,1)
+            XCTAssertEqual(p.coverage.malformedACL,1)
+            XCTAssertEqual(p.coverage.otherRecords,1)
+        }
+    }
     private func frame(_ type:UInt8,_ bytes:[UInt8],seconds:UInt32=1000,micros:UInt32=100_000,little:Bool=false)->Data {
         func word(_ value:UInt32)->[UInt8] {
             let a=(0..<4).reversed().map{UInt8(truncatingIfNeeded:value>>($0*8))}

@@ -8,6 +8,7 @@ enum ArchiveImport {
         let wallStart:Double; let duration:Int
         var validFiles=0
         var unsupportedFiles=0
+        var coverage=ParseCoverage()
         var links:[PacketLogger.Link]=[]
         init(wallStart:Double,duration:Int) { self.wallStart=wallStart;self.duration=duration }
     }
@@ -15,6 +16,7 @@ enum ArchiveImport {
         let links: [PacketLogger.Link]
         let parsed: Int
         let unsupported: Int
+        let coverage:ParseCoverage
     }
     static func read(_ url:URL,wallStart:Double,durationMs:Int)throws->[PacketLogger.Link] {
         try detailed(url,wallStart:wallStart,durationMs:durationMs).links
@@ -25,7 +27,8 @@ enum ArchiveImport {
             guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size>0,size<=PacketLogger.maxBytes else {throw Failure.limit}
             let handle=try FileHandle(forReadingFrom:url); defer { try? handle.close() }
             let data=try handle.read(upToCount:PacketLogger.maxBytes+1) ?? Data()
-            return Result(links:try PacketLogger.parse(data,wallStart:wallStart,durationMs:durationMs),parsed:1,unsupported:0)
+            let p=try PacketLogger.detailed(data,wallStart:wallStart,durationMs:durationMs)
+            return Result(links:p.links,parsed:1,unsupported:0,coverage:p.coverage)
         }
         guard ext=="tar" || ext=="gz" else { throw Failure.unsupported }
         guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,
@@ -36,8 +39,9 @@ enum ArchiveImport {
             nbt_visit_pklg(path,{ bytes,count,opaque in
                 guard let bytes,let opaque else { return -1 }
                 let c=Unmanaged<Context>.fromOpaque(opaque).takeUnretainedValue()
-                guard let candidates=try? PacketLogger.parse(Data(bytes:bytes,count:count),wallStart:c.wallStart,durationMs:c.duration) else { c.unsupportedFiles+=1; return 0 }
-                c.validFiles+=1
+                guard let parsed=try? PacketLogger.detailed(Data(bytes:bytes,count:count),wallStart:c.wallStart,durationMs:c.duration) else { c.unsupportedFiles+=1; return 0 }
+                let candidates=parsed.links
+                c.coverage.merge(parsed.coverage);c.validFiles+=1
                 guard c.links.count+candidates.count<=32 else { return -1 }
                 for candidate in candidates {
                     // Each candidate stays separate, even for overlapping source logs.
@@ -48,6 +52,6 @@ enum ArchiveImport {
         }
         guard result==0 else { throw Failure.invalid }
         guard context.validFiles>0 else { throw Failure.noSupportedLog }
-        return Result(links:context.links,parsed:context.validFiles,unsupported:context.unsupportedFiles)
+        return Result(links:context.links,parsed:context.validFiles,unsupported:context.unsupportedFiles,coverage:context.coverage)
     }
 }
