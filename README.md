@@ -1,4 +1,4 @@
-# NineBotTrace 0.1.0 / Build 1
+# NineBotTrace 0.1.1 / Build 2
 
 只读、停车状态诊断工具。独立于 NineBotPlay，最低 iOS 17。不修改九号出行，不主动连接/订阅/读写 GATT，不发车辆命令，不改 Wi-Fi，不抢占媒体控制，不运行后台采集，不上传原始包。系统扫描可能有无线开销，不能保证物理零干扰。发现导航不稳定立即停止。
 
@@ -12,7 +12,7 @@
 7. GitHub 上传固定到私有仓库 AndrewLiang9998/NineBotTrace；先校验仓库ID及 private，使用手机上临时输入、仅该仓库 Contents 读写的 fine-grained PAT。令牌不保存、不打印、不嵌入源码，拒绝重定向；需有互联网。无网络可稍后上传。每个报告唯一文件名，不覆盖既有文件。提交后即使删除本机文件也仍可能留在 Git 历史。
 
 ## 系统蓝牙日志：跨 App 证据入口
-Apple 官方 [Profiles and Logs](https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios) 的 Bluetooth for iOS/iPadOS 描述文件和说明是系统采集入口，安装是独立自愿步骤，不自动配置系统。按照对应系统说明开始记录。在 App 建立3分钟系统时间窗后，正常进入九号出行、开启投屏、停车操作显示键。时间窗不在后台抓取数据。按 Apple 说明生成诊断。可在手机 Files 直接导入 .pklg、.tar 或 .tar.gz。原生有界流式读取：压缩文件最大512MiB、解压扫描最大1GiB、最多8份32MiB的PacketLogger，最多32个匿名候选链路；超限或不完整归档拒绝。不会在磁盘解包。PAX/GNU扩展名等变种可能无法识别。也可在自己的电脑使用 Tools/extract_pklg.py 列出候选序号、提取指定成员。绝不上传归档或原始 .pklg。导入限32MiB，限定本地保存的时间窗，解析完整 ACL 中固定 ATT 通道，按匿名 HCI 连接句柄分组，并区分断开后重用。只保留相对时间、方向、类型、匿名属性号和字节数；不含原始内容、地址、认证载荷、密钥。选择匿名链路不证明车型。分片、EATT、其他 PacketLogger 变种及系统日志不可用均有明确限制；无数据不是无通信。
+Apple 官方 [Profiles and Logs](https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios) 的 Bluetooth for iOS/iPadOS 描述文件和说明是系统采集入口，安装是独立自愿步骤，不自动配置系统。按照对应系统说明开始记录。在 App 建立3分钟系统时间窗后，正常进入九号出行、开启投屏、停车操作显示键。时间窗不在后台抓取数据。切换前可做时间标记，返回后手动结束，再导入日志。匿名候选链路可按标记窗口预览入站和出站事件，不能凭相关性确认身份。按 Apple 说明生成诊断。可在手机 Files 直接导入 .pklg、.tar 或 .tar.gz。原生有界流式读取：压缩文件最大512MiB、解压扫描最大1GiB、最多8份32MiB的PacketLogger，最多32个匿名候选链路；超限或不完整归档拒绝。不会在磁盘解包。PAX/GNU扩展名等变种可能无法识别。也可在自己的电脑使用 Tools/extract_pklg.py 列出候选序号、提取指定成员。绝不上传归档或原始 .pklg。导入限32MiB，限定本地保存的时间窗，解析完整 ACL 中固定 ATT 通道，按匿名 HCI 连接句柄分组，并区分断开后重用。只保留相对时间、方向、类型、匿名属性号和字节数；不含原始内容、地址、认证载荷、密钥。选择匿名链路不证明车型。分片、EATT、其他 PacketLogger 变种及系统日志不可用均有明确限制；无数据不是无通信。
 
 ## 可选电脑路线（无需Mac）
 pymobiledevice3 官方 [USB网络采集](https://doronz88.github.io/pymobiledevice3/latest/guides/packet-capture/) 与 [Bluetooth logger](https://github.com/doronz88/pymobiledevice3/blob/master/docs/guides/cli-recipes.md)；也可用 libimobiledevice idevicebtlogger。根据版本及系统条件使用自己的受信任iPhone，原始文件留本地。Tools/network_summary.py 用本地 tshark 离线筛选您指定车辆私有IP的UDP 5012/5013，输出秒级方向/长度统计，不保留IP或载荷；并非手机实时抓包。两个Python工具都不自动上传。原始日志可能包含个人数据，切勿提交仓库。

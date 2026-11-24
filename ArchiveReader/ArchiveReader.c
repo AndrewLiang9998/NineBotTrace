@@ -70,7 +70,8 @@ int nbt_visit_pklg(const char *path,nbt_pklg_callback callback,void *context) {
         if(octal(header+148,8,&check) || sum!=check || octal(header+124,12,&size)) { result=-2; break; }
         if(size>NBT_MAX_INFLATED-total) { result=-3; break; }
         int regular=header[156]==0 || header[156]=='0';
-        if(regular && is_pklg(header,100) && size>0 && size<=NBT_MAX_LOG) {
+        if(regular && is_pklg(header,100)) {
+            if(size==0 || size>NBT_MAX_LOG) { result=-3; break; }
             if(++found>NBT_MAX_LOGS) { result=-3; break; }
             uint8_t *bytes=malloc((size_t)size);
             if(!bytes) { result=-3; break; }

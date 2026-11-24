@@ -38,6 +38,22 @@ final class TraceCoreTests:XCTestCase {
             XCTAssertEqual(observation.rssiBucket,-50)
         }
     }
+    func testCandidateWindowsAreIndependentAndDoNotChangeReport() throws {
+        for _ in 0..<100 {
+            let report=Report(schemaVersion:1,sessionID:UUID(),source:.systemWindow,durationMs:8000,
+                selectedBLE:false,stop:.systemWindow,events:[Event(ms:1000,kind:.marker,marker:.up)])
+            let selection=HCISelection(linkAlias:1,events:[
+                ATTEvent(ms:500,direction:.peerToPhone,kind:.notify,attributeAlias:1,valueBytes:2),
+                ATTEvent(ms:1300,direction:.peerToPhone,kind:.notify,attributeAlias:1,valueBytes:2),
+                ATTEvent(ms:2500,direction:.phoneToPeer,kind:.write,attributeAlias:2,valueBytes:1),
+                ATTEvent(ms:6500,direction:.peerToPhone,kind:.notify,attributeAlias:1,valueBytes:2)
+            ],omitted:0,source:"synthetic")
+            XCTAssertEqual(report.windows.first?.attInbound,0)
+            XCTAssertEqual(report.windows(for:selection).first?.attInbound,1)
+            XCTAssertEqual(report.windows(for:selection).first?.attOutbound,1)
+            XCTAssertNil(report.hci)
+        }
+    }
     func testRepositoryRestriction() throws {
         for _ in 0..<100 {
             func identity(_ id:Int64,_ name:String,_ priv:Bool)throws->UploadPolicy.Identity{

@@ -7,15 +7,24 @@ enum ArchiveImport {
     private final class Context {
         let wallStart:Double; let duration:Int
         var validFiles=0
+        var unsupportedFiles=0
         var links:[PacketLogger.Link]=[]
         init(wallStart:Double,duration:Int) { self.wallStart=wallStart;self.duration=duration }
     }
+    struct Result {
+        let links: [PacketLogger.Link]
+        let parsed: Int
+        let unsupported: Int
+    }
     static func read(_ url:URL,wallStart:Double,durationMs:Int)throws->[PacketLogger.Link] {
+        try detailed(url,wallStart:wallStart,durationMs:durationMs).links
+    }
+    static func detailed(_ url:URL,wallStart:Double,durationMs:Int)throws->Result {
         let ext=url.pathExtension.lowercased()
         if ext=="pklg" {
             let handle=try FileHandle(forReadingFrom:url); defer { try? handle.close() }
             let data=try handle.read(upToCount:PacketLogger.maxBytes+1) ?? Data()
-            return try PacketLogger.parse(data,wallStart:wallStart,durationMs:durationMs)
+            return Result(links:try PacketLogger.parse(data,wallStart:wallStart,durationMs:durationMs),parsed:1,unsupported:0)
         }
         guard ext=="tar" || ext=="gz" else { throw Failure.unsupported }
         guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,
@@ -26,7 +35,7 @@ enum ArchiveImport {
             nbt_visit_pklg(path,{ bytes,count,opaque in
                 guard let bytes,let opaque else { return -1 }
                 let c=Unmanaged<Context>.fromOpaque(opaque).takeUnretainedValue()
-                guard let candidates=try? PacketLogger.parse(Data(bytes:bytes,count:count),wallStart:c.wallStart,durationMs:c.duration) else { return 0 }
+                guard let candidates=try? PacketLogger.parse(Data(bytes:bytes,count:count),wallStart:c.wallStart,durationMs:c.duration) else { c.unsupportedFiles+=1; return 0 }
                 c.validFiles+=1
                 guard c.links.count+candidates.count<=32 else { return -1 }
                 for candidate in candidates {
@@ -38,6 +47,6 @@ enum ArchiveImport {
         }
         guard result==0 else { throw Failure.invalid }
         guard context.validFiles>0 else { throw Failure.noSupportedLog }
-        return context.links
+        return Result(links:context.links,parsed:context.validFiles,unsupported:context.unsupportedFiles)
     }
 }

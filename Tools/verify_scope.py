@@ -2,7 +2,7 @@
 import pathlib,re,plistlib
 root=pathlib.Path(__file__).resolve().parents[1]
 s="\n".join(p.read_text() for p in (root/"App").glob("*.swift"))
-for token in (".connect(", ".writeValue(", ".setNotifyValue(", ".readValue(", ".discoverServices(", "NEHotspotConfigurationManager", "NETunnelProvider", "MPRemoteCommandCenter", "startUpdatingLocation", "requestAlwaysAuthorization"):
+for token in (".connect(", ".writeValue(", ".setNotifyValue(", ".readValue(", ".discoverServices(", "NEHotspotConfigurationManager", "NETunnelProvider", "MPRemoteCommandCenter", "startUpdatingLocation", "requestAlwaysAuthorization", "startWirelessControllerDiscovery", ".setActive(", ".setCategory(", ".cancelPeripheralConnection("):
     if token in s: raise SystemExit("Forbidden active operation: "+token)
 p=plistlib.loads((root/"App/Info.plist").read_bytes())
 assert "UIBackgroundModes" not in p

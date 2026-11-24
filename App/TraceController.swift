@@ -32,6 +32,9 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
     @Published private(set) var wifiStatus="尚未读取"
     @Published private(set) var links:[PacketLogger.Link]=[]
     @Published private(set) var importing=false
+    @Published private(set) var systemReferenceOpen=false
+    @Published private(set) var archiveStatus="尚未导入系统日志"
+    private var parsedLogs=0, unsupportedLogs=0
     private var central:CBCentralManager?
     private var location:CLLocationManager?
     private var monitor:NWPathMonitor?
@@ -62,7 +65,9 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
         super.init()
         if let data=try? Data(contentsOf:Self.saved), data.count<=2_000_000,
            let saved=try? JSONDecoder().decode(LocalSession.self,from:data), saved.report.schemaVersion==1 {
-            report=saved.report; wallStart=saved.wallStart; refreshExport()
+            report=saved.report; wallStart=saved.wallStart
+            systemReferenceOpen=saved.report.source == .systemWindow && saved.report.durationMs==180000 && Date().timeIntervalSince1970-wallStart<180 && Date().timeIntervalSince1970>=wallStart
+            refreshExport()
         }
     }
     func authorizeWiFi() {
@@ -142,12 +147,12 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
                  (data[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue)
     }
     func start() {
-        guard !recording,!importing else { return }
+        guard !recording,!importing,!systemReferenceOpen else { return }
         stopDiscovery()
         target=candidates.contains(where:{$0.id==selected}) ? selected:nil
         ticket=UUID(); wallStart=Date().timeIntervalSince1970
         recorder=Recorder(start:now,selectedBLE:target != nil)
-        recording=true; report=nil; exportURL=nil; links=[]
+        recording=true; report=nil; exportURL=nil; links=[]; archiveStatus="尚未导入系统日志"
         seconds=0; count=0; advCount=0; keyCount=0
         reports=0; changes=0; pending=nil; fingerprint=nil
         sampled=false; identity=nil; path = .unavailable; wifi = .unavailable
@@ -209,7 +214,7 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
             DispatchQueue.main.async {
                 guard let self,self.recording,self.ticket==session,self.readID==read else { return }
                 self.readID=nil
-                let change=self.sampled && raw != self.identity
+                let change=self.sampled && raw != nil && self.identity != nil && raw != self.identity
                 self.sampled=true; self.identity=raw; self.wifi=k
                 self.wifiStatus=k == .unavailable ? "未获系统权限/身份" : (k == .directNamed ? "DIRECT类热点（车型未确认）":"其他命名Wi-Fi")
                 self.recordNetwork(change)
@@ -277,47 +282,76 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
     }
     func background() { if recording { stop(.background) }; stopDiscovery() }
     func systemWindow() {
-        guard !recording,!importing else { return }
-        stopDiscovery(); candidates=[]; selected=nil; links=[]
+        guard !recording,!importing,!systemReferenceOpen else { return }
+        stopDiscovery(); candidates=[]; selected=nil; links=[]; archiveStatus="尚未导入系统日志"
+        systemReferenceOpen=true
         wallStart=Date().timeIntervalSince1970
         report=Report(schemaVersion:1,sessionID:UUID(),source:.systemWindow,durationMs:180000,
                       selectedBLE:false,stop:.systemWindow,events:[])
         status="已建立3分钟系统日志时间窗；此功能本身不抓包。可切至官方App正常操作。"
         persist()
     }
+    func markSystem(_ marker:Marker) {
+        guard systemReferenceOpen, !importing, var report, report.source == .systemWindow else { return }
+        let delta=Date().timeIntervalSince1970-wallStart
+        guard delta.isFinite, delta>=0 else { status="系统时间发生变化，请结束并重建时间窗"; return }
+        guard delta<180 else { finishSystemWindow(); return }
+        let ms=Int(delta*1000)
+        guard report.events.count<36, report.events.last.map({ms-$0.ms>=5000}) ?? true else {
+            status="两次标记至少间隔5秒"; return
+        }
+        report.events.append(Event(ms:ms,kind:.marker,marker:marker))
+        self.report=report; status="已标记 "+marker.title+"，可切到官方App正常操作"; persist()
+    }
+    func finishSystemWindow() {
+        guard systemReferenceOpen,var report,report.source == .systemWindow else { return }
+        let delta=Date().timeIntervalSince1970-wallStart
+        guard delta.isFinite,delta>=0 else {
+            systemReferenceOpen=false; self.report=nil; exportURL=nil; wallStart=0
+            try? FileManager.default.removeItem(at:Self.saved)
+            status="系统时间发生变化，时间窗已作废，请重建"; return
+        }
+        report.durationMs=max(1,min(180000,Int(min(180,delta)*1000)))
+        self.report=report; systemReferenceOpen=false
+        status="时间窗已结束。按Apple官方说明生成系统日志，再导入本机。"; persist()
+    }
     func loadPacketLogger(_ url:URL) {
-        guard !recording,!importing,let current=report else { return }
+        guard !recording,!importing,!systemReferenceOpen,let current=report else { return }
         importing=true; links=[]
         let anchor=wallStart, duration=current.durationMs, session=current.sessionID
         DispatchQueue.global(qos:.userInitiated).async {
             let scoped=url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let result:Result<[PacketLogger.Link],Error>
+            let result:Result<ArchiveImport.Result,Error>
             do {
-                result = .success(try ArchiveImport.read(url,wallStart:anchor,durationMs:duration))
+                result = .success(try ArchiveImport.detailed(url,wallStart:anchor,durationMs:duration))
             } catch { result = .failure(error) }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }; self.importing=false
                 guard self.report?.sessionID==session else { return }
                 switch result {
-                case .success(let candidates):
-                    self.links=candidates
-                    self.status=candidates.isEmpty ? "时间窗内没有可解析的完整ATT数据；不代表没有蓝牙通信" : "请选择属于自己车辆的匿名链路；工具不能自动确认对应车型"
-                case .failure: self.status="导入失败：文件格式、大小、解压预算或系统日志不受支持。不会导出未完整解析的数据。"
+                case .success(let parsed):
+                    self.links=parsed.links; self.parsedLogs=parsed.parsed; self.unsupportedLogs=parsed.unsupported
+                    self.archiveStatus="支持日志 \(parsed.parsed) 份；无法解析 \(parsed.unsupported) 份；匿名候选 \(parsed.links.count) 条。仅代表可观察范围。"
+                    self.status=parsed.links.isEmpty ? "时间窗内没有可解析的完整ATT数据；不代表没有蓝牙通信" : "请比较标记前后的候选事件，无法确定车辆身份时不要选择。"
+                case .failure:
+                    self.archiveStatus="导入失败；未采纳这次日志"
+                    self.status="文件格式、大小、解压预算或系统日志不受支持。不会导出未完整解析的数据。"
                 }
             }
         }
     }
     func selectLink(_ id:Int) {
         guard var report,let chosen=links.first(where:{$0.id==id}),!recording else { return }
-        report.hci=chosen.selection; self.report=report; links=[]
+        var selection=chosen.selection; selection.parsedLogs=parsedLogs; selection.unsupportedLogs=unsupportedLogs
+        report.hci=selection; self.report=report; links=[]
         status="已加入所选链路的脱敏ATT元数据（非车辆身份确认）"; persist()
     }
     func erase() {
         guard !recording,!importing else { return }
         try? FileManager.default.removeItem(at:Self.saved)
         if let exportURL { try? FileManager.default.removeItem(at:exportURL) }
-        report=nil; exportURL=nil; links=[]; wallStart=0
+        report=nil; exportURL=nil; links=[]; wallStart=0; systemReferenceOpen=false
         candidates=[]; selected=nil; status="本机报告已清除"
     }
     private func persist() {

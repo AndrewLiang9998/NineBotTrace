@@ -7,6 +7,9 @@ xcuserdata/
 *.pcap
 *.pcapng
 *.tar.gz
+*.tar
+*.btsnoop
+*.logarchive
 *.mobileconfig
 *.mobileprovision
 *.p12

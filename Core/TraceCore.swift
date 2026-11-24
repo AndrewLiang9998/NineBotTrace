@@ -86,15 +86,17 @@ struct HCISelection: Codable {
     let events: [ATTEvent]
     let omitted: Int
     let source: String // fixed format name, never an imported filename
+    var parsedLogs: Int? = nil
+    var unsupportedLogs: Int? = nil
 }
 struct Report: Codable {
     let schemaVersion: Int
     let sessionID: UUID
     let source: Source
-    let durationMs: Int
+    var durationMs: Int
     let selectedBLE: Bool
     let stop: Stop
-    let events: [Event]
+    var events: [Event]
     var hci: HCISelection? = nil
     var coverage: [String] {
         ["BLE: selected advertising device only; no GATT connection",
@@ -109,12 +111,13 @@ struct Report: Codable {
         let advertisements: Int; let changes: Int; let keys: Int
         let attInbound: Int; let attOutbound: Int
     }
-    var windows: [Window] {
+    var windows: [Window] { windows(for: hci) }
+    func windows(for selection: HCISelection?) -> [Window] {
         events.compactMap { e in
             guard let marker = e.marker else { return nil }
             let end = min(durationMs,e.ms+5000)
             let recent = events.filter { $0.ms >= e.ms && $0.ms <= end }
-            let packets = (hci?.events ?? []).filter { $0.ms >= e.ms && $0.ms <= end }
+            let packets = (selection?.events ?? []).filter { $0.ms >= e.ms && $0.ms <= end }
             return Window(marker: marker, ms: e.ms, durationMs: max(0,end-e.ms),
                           advertisements: recent.compactMap(\.advertisement).reduce(0) { $0+$1.reports },
                           changes: recent.compactMap(\.advertisement).reduce(0) { $0+$1.changes },

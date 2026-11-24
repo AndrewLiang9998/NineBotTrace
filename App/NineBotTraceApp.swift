@@ -19,6 +19,7 @@ struct TraceView:View {
     @State private var importer=false
     @State private var uploadSheet=false
     @State private var systemConfirm=false
+    @State private var startConfirm=false
     @State private var eraseConfirm=false
     @State private var linkID:Int?
     @State private var linkConfirm=false
@@ -54,8 +55,9 @@ struct TraceView:View {
                         Text("只在本机显示发现名单。请选择自己的车；同名不等于同一车辆。未选择时只记录网络与本App按键。").font(.caption).foregroundStyle(.secondary)
                         Toggle("可选：观察唯一已连接的标准控制器",isOn:$trace.observeStandardController)
                         Text("仅当车辆确为该控制器时开启。不会搜索或连接手柄，也不抢占音乐控制。").font(.caption).foregroundStyle(.secondary)
-                        Button("开始180秒观测") { trace.start(); focus=true }
-                            .buttonStyle(.borderedProminent).disabled(!parked || trace.importing)
+                        Button("开始180秒观测") {
+                            if trace.report != nil { startConfirm=true } else { trace.start(); focus=true }
+                        }.buttonStyle(.borderedProminent).disabled(!parked || trace.importing || trace.systemReferenceOpen)
                     }
                 } else {
                     Section("2 · 记录") {
@@ -84,18 +86,35 @@ struct TraceView:View {
                 if !trace.recording {
                     Section("3 · 系统日志证据（可选）") {
                         Link("Apple 官方 Bluetooth 诊断配置",destination:URL(string:"https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios")!)
-                        Button("建立3分钟官方App操作时间窗") { systemConfirm=true }.disabled(!parked || trace.importing)
+                        Button("建立3分钟官方App操作时间窗") { systemConfirm=true }.disabled(!parked || trace.importing || trace.systemReferenceOpen)
+                        if trace.systemReferenceOpen {
+                            Text("这只是本地时间标记，不在后台抓包。需要Apple诊断配置实际记录。").font(.caption)
+                            LazyVGrid(columns:[GridItem(.adaptive(minimum:90))],spacing:8) {
+                                ForEach(Marker.allCases,id:\.self) { marker in
+                                    Button(marker.title) { trace.markSystem(marker) }.buttonStyle(.bordered)
+                                }
+                            }
+                            Button("结束系统日志时间窗") { trace.finishSystemWindow() }
+                        }
                         Text("先按Apple说明启用日志。时间窗只记本地时间基准，可切换官方App；不启动后台监听。之后从Files导入系统 .tar.gz 或 .pklg；工具在本机有界读取，不保存原始文件。").font(.caption)
                         Button(trace.importing ? "分析中…":"导入 .pklg / 系统 .tar.gz（元数据）") { importer=true }
-                            .disabled(trace.report==nil || trace.importing)
+                            .disabled(trace.report==nil || trace.importing || trace.systemReferenceOpen)
+                        Text(trace.archiveStatus).font(.caption).foregroundStyle(.secondary)
                         ForEach(trace.links) { link in
-                            Button("匿名链路 \(link.id)：\(link.events.count) 条ATT事件") {
-                                linkID=link.id; linkConfirm=true
+                            DisclosureGroup("匿名链路 \(link.id)：\(link.events.count) 条ATT事件") {
+                                let incoming=link.events.filter { $0.direction == .peerToPhone }.count
+                                Text("入站 \(incoming) · 出站 \(link.events.count-incoming) · 截断 \(link.omitted)").font(.caption)
+                                if let report=trace.report {
+                                    ForEach(Array(report.windows(for:link.selection).enumerated()),id:\.offset) { _,w in
+                                        Text("\(w.marker.title) +\(w.ms)ms：入 \(w.attInbound) 出 \(w.attOutbound)（\(w.durationMs)ms）").font(.caption)
+                                    }
+                                }
+                                Button("选入这条匿名候选链路") { linkID=link.id; linkConfirm=true }
                             }
                         }
                         Text("仅支持完整固定ATT通道。不会导入密钥、地址、原始GATT数据；匿名链路须自行确认属于车辆。").font(.caption).foregroundStyle(.secondary)
                     }
-                    if let report=trace.report {
+                    if let report=trace.report, !trace.systemReferenceOpen {
                         Section("4 · 脱敏报告") {
                             Text("来源：\(report.source == .live ? "本App实时观测":"系统日志参考窗口")")
                             Text("实时事件 \(report.events.count) · 关联ATT \(report.hci?.events.count ?? 0) · 截断 \(report.hci?.omitted ?? 0)")
@@ -111,6 +130,10 @@ struct TraceView:View {
             }.navigationTitle("NineBotTrace")
                 .fileImporter(isPresented:$importer,allowedContentTypes:[.data]) { result in
                     if case .success(let url)=result { trace.loadPacketLogger(url) }
+                }
+                .confirmationDialog("开始新观测？会替换上一份本机报告，建议先导出。",isPresented:$startConfirm,titleVisibility:.visible) {
+                    Button("开始新观测") { trace.start(); focus=true }
+                    Button("取消",role:.cancel){}
                 }
                 .confirmationDialog("开始新的时间窗？会替换本机上一份报告。",isPresented:$systemConfirm,titleVisibility:.visible) {
                     Button("建立时间窗") { trace.systemWindow() }
