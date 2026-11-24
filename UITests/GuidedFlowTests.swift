@@ -5,19 +5,25 @@ final class GuidedFlowTests:XCTestCase {
         if element.exists && element.isHittable{return}
         for _ in 0..<6 {app.swipeUp();if element.exists && element.isHittable{return}}
         for _ in 0..<6 {app.swipeDown();if element.exists && element.isHittable{return}}
-        XCTAssertTrue(element.exists,"Missing \(element)")
+        XCTAssertTrue(element.exists && element.isHittable,"Missing or not tappable \(element)")
     }
     private func enabled(_ e:XCUIElement,timeout:Double=18) {
-        let p=NSPredicate(format:"exists == true AND enabled == true")
-        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:p,object:e)],timeout:timeout),.completed)
+        let p=NSPredicate {object,_ in
+            guard let element=object as? XCUIElement else{return false}
+            return element.exists && element.isEnabled
+        }
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:p,object:e)],timeout:timeout),.completed,"Not enabled: \(e.debugDescription)")
     }
     private func begin(_ id:String)->XCUIApplication {
         let app=XCUIApplication();app.launch()
         let entry=app.descendants(matching:.any)[id].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout:15));entry.tap()
-        let ready=app.switches["guided.ready"];visible(ready,in:app)
-        if ready.value as? String != "1" {ready.tap()}
-        let start=app.buttons["guided.start"];visible(start,in:app);enabled(start);start.tap()
+        let ready=app.buttons["guided.ready"];visible(ready,in:app)
+        let start=app.buttons["guided.start"];visible(start,in:app)
+        XCTAssertFalse(start.isEnabled,"Preparation confirmation must not be bypassed")
+        visible(ready,in:app);ready.tap()
+        XCTAssertEqual(ready.value as? String,"confirmed",app.debugDescription)
+        visible(start,in:app);enabled(start);start.tap()
         return app
     }
     func testProjectionFlow() {
@@ -26,12 +32,20 @@ final class GuidedFlowTests:XCTestCase {
         let visibleButton=app.buttons["projection.visible"];visible(visibleButton,in:app);enabled(visibleButton);visibleButton.tap()
         let done=app.buttons["guided.finish"];visible(done,in:app);done.tap()
         let send=app.buttons["guided.send"];visible(send,in:app);XCTAssertTrue(send.isEnabled)
+        send.tap()
+        let consent=app.buttons["upload.consent"];visible(consent,in:app)
+        let submit=app.buttons["upload.send"];visible(submit,in:app)
+        XCTAssertFalse(submit.isEnabled,"No token and no consent must prevent transmission")
+        visible(consent,in:app);consent.tap()
+        XCTAssertEqual(consent.value as? String,"confirmed")
+        XCTAssertFalse(submit.isEnabled,"Consent alone must not allow upload")
         // No external app, hardware connection, system log import or real upload.
     }
     func testButtonRetryConfirmAndInterrupt() {
         let app=begin("home.buttons")
         let start=app.buttons["button.start"];visible(start,in:app);enabled(start);start.tap()
-        let confirm=app.buttons["button.confirm"];visible(confirm,in:app)
+        let confirm=app.buttons["button.confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout:5))
         XCTAssertFalse(confirm.isEnabled,"Cannot confirm until 10s observation ends")
         let retry=app.buttons["button.retry"];visible(retry,in:app);enabled(retry);retry.tap()
         visible(start,in:app);enabled(start)

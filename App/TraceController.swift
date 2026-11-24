@@ -107,7 +107,7 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
             if let e=report?.archiveEvidence {
                 archiveStatus="已保存：可解析 \(e.parsedLogs) 份 / 不支持 \(e.unsupportedLogs) 份 / 候选 \(e.candidateLinks) 条"
             }
-        } catch let e as CocoaError where e.code == .fileReadNoSuchFile || e.code == .fileNoSuchFile {
+        } catch where LocalReadPolicy.isMissing(error) {
             saveFailed=false;status="请停车后开始，只读观测"
         } catch {
             saveFailed=true;status="旧报告暂时无法读取，未覆盖任何文件。请重新读取；若持续失败请联系开发者。"

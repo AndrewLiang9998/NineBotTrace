@@ -159,7 +159,18 @@ struct GuidedTrace:View {
             Text(projection ? "停车，正常连好九号车辆蓝牙，但先不要开启导航投屏。":"停车，正常连接车辆，保持显示和音乐功能处于你平常使用的状态。")
             Text("第一次测试需先启用 Apple 蓝牙日志；开发者模式不能替代这个设置。")
             setupHelp
-            Toggle("我已停车，并按官方说明开启本次蓝牙日志",isOn:$ready).accessibilityIdentifier("guided.ready")
+            Button {
+                ready.toggle()
+            } label: {
+                Label(ready ? "已确认：停车与日志准备完成":"确认已停车、已开启蓝牙日志",
+                    systemImage:ready ? "checkmark.circle.fill":"circle")
+                    .frame(maxWidth:.infinity,alignment:.leading)
+                    .padding(.vertical,6)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("guided.ready")
+            .accessibilityValue(ready ? "confirmed":"unconfirmed")
             Button("开始测试"){trace.systemWindow()}.buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier("guided.start")
                 .disabled(!ready || trace.busy || trace.saveFailed)
         }
@@ -249,7 +260,12 @@ struct GuidedTrace:View {
                         else if report.candidateSummaries?.isEmpty == false {Text("已整理与测试时间有关的匿名候选摘要，来源还需研究确认。")}
                         else {Text("暂时无法确认相关信号。已保留覆盖摘要，不能宣称没有通信。")}
                     }
-                    Toggle("这是我自己的手机与车辆的测试记录，同意整理有限匿名候选摘要",isOn:$ownOnly).disabled(trace.importing)
+                    Button {ownOnly.toggle()} label:{
+                        Label(ownOnly ? "已确认：仅整理自己的测试记录":"确认这是自己的手机和车辆",
+                            systemImage:ownOnly ? "checkmark.circle.fill":"circle")
+                            .frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,6).contentShape(Rectangle())
+                    }.buttonStyle(.bordered).disabled(trace.importing)
+                    .accessibilityIdentifier("guided.ownData").accessibilityValue(ownOnly ? "confirmed":"unconfirmed")
                     Button(trace.importing ? "正在整理，请保持本页":"导入本次日志"){importer=true}
                         .buttonStyle(.bordered).controlSize(.large).disabled(!trace.canImport || trace.saveFailed || !ownOnly)
                     if let e=report.archiveEvidence {
@@ -262,7 +278,7 @@ struct GuidedTrace:View {
                 }
                 Button(trace.currentUploaded ? "已发送（可重新发送）":"发送脱敏报告"){upload=true}
                     .buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier("guided.send").disabled(trace.importing || trace.saveFailed || trace.exportURL==nil)
-                Text("如果车机 Wi-Fi 没有互联网，先完成测试，再使用正常网络发送。只发送脱敏报告，不发送日志原件。").font(.caption).foregroundStyle(.secondary)
+                Text("支持手机流量或普通 Wi-Fi。若车机 Wi-Fi 无法联网，停车结束测试后可暂时断开该热点，再点发送。不会丢失本机报告。").font(.caption).foregroundStyle(.secondary)
                 if let url=trace.exportURL {ShareLink(item:url){Label("另存报告",systemImage:"square.and.arrow.up")}}
                 Button("重新测试"){newTest=true}.disabled(trace.importing || trace.saveFailed)
             }
@@ -538,11 +554,15 @@ struct UploadView:View {
                     Text(report.effectivePurpose.title+" · "+report.source.title).font(.subheadline)
                     Text("仅发送下方脱敏报告。上传前再次验证仓库ID及私有状态。不同诊断和修订采用独立路径，不覆盖之前报告。不会上传原始日志或设备名称。GitHub提交会保留历史。").font(.caption)
                     Link("创建仅此仓库 Contents 读写的细粒度令牌",destination:URL(string:"https://github.com/settings/personal-access-tokens/new")!)
-                    SecureField("github_pat_…（不保存）",text:$token).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Toggle("我已检查下方内容并同意上传",isOn:$agreed)
+                    SecureField("github_pat_…（不保存）",text:$token).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(busy).accessibilityIdentifier("upload.token")
+                    Button {agreed.toggle()} label:{
+                        Label(agreed ? "已同意发送这份脱敏报告":"确认同意发送这份脱敏报告",systemImage:agreed ? "checkmark.circle.fill":"circle")
+                            .frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,6).contentShape(Rectangle())
+                    }.buttonStyle(.bordered).disabled(busy)
+                    .accessibilityIdentifier("upload.consent").accessibilityValue(agreed ? "confirmed":"unconfirmed")
                     Button(busy ? "提交中…":"确认上传") {
-                        let credential=token
-                        token=""; busy=true; agreed=false; message=""
+                        let credential=token.trimmingCharacters(in:.whitespacesAndNewlines)
+                        token=""; busy=true; agreed=false; message="正在连接 GitHub；报告已保存在手机。若网络不通，请稍后重试。"
                         Task {
                             do { try await GitHubUploader.upload(report,token:credential); message="已发送成功，可以关闭页面。";onSuccess() }
                             catch let GitHubUploader.Failure.status(code) {
@@ -550,10 +570,15 @@ struct UploadView:View {
                                 else if code==404 {message="无法访问指定私有仓库，请检查令牌的仓库授权。"}
                                 else {message="发送未确认（HTTP \(code)）；报告仍在手机，可稍后重试。"}
                             }
-                            catch { message="上传未确认成功：身份校验、令牌或网络异常；本机文件仍保留。" }
+                            catch let error as URLError {
+                                if [.notConnectedToInternet,.networkConnectionLost,.timedOut,.dataNotAllowed,.cannotFindHost,.cannotConnectToHost,.dnsLookupFailed].contains(error.code) {
+                                    message="暂时无法连接 GitHub。请检查手机的蜂窝网络权限和互联网；必要时结束车辆连接后断开仪表 Wi-Fi 再重试。本机报告仍保留。"
+                                } else {message="网络发送未确认，报告仍保存在手机，可重新发送。"}
+                            }
+                            catch { message="上传未确认成功：仓库身份、令牌或响应异常；本机报告仍保留。" }
                             busy=false
                         }
-                    }.disabled(!agreed || !UploadPolicy.validToken(token) || busy)
+                    }.disabled(!agreed || !UploadPolicy.validToken(token.trimmingCharacters(in:.whitespacesAndNewlines)) || busy).accessibilityIdentifier("upload.send")
                     Text(message).font(.caption)
                 }
                 Section("报告内容（脱敏）") {

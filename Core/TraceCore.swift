@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 enum Source: String, Codable { case live, systemWindow
     var title:String { self == .live ? "实时只读观察" : "Apple 系统日志" }
@@ -407,5 +410,74 @@ enum UploadPolicy {
         return root.appendingPathComponent("contents").appendingPathComponent("reports")
             .appendingPathComponent(report.effectivePurpose.rawValue).appendingPathComponent(report.source.rawValue)
             .appendingPathComponent(name)
+    }
+}
+
+
+// Distinguish an absent fresh report from denied/corrupt storage, including
+// FileHandle errors that wrap POSIX ENOENT. Never treat EACCES as an empty slot.
+enum LocalReadPolicy {
+    static func isMissing(_ error:Error)->Bool {
+        var e: NSError?=error as NSError
+        for _ in 0..<5 {
+            guard let current=e else{return false}
+            if current.domain==NSCocoaErrorDomain &&
+                (current.code==CocoaError.fileReadNoSuchFile.rawValue || current.code==CocoaError.fileNoSuchFile.rawValue) {return true}
+            if current.domain==NSPOSIXErrorDomain && current.code==Int(POSIXErrorCode.ENOENT.rawValue) {return true}
+            e=current.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
+    }
+}
+
+enum UploadTransaction {
+    enum Failure:Error {case token,identity,response,limit,status(Int)}
+    typealias Transport=(URLRequest) async throws -> (Data,HTTPURLResponse)
+    static func run(_ report:Report,token:String,transport:Transport) async throws {
+        guard UploadPolicy.validToken(token) else {throw Failure.token}
+        let data=try report.json()
+        guard data.count<=2_000_000 else {throw Failure.limit}
+        func request(_ url:URL)->URLRequest {
+            var r=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:25)
+            r.allowsCellularAccess=true
+            r.setValue("Bearer "+token,forHTTPHeaderField:"Authorization")
+            r.setValue("application/vnd.github+json",forHTTPHeaderField:"Accept")
+            r.setValue("2022-11-28",forHTTPHeaderField:"X-GitHub-Api-Version")
+            return r
+        }
+        let (meta,http)=try await transport(request(UploadPolicy.root))
+        guard http.statusCode==200 else {throw Failure.status(http.statusCode)}
+        guard UploadPolicy.accepts(try JSONDecoder().decode(UploadPolicy.Identity.self,from:meta)) else {throw Failure.identity}
+        try Task.checkCancellation()
+        let destination=UploadPolicy.destination(report)
+        // Read-back targets the exact branch used for creating the report.
+        func existingMatches() async throws ->Bool {
+            var url=URLComponents(url:destination,resolvingAgainstBaseURL:false)!
+            url.queryItems=[URLQueryItem(name:"ref",value:"main")]
+            var get=request(url.url!)
+            get.setValue("application/vnd.github.raw+json",forHTTPHeaderField:"Accept")
+            let (bytes,response)=try await transport(get)
+            return response.statusCode==200 && bytes==data
+        }
+        var put=request(destination);put.httpMethod="PUT"
+        put.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        // Deliberately omit sha: this request can create but cannot overwrite.
+        put.httpBody=try JSONSerialization.data(withJSONObject:["message":"Add user-approved sanitized trace","content":data.base64EncodedString(),"branch":"main"])
+        let response:HTTPURLResponse
+        do {(_,response)=try await transport(put)}
+        catch {
+            // A lost response does not tell us whether the server committed.
+            // Read back once; never automatically issue a second PUT.
+            try Task.checkCancellation()
+            if let network=error as? URLError,
+               [.networkConnectionLost,.timedOut,.notConnectedToInternet,.cannotConnectToHost].contains(network.code),
+               (try? await existingMatches())==true {return}
+            throw error
+        }
+        if response.statusCode==201 {return}
+        if response.statusCode==409 || response.statusCode==422 {
+            if try await existingMatches(){return}
+        }
+        throw Failure.status(response.statusCode)
     }
 }
