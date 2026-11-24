@@ -142,7 +142,7 @@ struct TraceView:View {
                         }.padding(.vertical,3)
                     }
                 }
-                if system { systemSection } else { liveSection }
+                if system { systemHelp; systemSection } else { liveSection }
                 if system && !trace.systemReferenceOpen { importSection }
             }
             if let report=trace.report,!trace.recording,!trace.systemReferenceOpen { reportSection(report) }
@@ -172,6 +172,29 @@ struct TraceView:View {
         else {trace.start();focus=true}
     }
     private func requestBegin() { if trace.report != nil {beginConfirm=true} else {begin()} }
+    @ViewBuilder private var systemHelp:some View {
+        Section("一次性准备与导出路径（手机操作）") {
+            DisclosureGroup("A · 怎样启用 Apple 系统蓝牙日志") {
+                Text("1. 用 Safari 打开下方 Apple 官方页面，找到 Bluetooth for iOS/iPadOS。先阅读 Instructions，再下载该项 Profile；可能需要登录 Apple 开发者页面。")
+                Text("2. 打开 iPhone 设置 → 已下载描述文件 → 安装。如果没有该入口，检查设置 → 通用 → VPN 与设备管理。确认来源为 Apple，按官方说明操作。")
+                Text("3. 如官方要求重启或有其他采集准备，请先完成，再正常连接车辆。若无法安装配置或系统不支持，不要强行绕过；返回使用实时观察。")
+                Link("Apple 官方 Profile 与 Instructions",destination:URL(string:"https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios")!)
+                Link("Apple：安装描述文件的官方帮助",destination:URL(string:"https://support.apple.com/102400")!)
+            }.font(.subheadline)
+            DisclosureGroup("B · 完成实验后怎样拿到文件") {
+                Text("1. 先在本页结束时间窗；然后按 Bluetooth Instructions 中与你手机型号、系统匹配的步骤生成 sysdiagnose。不要随意长按组合键，以免触发紧急呼叫或关机。")
+                Text("2. 等系统生成归档。通常在设置 → 隐私与安全性 → 分析与改进 → 分析数据，查找与本次操作时间对应的新 sysdiagnose 文件。")
+                Text("3. 打开该文件 → 分享 → 存储到“文件”。回到本诊断页点“选择文件”。只在本机导入，不将原件上传 GitHub。")
+                Text("4. 完成全部诊断后，按官方说明结束系统记录；如需移除，设置 → 通用 → VPN 与设备管理，只移除本次自己安装的蓝牙日志配置，不碰其他描述文件。")
+                Link("Apple 官方：收集系统诊断的演示",destination:URL(string:"https://developer.apple.com/videos/play/wwdc2022/10119/")!)
+            }.font(.subheadline)
+            DisclosureGroup("C · 找不到文件或没有有效事件") {
+                Text("等日志生成后再查看；若系统没有提供归档、日志中没有可读的 .pklg，或时间窗不匹配，本工具无法凭空恢复通信内容。")
+                Text("直接导入上限：单份 .pklg 32 MiB；.tar/.tar.gz 512 MiB，解压扫描上限 1 GiB。超限请保留原件在自己手机或电脑，勿提交整个归档；可只导入时间窗内支持的 .pklg，或使用实时观察先补充证据。")
+                Text("没有发现可解析的事件不代表车辆没有发送。系统日志的原始载荷、密钥、账号信息一律不导出。")
+            }.font(.subheadline)
+        }
+    }
     @ViewBuilder private var systemSection:some View {
         Section("系统日志时间窗") {
             if !trace.systemReferenceOpen {
@@ -257,7 +280,7 @@ struct TraceView:View {
                     Text("未保留 \(link.omitted) 条（截断）").font(.caption)
                     if let report=trace.report {
                         ForEach(Array(report.windows(for:link.selection).enumerated()),id:\.offset){_,w in
-                            windowRow(w)
+                            windowRow(w,hasATT:true)
                         }
                     }
                     Button("选入本报告"){linkID=link.id;linkConfirm=true}
@@ -265,11 +288,13 @@ struct TraceView:View {
             }
         }
     }
-    private func windowRow(_ w:Report.Window)->some View {
+    private func windowRow(_ w:Report.Window,hasATT:Bool)->some View {
         VStack(alignment:.leading,spacing:4) {
             Text("\(w.marker.title) · +\(w.ms)ms · \(w.durationMs)ms").font(.subheadline.bold())
             Text("广播 \(w.advertisements) / 变化 \(w.changes) / 标准键 \(w.keys) / 网络变化 \(w.networkChanges)").font(.caption)
-            Text("ATT 入 \(w.attInbound) / 出 \(w.attOutbound) / 入站通知 \(w.notificationCount)").font(.caption)
+            if hasATT {
+                Text("ATT 入 \(w.attInbound) / 出 \(w.attOutbound) / 入站通知 \(w.notificationCount)").font(.caption)
+            } else { Text("ATT：尚无已选系统日志链路，未采集/未确认，不是零通信。").font(.caption).foregroundStyle(.secondary) }
             ForEach(Array(w.signatures.prefix(3).enumerated()),id:\.offset){_,s in
                 Text("\(s.direction == .peerToPhone ? "入":"出") \(s.kind.rawValue) · 属性#\(s.attributeAlias.map(String.init) ?? "—") · \(s.valueBytes)字节 ×\(s.count)").font(.caption2.monospaced())
             }
@@ -287,9 +312,9 @@ struct TraceView:View {
             if report.hci == nil && system {Text("未选择可确认的车辆链路；标记和覆盖摘要不是通信内容。").font(.caption).foregroundStyle(.secondary)}
             if report.events.compactMap(\.advertisement).isEmpty && !system {Text("没有观察到目标广播。").font(.caption)}
             if !projection && !system && !report.events.contains(where:{$0.key != nil}) {Text("没有观察到标准按键，不等于车辆没有发送信号。").font(.caption)}
-            ForEach(Array(report.windows.enumerated()),id:\.offset){_,w in windowRow(w)}
+            ForEach(Array(report.windows.enumerated()),id:\.offset){_,w in windowRow(w,hasATT:report.hci != nil)}
             if let url=trace.exportURL {ShareLink(item:url){Label("导出脱敏JSON",systemImage:"square.and.arrow.up")}}
-            Button("预览并上传私有GitHub"){uploadSheet=true}.disabled(trace.importing)
+            Button("预览并上传私有GitHub"){uploadSheet=true}.disabled(trace.importing || trace.discovering)
             Text("GitHub：仅NineBotTrace私有仓库。输入之前生成的细粒度Token，需互联网；车机热点无互联网时，结束诊断后再正常联网上传。").font(.caption).foregroundStyle(.secondary)
             Button("删除此入口本机报告",role:.destructive){eraseConfirm=true}.disabled(trace.importing)
         }

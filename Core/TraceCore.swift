@@ -150,7 +150,7 @@ struct Report: Codable {
     var coverage: [String] {
         ["Purpose: " + effectivePurpose.rawValue,
          "BLE: selected advertising device only; no GATT connection",
-         "Wi-Fi: path/category/identity change only",
+         "Wi-Fi: foreground system network path and Wi-Fi category/identity change only; path is not proof of Wi-Fi association",
          "Keys: allowlisted focused-app hardware keyboard or explicitly enabled existing controller events; no vehicle identity proof",
          "Markers: operator annotations, not button detection",
          "HCI: optional imported selected ACL/ATT metadata; no payload or verified peer identity",
@@ -161,6 +161,7 @@ struct Report: Codable {
         let advertisements: Int; let changes: Int; let keys: Int
         let attInbound: Int; let attOutbound: Int
         let networkChanges:Int; let notificationCount:Int
+        let attAvailable:Bool
         let signatures:[Signature]
     }
     struct Signature:Codable {
@@ -193,7 +194,7 @@ struct Report: Codable {
                 attOutbound:packets.filter{$0.direction == .phoneToPeer}.count,
                 networkChanges:recent.filter{$0.network?.changed == true}.count,
                 notificationCount:packets.filter{$0.direction == .peerToPhone && ($0.kind == .notify || $0.kind == .indicate)}.count,
-                signatures:signatures)
+                attAvailable:selection != nil,signatures:signatures)
         }
     }
     private struct Export: Encodable {

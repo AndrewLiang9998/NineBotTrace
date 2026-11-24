@@ -104,9 +104,9 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
         systemSeconds=Int(min(180,delta))
         if delta>=180 { finishSystemWindow() }
     }
-    func foreground() { tickSystem() }
+    func foreground() { tickSystem(); if systemReferenceOpen && systemTimer==nil { armSystemTimer() } }
     func leave() { stopDiscovery(); if recording { stop(.background) }; systemTimer?.invalidate();systemTimer=nil }
-    var canImport:Bool { report != nil && report?.stop != .clockChanged && !busy && purpose != .legacy }
+    var canImport:Bool { method == .systemWindow && report != nil && report?.stop != .clockChanged && !busy && purpose != .legacy }
 
     func authorizeWiFi() {
         guard purpose != .legacy, method == .live, !recording,!discovering else { return }

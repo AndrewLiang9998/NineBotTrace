@@ -52,6 +52,8 @@ final class TraceCoreTests:XCTestCase {
             XCTAssertEqual(report.windows(for:selection).first?.attInbound,1)
             XCTAssertEqual(report.windows(for:selection).first?.attOutbound,1)
             XCTAssertNil(report.hci)
+            XCTAssertEqual(report.windows.first?.attAvailable,false)
+            XCTAssertEqual(report.windows(for:selection).first?.attAvailable,true)
         }
     }
     func testRepositoryRestriction() throws {
