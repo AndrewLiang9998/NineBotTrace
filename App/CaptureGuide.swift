@@ -13,6 +13,7 @@ struct CaptureGuide:View {
     @State private var uploading=false
     @State private var rawUploading=false
     @State private var uploadSettings=false
+    @State private var showMore=false
     @State private var stopConfirm=false
     var body:some View {
         List {
@@ -122,7 +123,9 @@ struct CaptureGuide:View {
             Button("第2步：上传这次完整日志"){rawUploading=true}
                 .disabled(capture.copying || capture.failed || s.rawFiles.isEmpty)
                 .accessibilityIdentifier("capture.rawUpload")
-            DisclosureGroup("其他方式（平时不用）") {
+            Button(showMore ? "收起其他方式":"其他方式（平时不用）"){showMore.toggle()}
+                .accessibilityIdentifier("capture.more").accessibilityValue(showMore ? "expanded":"collapsed")
+            if showMore {
             Button("导出本次文件夹供 Mac 分析"){exporting=true}
                 .disabled(capture.copying || capture.failed).accessibilityIdentifier("capture.export")
             if s.rawFiles.isEmpty{Text("目前只有操作时间线；没有原始通信。可先导出时间线，在 Mac 上与原始日志放在一起。").font(.caption)}
@@ -133,7 +136,7 @@ struct CaptureGuide:View {
             if let report=s.uploadReport(),s.uploadReceipt?.matches(report)==true {Text("这份摘要已上传成功").foregroundStyle(.green)}
             Text("完整日志和摘要都支持蜂窝数据、普通 Wi-Fi。采集结束后若车机热点不能上网，先断开该热点；在系统设置允许 NineBotTrace 使用蜂窝数据。需要分析协议时请选择上方完整日志上传。")
                 .font(.caption)
-            }.accessibilityIdentifier("capture.more")
+            }
             DisclosureGroup("查看操作时间与原件摘要") {
                 ForEach(Array(s.marks.enumerated()),id:\.offset){_,mark in Text("\(mark.elapsedMs/1000)s · \(mark.action.title)")}
                 ForEach(s.rawFiles,id:\.filename){raw in Text("\(raw.filename)\n\(raw.bytes) bytes\nSHA-256 \(raw.sha256)").font(.caption).textSelection(.enabled)}
