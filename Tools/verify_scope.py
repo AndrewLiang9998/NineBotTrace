@@ -22,4 +22,9 @@ capture=(root/"App/CaptureGuide.swift").read_text(encoding="utf-8")
 store=(root/"Core/LocalCaptureStore.swift").read_text(encoding="utf-8")
 assert "UploadView(report:report" in capture and "capture.session?.uploadReport()" in capture
 assert "URLSession" not in store and "isExcludedFromBackup=true" in store
+raw=(root/"Core/RawUpload.swift").read_text(encoding="utf-8")
+assert "UploadPolicy.accepts" in raw and "bundle.chunk(item)" in raw
+assert 'putExact("manifest.json",bundle.manifestData)' in raw
+assert "readback==bundle.manifestData" in raw
+assert "raw-captures/" in (root/"Core/RawCapture.swift").read_text(encoding="utf-8")
 print("PASS: source-scope guard (not a proof of radio noninterference)")

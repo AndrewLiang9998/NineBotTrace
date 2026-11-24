@@ -1,10 +1,10 @@
-# NineBotTrace 0.5.0 / Build 11：MMAX2 手机采集
+# NineBotTrace 0.6.0 / Build 12：MMAX2 手机采集
 
 本版在原有投屏、按键工具外增加三套逐步流程。仅记录操作时间并保留 Apple 系统提供的日志，不主动连接或写入车辆。真实协议是否完整取决于日志；用户看到连接成功不等于已经解析认证。
 
 ## 安装与首次设置
 
-GitHub Actions 的 `NineBotTrace-0.5.0-B11-unsigned-iPhoneOS` 是未签名 iPhone IPA，需要自己的签名方式安装。最低 iOS 17。系统日志流程与本地保存不依赖 SSID；原有实时 Wi-Fi 信息功能受签名权限和系统授权影响。
+GitHub Actions 的 `NineBotTrace-0.6.0-B12-unsigned-iPhoneOS` 是未签名 iPhone IPA，需要自己的签名方式安装。最低 iOS 17。系统日志流程与本地保存不依赖 SSID；原有实时 Wi-Fi 信息功能受签名权限和系统授权影响。
 
 1. 打开 App 首页 → **MMAX2 认证、启动与保活采集**。
 2. 点 **Apple 官方蓝牙日志 Profile / Instructions**，在 https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios 找到 Bluetooth for iOS/iPadOS。Apple 可能要求登录。按对应 Instructions 安装、重启或开始记录。开发者模式不能替代日志配置。具体组合键和采集步骤以该 Instructions 为准。
@@ -38,17 +38,32 @@ GitHub Actions 的 `NineBotTrace-0.5.0-B11-unsigned-iPhoneOS` 是未签名 iPhon
 1. 立即按 Apple Bluetooth Instructions 生成对应的 sysdiagnose，等待系统完成。通常从设置 → 隐私与安全性 → 分析与改进 → 分析数据找到对应时间文件，分享存到 **我的 iPhone**；以当前系统 Instructions 为准。
 2. 回本轮完成页 → **保留原始日志到本机** → 选 `.pklg`、`.tar`、`.tar.gz` 或 `.zip`。支持最大2 GiB单文件，保持页面前台并留足空间；iCloud来源需先完成下载。
 3. App 流式复制整个文件，保存每份原件字节数及 SHA-256。不会只保留旧解析器能读出的片段。重复导入产生独立副本，不覆盖旧原件。
-4. **导出本次文件夹供 Mac 分析** → 选“我的 iPhone”的本地目录 → 在“文件”App 用 AirDrop 发到自己的 Mac。目录名为会话 UUID，包含 `capture-local.json` 和 `original-UUID.*`。
+4. 可选额外备份：**导出本次文件夹供 Mac 分析** → 选“我的 iPhone”的本地目录 → 在“文件”App 用 AirDrop 发到自己的 Mac。目录名为会话 UUID，包含 `capture-local.json` 和 `original-UUID.*`。
 5. 未复制成功的 `.partial` 是不完整文件，不是采集成功证据。原始来源文件仍在原处。原件保存在 App 本机并排除系统备份；卸载会丢失，及时导出。手动选择云盘导出会把该副本交给所选服务。
 6. 大于2 GiB或系统不支持直接导入时，原件直接留 Mac，先导出操作时间线并与原件放在一起。时间线中原件数为0不会显示成“已抓到通信”。
 
-## 手机网络上传到 GitHub
+## 手机直接上传完整蓝牙数据（推荐）
 
-完成页点 **用手机网络上传采集摘要**。复用原上传器，允许蜂窝、低数据模式及普通 Wi-Fi；iOS最终决定路由，不能保证同时连接无网车机热点时自动走蜂窝。采集结束后可先断开车机热点，在设置中允许 NineBotTrace 使用蜂窝数据，再上传。
+完成页点 **上传完整蓝牙日志＋时间线到私有 GitHub**。先点 **在手机提取并核验蓝牙日志**；支持 `.pklg`、`.tar`、`.tar.gz`，从完整 sysdiagnose 中只提取蓝牙 `.pklg`，完整 sysdiagnose 仍留本机。每份日志保留全部字节，不裁剪认证载荷和时间范围。ZIP/logarchive 当前只能本机保留，不作为手机提取输入；请优先导入 Apple 生成的 tar.gz。
 
-目标固定为私有 `AndrewLiang9998/NineBotTrace`，路径 `reports/capture/systemWindow/`。使用仅授权这个仓库 **Contents: Read and write** 的细粒度令牌，粘贴到上传页，预览JSON后确认。Token不落盘、不写进报告或仓库；每次发送需输入。401/403检查令牌，404检查私有仓库访问权限，断网保留报告再试。
+第一次点 **首次导入上传配置（只需一次）**，选择本人上传配置文件，凭据保存在本机钥匙串；以后自动使用，**无需反复粘贴 Token**。核对目标私有仓库 `AndrewLiang9998/NineBotTrace`，确认本轮完整数据后点 **上传 / 继续上传**。上传包含完整蓝牙原始字节、SHA-256、绝对时间、操作标记与填写的车型/版本，可能包含认证材料及同一日志里的其他设备通信。整包其他系统文件不会上传。凭据不进入源码、安装包或诊断日志；个人配置文件只在本人设备保管。
 
-上传字段：采集类型、相对毫秒操作时间、人工观察结果、时间关联有效性、原件数量和总大小。**不上传原始日志、认证载荷、密钥、实际文件名、原件哈希、绝对时间或填写的设备资料。** 上传和本地原件是两条独立路径。重试使用同一修订路径；回执丢失会读回核对，不自动重复写入。新增原件产生新修订。GitHub摘要本身不足以还原协议，原始数据留Mac进一步分析。
+允许蜂窝、低数据模式与普通 Wi-Fi；iOS 决定路由。采集结束后如车机热点无法上网，先断开它，在设置中允许 NineBotTrace 使用蜂窝数据。上传时保持页面前台，切后台会暂停，回来可继续。
+
+分块以可逆 Base64 保存到 `raw-captures/<会话UUID>/<清单SHA-256>/`，不是摘要。App 核验每块，最后提交并回读 `manifest.json`。成功页显示目录链接，发送该链接即可分析，不必再通过 Mac 转文件。网络中断、退出或重开后选择本轮继续：已有相同分块会跳过，不覆盖不同内容。本机原件、分块与成功回执继续保留；卸载 App 前确认远端完整。
+
+原有 **用手机网络上传采集摘要** 仍可用，但它只含相对时间、结果和原件数量，不能用于还原协议。需要认证/启动/保活分析时使用完整上传。
+
+## 分析者从私有仓库还原（你不必先做）
+
+下载成功页对应的整个目录，包含 manifest.json 和全部 .b64，然后：
+
+```sh
+python3 Tools/restore_raw_capture.py "下载的目录" "全新还原目录"
+python3 Tools/analyze_raw_ble.py "全新还原目录/bluetooth-000.pklg" "新的ATT记录.jsonl"
+```
+
+工具先验证每块与全文件 SHA-256，逐字节还原 .pklg。ATT 工具重组固定通道分片，保存完整载荷、方向、连接句柄与时间；重复包及间隔只作为保活候选，不直接认定协议含义。manifest 的操作时间用于对照连接、投屏开始和静置阶段。原始包仍可用 Apple PacketLogger 分析。应用层密文不会自动解密。
 
 ## Mac分析与完整性核对
 
@@ -66,4 +81,4 @@ python3 Tools/inspect_capture.py "/Users/你的用户名/Downloads/会话UUID"
 
 ## 验证边界
 
-CI运行共享Swift核心测试、原件完整性工具测试、iPhoneOS编译、模拟器编译与引导UI测试。它们不代表真实iPhone日志可用、蜂窝上传路由、AirDrop传输或MMAX2实车认证已经验证。真实原件和用户数据不进入CI。
+CI运行共享Swift核心测试、原件完整性工具测试、iPhoneOS编译、模拟器编译与引导UI测试。它们不代表真实iPhone日志可用、蜂窝上传路由、AirDrop传输或MMAX2实车认证已经验证。CI 的自动化测试使用合成数据；不会读取 raw-captures 中的实车原件，构建不包含上传凭据。

@@ -1,52 +1,44 @@
-# NineBotTrace 0.5.0 / Build 11
+# NineBotTrace 0.6.0 / Build 12 — 个人专用版
 
-新增首页「MMAX2 认证、启动与保活采集」：连接前认证4分钟窗、仪表启动4分钟窗、保活10分钟窗（连续正常观察目标5分钟），含后台返回计时、操作结果、历史恢复、本机原始日志完整复制与SHA-256、整轮文件夹导出Mac。原始数据不上传；可通过蜂窝网络手动上传相对时间/结果/原件数量大小的脱敏摘要到本仓库。每轮独立保留，不覆盖旧采集。原有按键和投屏诊断继续可用。
+MMAX2 的 BLE 认证、仪表启动和保活分步采集工具。此版支持在 iPhone 上从 sysdiagnose 提取完整蓝牙日志，通过蜂窝网络或普通 Wi-Fi 直接上传到私有 AndrewLiang9998/NineBotTrace，同时保留本机原件。原有投屏与按键诊断继续可用。最低 iOS 17。
 
-完整操作见 [MMAX2 手机采集与 Mac 分析](MMAX2_手机采集与Mac分析.md)。这些流程依赖 Apple 系统实际提供的日志，不代表MMAX2认证协议已经解出；实车日志与蜂窝路由需手机验证。
+## 个人上传凭据
 
-以下为原有诊断模块说明，其3分钟/单槽限制不适用于新的MMAX2采集模块。
+首次在完整日志上传页导入本机上传配置文件，凭据进入 iPhone 钥匙串（WhenUnlockedThisDeviceOnly，不同步），以后自动使用，无需反复粘贴。凭据不进入源码、安装包或诊断日志。配置文件只留本人设备，不提交仓库或转发；凭据失效时重新导入。UI 自动化测试显式使用 --ui-testing 禁用已保存凭据，不访问真实上传接口。
 
-只读、停车状态诊断工具。独立于 NineBotPlay，最低 iOS 17。不修改九号出行，不主动连接/订阅/读写 GATT，不发车辆命令，不改 Wi-Fi，不抢占媒体控制，不运行后台采集，不上传原始包。系统扫描可能有无线开销，不能保证物理零干扰。发现导航不稳定立即停止。
+## 手机上怎么用
 
-## 0.3.1 简单模式
-首页直接进入测试投屏或测试车键，不需要选择采集技术。首次按 Apple 官方说明准备系统蓝牙日志；每次停车确认后跟随单步操作，投屏记录开始与出画结果，按键同一键三次，10秒间隔。结束后导入系统日志，确认自己的设备数据并自愿允许有限匿名候选汇总。只把相对操作窗口计数、方向及通知数量摘要（最多3项、无属性编号、无原始数据、无身份、无逐包时间）加入报告。仅为相关性假设，不是车辆身份或协议内容；截断链路不参与候选排名。高级入口保留实时观察和已确认链路选择。报告仍由用户确认发送。保存失败仍允许结束测试，可重新保存；恢复页面按键选择与标记一致，缺少的车键可以跳过。失败可重新保存、导入或发送；Token不持久保存。开发者模式不解除系统沙箱。实际系统日志可用性与按键识别须真机验证。
+1. 通过自己的签名方式安装 Actions 生成的 unsigned iPhoneOS IPA。
+2. 先按 [Apple Bluetooth 日志说明](https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios)准备系统日志。
+3. 首页「MMAX2 认证、启动与保活采集」，选目标，填写车型/版本，跟随操作。
+4. 每轮结束生成对应 sysdiagnose，存入「我的 iPhone」，回本轮页面「保留原始日志到本机」。
+5. 点「上传完整蓝牙日志＋时间线到私有 GitHub」→「在手机提取并核验蓝牙日志」。第一次点「首次导入上传配置」选择本人配置文件；以后无需再导入。确认本轮数据→「上传 / 继续上传」。
+6. 显示完整上传成功后，将成功页的目录链接交给分析者。通常不再需要用 Mac 解包或转发。
 
-## 原双诊断工作流
-首页选择「投屏 / CarPlay 诊断」或「原车按键诊断」，再选择 Apple 系统日志（推荐）或实时只读观察（补充）。每个目的/方式有独立本机报告槽，只替换对应最近一份；开始前明确确认。旧版报告保留为只读入口。页面内有完整中文操作指南、Apple 配置入口、系统诊断文件查找与保存路径、导入上限及失败说明。未选择 ATT 链路时报告标为不可观测，不能把0当作实际通信次数。投屏的系统日志窗口最多60秒并由下一标记截断；按键系统日志10秒、实时5秒。标记是人工事件。系统时间窗用墙钟与单调时钟比对，时钟跳变使关联失效。应用前台可见时自动结束超时，回前台同样检查。零候选、部分日志及截断结果保留为覆盖摘要，不冒充捕获。新导入清除旧链路归属，报告修订使用独立GitHub文件名。无车辆控制、原始载荷、后台抓包或认证变更。建议先使用系统日志研究启动，再用实时观察作为补充。没有实车结果前不得宣称独立唤醒已解决。
+[完整中文采集说明](MMAX2_手机采集与Mac分析.md)
 
-## 手机操作
-1. 先正常连接车辆及九号出行，停车。打开 NineBotTrace，确认停车。
-2. 可选授权 Wi-Fi 信息；必须有实际签名 entitlement 和精确位置授权才可能返回 SSID/BSSID。本工具不请求坐标，原始身份只用于 RAM 中比较。
-3. 发现设备并选择自己的车。已连接设备只有匹配已知服务时可能列出；连接后不广播很常见。未发现时可只记网络/按键。
-4. 开始观测（180秒、1500事件上限）。先留静止基线。点击对应标记，在5秒内按一次原车显示/媒体按钮。标记不是自动识别。
-5. 标准硬件键仅在本 App 焦点内观察，并返回 ignored，不消费事件。可选启用唯一已经连接的标准扩展游戏控制器，仅D-pad和A/B，不主动发现或配对；不是车辆身份确认。不能获得其他 App 的专有 BLE/HID 或媒体键。广播聚合为250ms窗口。
-6. 停止或切到后台即结束。导出 JSON，或在上传页面检查全部实际 JSON。
-7. GitHub 上传固定到私有仓库 AndrewLiang9998/NineBotTrace；先校验仓库ID及 private，使用手机上临时输入、仅该仓库 Contents 读写的 fine-grained PAT。令牌不保存、不打印、不嵌入源码，拒绝重定向；需有互联网。无网络可稍后上传。每个报告唯一文件名，不覆盖既有文件。提交后即使删除本机文件也仍可能留在 Git 历史。
+## 原始数据与传输
 
-## 系统蓝牙日志：跨 App 证据入口
-Apple 官方 [Profiles and Logs](https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios) 的 Bluetooth for iOS/iPadOS 描述文件和说明是系统采集入口，安装是独立自愿步骤，不自动配置系统。按照对应系统说明开始记录。在 App 建立3分钟系统时间窗后，正常进入九号出行、开启投屏、停车操作显示键。时间窗不在后台抓取数据。切换前可做时间标记，返回后手动结束，再导入日志。匿名候选链路可按标记窗口预览入站和出站事件，不能凭相关性确认身份。按 Apple 说明生成诊断。可在手机 Files 直接导入 .pklg、.tar 或 .tar.gz。原生有界流式读取：压缩文件最大512MiB、解压扫描最大1GiB、最多8份32MiB的PacketLogger，最多32个匿名候选链路；超限或不完整归档拒绝。不会在磁盘解包。PAX/GNU扩展名等变种可能无法识别。也可在自己的电脑使用 Tools/extract_pklg.py 列出候选序号、提取指定成员。绝不上传归档或原始 .pklg。导入限32MiB，限定本地保存的时间窗，解析完整 ACL 中固定 ATT 通道，按匿名 HCI 连接句柄分组，并区分断开后重用。只保留相对时间、方向、类型、匿名属性号和字节数；不含原始内容、地址、认证载荷、密钥。选择匿名链路不证明车型。分片、EATT、其他 PacketLogger 变种及系统日志不可用均有明确限制；无数据不是无通信。
+- 上传原始 .pklg 的全部字节，含未知记录、收发数据、时间戳和应用层密文；没有根据解析器或操作窗口裁剪。
+- 只从 sysdiagnose 提取 regular .pklg 成员，不上传其他系统诊断文件，不按归档路径写文件。支持 USTAR、PAX path/size、GNU long name；不把符号链接作为日志。
+- 原件复制上限单文件 2 GiB；手机解包展开上限 4 GiB，单个 .pklg 上限 256 MiB，每个归档至多64份。ZIP/logarchive 可本机保留，当前不能直接提取上传；请选择 Apple 的 .tar.gz/.tar 或 .pklg。超限、损坏、不支持时明确失败并保留原件。
+- 每 512 KiB 原始字节编码成一个 .b64 文件，完整可逆，不是摘要。每块及整份原始日志均有 SHA-256；manifest 包含操作时间、时钟有效性和填写的车型/版本。编码与 API 请求封装增加流量。
+- 固定私有仓库 ID，拒绝重定向；串行请求并按 [GitHub 官方建议](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)间隔写入。限流后保留进度并等待，手动继续。
+- raw-captures/<session UUID>/<manifest SHA-256>/ 存储分块，manifest.json 最后提交。没有 manifest 表示未完成；完成前必须验证回读。
+- 重试核对已有同名文件，内容相同则跳过，不同则停止且不覆盖。写入回应丢失会读回确认。退出、切后台或网络中断可稍后重新打开本轮继续。
+- 本机原件、准备包、成功回执均保留。没有自动清理；卸载 App 会丢失本机文件。系统完整原件排除备份，建议确认上传成功后自行保管。
 
-## 可选电脑路线（无需Mac）
-pymobiledevice3 官方 [USB网络采集](https://doronz88.github.io/pymobiledevice3/latest/guides/packet-capture/) 与 [Bluetooth logger](https://github.com/doronz88/pymobiledevice3/blob/master/docs/guides/cli-recipes.md)；也可用 libimobiledevice idevicebtlogger。根据版本及系统条件使用自己的受信任iPhone，原始文件留本地。Tools/network_summary.py 用本地 tshark 离线筛选您指定车辆私有IP的UDP 5012/5013，输出秒级方向/长度统计，不保留IP或载荷；并非手机实时抓包。两个Python工具都不自动上传。原始日志可能包含个人数据，切勿提交仓库。
+## 分析与验证
 
-## 调研依据
-- Apple CoreBluetooth scanForPeripherals / retrieveConnectedPeripherals：广播与已连接设备发现不等于跨App数据读取。
-- Apple NEHotspotNetwork.fetchCurrent：Wi-Fi 信息权限定条件；SwiftUI onKeyPress：仅焦点视图硬件键。
-- [BLEScanner](https://github.com/gundrabur/BLEScanner)：扫描节流与广播变化设计；[IOS-BLE-Library](https://github.com/nordicsemi/IOS-BLE-Library)：生产/模拟接口分离参考。
-- [Wireshark PacketLogger reader](https://github.com/wireshark/wireshark/blob/master/wiretap/packetlogger.c) 与 [BTstack format writer](https://github.com/bluekitchen/btstack/blob/master/tool/create_packet_log.py)：公开记录格式（本项目自行实现有界元数据读取，未复制上游实现）。
-- [GitHub Contents API](https://docs.github.com/en/rest/repos/contents#create-or-update-file-contents)：用户授权上传。
+分析者取得该私有目录后：
 
-## 验收
-swift test 测试应用实际共享的 Core/，含脱敏、窗口、长度、句柄重用、过期事件、仓库限制；关键组重复100次。Tools/verify_scope.py 是静态范围保护，不是无线硬件测试。Actions 使用真实 Xcode iphoneos build，输出 unsigned IPA，需用户自己的有效侧载签名。当前的真机 BLE、Wi-Fi、原车按键、真实系统日志、GitHub 真机上传均需实际验收，不能以模拟通过代替。没有做车辆控制或独立唤醒功能。
+```sh
+python3 Tools/restore_raw_capture.py raw-captures/SESSION/DIGEST restored-new
+python3 Tools/analyze_raw_ble.py restored-new/bluetooth-000.pklg att-new.jsonl
+```
 
-## 0.4.0
-按键试验需完整10秒观察及操作人确认，未确认、重试、中断不计入成功操作。系统时间使用包含休眠的连续时钟，旧版未结束的时间窗不混用时钟；保持文件保护，解锁后恢复读取/保存。发送回执按报告版本保存在本机。候选仅为匿名相关性，增加有界方向、类型、长度区间和2秒统计。分片、其他通道、格式异常计数，不宣称全部解析。真机仍待验证。
+还原工具先校验全部分块与整文件，再写入新目录，拒绝覆盖。分析工具保存完整固定 ATT 通道载荷，重组 ACL 分片，输出未知/缺失记录覆盖统计与重复载荷的间隔候选；结合 manifest 中 UTC 操作时间分析认证、启动、保活。输出含原始数据，同样仅限私下保管。EATT/其他通道明确计数，不冒充解析成功；应用层密文不会自动变成明文。
 
-## 0.4.1
-预留按键确认时间；旧报告的编码升级获得新修订号；有界读取旧报告；后台线程完成候选分析。归档终止后验证零填充和gzip完整性。加入真实 SwiftUI 界面路径的 iPhone 模拟器测试，不启动系统日志或车辆控制，不做真实上传。仍须实机验收。
+App 不能跨进程直接截获九号出行 BLE，依赖 Apple 系统日志导出。系统可能省略载荷；原始日志内是否包含完整认证、目标车辆身份与保活含义必须根据实车证据核对。本工具不发车辆指令、不连接 GATT、不解绑、不改车辆配置。此版解决采集和传输，不宣称独立启动仪表协议已完成。
 
-## 0.4.2
-修复准备确认与界面测试卡住问题：全行确认按钮，必须显式确认，不跳过安全条件；新增新安装文件缺失判定。上传使用允许蜂窝/低数据网络的临时会话，仍由iOS决定路由；仅手动确认发送，断网保留报告，回执丢失或冲突时只读取同一main文件校验，不自动重复写入，不保存Token。新增生产上传事务的模拟HTTP测试，无真实凭证或诊断数据上传。真实蜂窝路由仍须手机验证。
-
-## 0.4.3
-按键确认区域独立于懒加载列表，底部固定确认、重试及停止按钮；原10秒计时与真实操作确认条件未放宽。停止和重新测试共享一个确认弹窗，避免同一层叠加多个确认状态。模拟器回归检查明确的按键观察页和实际确认控制，失败输出可访问性树，未跳过失败场景。
+Actions 执行共享 Swift Core 测试、Python 回归、iPhoneOS arm64 Release 编译、Simulator 编译及引导流程 UI 测试；构建成功后生成未签名 IPA。真实车辆、实际 iPhone 上传与系统日志覆盖度仍需实测。源码检查只检查已知主动操作入口，不证明无线零干扰。

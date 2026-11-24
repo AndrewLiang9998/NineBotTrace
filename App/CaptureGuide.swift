@@ -11,6 +11,7 @@ struct CaptureGuide:View {
     @State private var importing=false
     @State private var exporting=false
     @State private var uploading=false
+    @State private var rawUploading=false
     @State private var stopConfirm=false
     var body:some View {
         List {
@@ -18,7 +19,7 @@ struct CaptureGuide:View {
                 Text("MMAX2 三步采集").font(.title2.bold())
                 Text(capture.status).accessibilityIdentifier("capture.status")
                 if capture.failed{Button("重试保存 / 读取"){capture.retry()}}
-                Text("本页只记录操作时间；真正的蓝牙日志由 Apple 系统记录。原始数据按次保留本机，用于 Mac 分析。")
+                Text("本页记录操作时间；真正的蓝牙日志由 Apple 系统记录。导入后可直接用手机上传完整蓝牙日志到你的私有 GitHub，本机保留原件。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if capture.running,let session=capture.session {running(session)}
@@ -48,6 +49,9 @@ struct CaptureGuide:View {
         .sheet(isPresented:$uploading){
             if let report=capture.session?.uploadReport(){UploadView(report:report,onSuccess:{capture.uploaded(report)})}
         }
+        .sheet(isPresented:$rawUploading){
+            if let session=capture.session,let folder=capture.folder{RawUploadView(session:session,folder:folder)}
+        }
         .confirmationDialog("提前结束并保留已有操作时间？",isPresented:$stopConfirm,titleVisibility:.visible){
             Button("结束并保留记录",role:.destructive){capture.mark(.interrupted)}
             Button("继续采集",role:.cancel){}
@@ -57,7 +61,7 @@ struct CaptureGuide:View {
         Section("新建一轮采集") {
             Picker("采集目标",selection:$kind){ForEach(CaptureKind.allCases){Text($0.title).tag($0)}}.accessibilityIdentifier("capture.kind")
             Text(kind.preparation)
-            DisclosureGroup("车型与版本（只保存在本机）") {
+            DisclosureGroup("车型与版本（完整数据上传时一同发送）") {
                 TextField("车型",text:$context.vehicle)
                 TextField("彩屏固件",text:$context.displayFirmware)
                 TextField("中控固件",text:$context.centralFirmware)
@@ -109,15 +113,18 @@ struct CaptureGuide:View {
             Button(capture.copying ? "正在复制原件…":"保留原始日志到本机"){importing=true}
                 .disabled(capture.copying || capture.failed).accessibilityIdentifier("capture.import")
             Text("已保留完整原件 \(s.rawFiles.count) 份").accessibilityIdentifier("capture.rawCount")
+            Button("上传完整蓝牙日志＋时间线到私有 GitHub"){rawUploading=true}
+                .disabled(capture.copying || capture.failed || s.rawFiles.isEmpty)
+                .accessibilityIdentifier("capture.rawUpload")
             Button("导出本次文件夹供 Mac 分析"){exporting=true}
                 .disabled(capture.copying || capture.failed).accessibilityIdentifier("capture.export")
             if s.rawFiles.isEmpty{Text("目前只有操作时间线；没有原始通信。可先导出时间线，在 Mac 上与原始日志放在一起。").font(.caption)}
-            Text("请选择‘我的 iPhone’里的本地文件夹，再用‘文件’App 的 AirDrop 发到自己的 Mac。选 iCloud 或其他云盘会上传到对应服务。原件不会进入 GitHub 摘要上传。")
+            Text("手机上传会提取 sysdiagnose 里的完整 .pklg，无需先转 Mac。导出文件夹是可选的额外备份；摘要上传仍只发送摘要。")
                 .font(.caption)
             Button("用手机网络上传采集摘要"){uploading=true}
                 .disabled(capture.copying || capture.failed).accessibilityIdentifier("capture.upload")
             if let report=s.uploadReport(),s.uploadReceipt?.matches(report)==true {Text("这份摘要已上传成功").foregroundStyle(.green)}
-            Text("支持蜂窝数据和普通 Wi-Fi。采集结束后若车机热点不能上网，先断开该热点；确认系统设置允许 NineBotTrace 使用蜂窝数据。只发送相对操作时间、结果和原件份数/大小，原始内容留本地。")
+            Text("完整日志和摘要都支持蜂窝数据、普通 Wi-Fi。采集结束后若车机热点不能上网，先断开该热点；在系统设置允许 NineBotTrace 使用蜂窝数据。需要分析协议时请选择上方完整日志上传。")
                 .font(.caption)
             DisclosureGroup("查看操作时间与原件摘要") {
                 ForEach(Array(s.marks.enumerated()),id:\.offset){_,mark in Text("\(mark.elapsedMs/1000)s · \(mark.action.title)")}

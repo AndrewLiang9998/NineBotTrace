@@ -564,7 +564,7 @@ struct TraceView:View {
             ForEach(Array(report.windows.enumerated()),id:\.offset){_,w in windowRow(w,hasATT:report.hci != nil)}
             if let url=trace.exportURL {ShareLink(item:url){Label("导出脱敏JSON",systemImage:"square.and.arrow.up")}}
             Button("预览并上传私有GitHub"){uploadSheet=true}.disabled(trace.importing || trace.discovering || trace.saveFailed)
-            Text("GitHub：仅NineBotTrace私有仓库。输入之前生成的细粒度Token，需互联网；车机热点无互联网时，结束诊断后再正常联网上传。").font(.caption).foregroundStyle(.secondary)
+            Text("GitHub：仅NineBotTrace私有仓库。自动使用本机钥匙串上传凭据，需互联网；车机热点无互联网时，结束诊断后再正常联网上传。").font(.caption).foregroundStyle(.secondary)
             Button("删除此入口本机报告",role:.destructive){eraseConfirm=true}.disabled(trace.importing)
         }
     }
@@ -572,7 +572,7 @@ struct TraceView:View {
 struct UploadView:View {
     let report:Report
     var onSuccess:()->Void = {}
-    @State private var token=""
+    @State private var token=PersonalUploadCredential.value
     @State private var agreed=false
     @State private var busy=false
     @State private var message=""
@@ -585,7 +585,8 @@ struct UploadView:View {
                     Text(report.effectivePurpose.title+" · "+report.source.title).font(.subheadline)
                     Text("仅发送下方脱敏报告。上传前再次验证仓库ID及私有状态。不同诊断和修订采用独立路径，不覆盖之前报告。不会上传原始日志或设备名称。GitHub提交会保留历史。").font(.caption)
                     Link("创建仅此仓库 Contents 读写的细粒度令牌",destination:URL(string:"https://github.com/settings/personal-access-tokens/new")!)
-                    SecureField("github_pat_…（不保存）",text:$token).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(busy).accessibilityIdentifier("upload.token")
+                    Text("自动使用已保存的本机钥匙串凭据。首次可在原始日志上传页导入配置；若凭据失效，可在下方临时替换。").font(.caption)
+                    SecureField("github_pat_…（临时替换）",text:$token).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(busy).accessibilityIdentifier("upload.token")
                     Button {agreed.toggle()} label:{
                         Label(agreed ? "已同意发送这份脱敏报告":"确认同意发送这份脱敏报告",systemImage:agreed ? "checkmark.circle.fill":"circle")
                             .frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,6).contentShape(Rectangle())
@@ -595,7 +596,7 @@ struct UploadView:View {
                         let credential=token.trimmingCharacters(in:.whitespacesAndNewlines)
                         token=""; busy=true; agreed=false; message="正在连接 GitHub；报告已保存在手机。若网络不通，请稍后重试。"
                         Task {
-                            do { try await GitHubUploader.upload(report,token:credential); message="已发送成功，可以关闭页面。";onSuccess() }
+                            do { try await GitHubUploader.upload(report,token:credential); try PersonalUploadCredential.save(credential); message="已发送成功，可以关闭页面。";onSuccess() }
                             catch let GitHubUploader.Failure.status(code) {
                                 if code==401 || code==403 {message="GitHub令牌无效、过期或权限不足。请检查之前创建的令牌。"}
                                 else if code==404 {message="无法访问指定私有仓库，请检查令牌的仓库授权。"}

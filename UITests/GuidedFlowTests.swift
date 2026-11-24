@@ -15,7 +15,7 @@ final class GuidedFlowTests:XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:p,object:e)],timeout:timeout),.completed,"Not enabled: \(e.debugDescription)")
     }
     private func begin(_ id:String)->XCUIApplication {
-        let app=XCUIApplication();app.launch()
+        let app=XCUIApplication();app.launchArguments=["--ui-testing"];app.launch()
         let entry=app.descendants(matching:.any)[id].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout:15));entry.tap()
         let ready=app.buttons["guided.ready"];visible(ready,in:app)
@@ -27,7 +27,7 @@ final class GuidedFlowTests:XCTestCase {
         return app
     }
     func testCaptureAuthenticationRecoveryAndLocalExport() {
-        let app=XCUIApplication();app.launch()
+        let app=XCUIApplication();app.launchArguments=["--ui-testing"];app.launch()
         let entry=app.buttons["home.capture"]
         XCTAssertTrue(entry.waitForExistence(timeout:15));entry.tap()
         let ready=app.buttons["capture.ready"],begin=app.buttons["capture.begin"]
@@ -42,6 +42,8 @@ final class GuidedFlowTests:XCTestCase {
         let done=app.buttons["capture.completed"];visible(done,in:app);done.tap()
         let count=app.staticTexts["capture.rawCount"];visible(count,in:app)
         XCTAssertTrue(count.label.contains("0"),"No system log has been imported")
+        let rawUpload=app.buttons["capture.rawUpload"];visible(rawUpload,in:app)
+        XCTAssertFalse(rawUpload.isEnabled,"No original logs means no raw upload")
         let export=app.buttons["capture.export"];visible(export,in:app);XCTAssertTrue(export.isEnabled)
         let upload=app.buttons["capture.upload"];visible(upload,in:app);upload.tap()
         let send=app.buttons["upload.send"];visible(send,in:app)

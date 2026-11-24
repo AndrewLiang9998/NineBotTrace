@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #define NBT_MAX_LOG (32ULL * 1024 * 1024)
-#define NBT_MAX_INFLATED (1024ULL * 1024 * 1024)
+#define NBT_MAX_INFLATED (4ULL * 1024 * 1024 * 1024)
 #define NBT_MAX_MEMBERS 100000
 #define NBT_MAX_LOGS 8
 
@@ -102,5 +102,98 @@ int nbt_visit_pklg(const char *path,nbt_pklg_callback callback,void *context) {
         result=-3; // No valid end-of-archive yet.
     }
     if(gzclose(file)!=Z_OK && result==0) result=-1;
+    return result;
+}
+
+static int decimal(const uint8_t *p,size_t n,uint64_t *out) {
+    uint64_t value=0;
+    if(!n) return -2;
+    for(size_t i=0;i<n;i++) {
+        if(p[i]<'0'||p[i]>'9'||value>(UINT64_MAX-9)/10) return -2;
+        value=value*10+(p[i]-'0');
+    }
+    *out=value;return 0;
+}
+static int pax(const uint8_t *p,size_t n,char *name,uint64_t *size,int *has_size,int global) {
+    size_t at=0;
+    while(at<n) {
+        size_t space=at;
+        while(space<n && p[space]!=' ') space++;
+        uint64_t len=0;
+        if(space==n||decimal(p+at,space-at,&len)||len>n-at||len<=space-at+2) return -2;
+        size_t end=at+(size_t)len;
+        if(p[end-1]!='\n') return -2;
+        size_t key=space+1,eq=key;
+        while(eq<end-1 && p[eq]!='=') eq++;
+        if(eq==end-1) return -2;
+        size_t count=end-eq-2;
+        if(eq-key==4 && !memcmp(p+key,"path",4)) {
+            if(global||count==0||count>=4096||memchr(p+eq+1,0,count)) return -2;
+            memcpy(name,p+eq+1,count);name[count]=0;
+        }
+        if(eq-key==4 && !memcmp(p+key,"size",4)) {
+            if(global||decimal(p+eq+1,count,size)) return -2;
+            *has_size=1;
+        }
+        /* Sparse files cannot be reconstructed by treating stored extents as a full log. */
+        if(eq-key>=10 && !memcmp(p+key,"GNU.sparse",10)) return -2;
+        at=end;
+    }
+    return 0;
+}
+int nbt_stream_pklg(const char *path,nbt_stream_callback callback,void *context) {
+    if(!path||!callback) return -1;
+    gzFile file=gzopen(path,"rb");if(!file) return -1;
+    uint8_t h[512],buffer[65536];char name[4096]={0};
+    uint64_t total=0,pax_size=0;int has_size=0,pending=0,found=0,result=-3;
+    for(unsigned member=0;member<NBT_MAX_MEMBERS;member++) {
+        result=read_exact(file,h,512,&total);if(result) break;
+        int zero=1;for(size_t i=0;i<512;i++) if(h[i]) {zero=0;break;}
+        if(zero) {
+            if(pending){result=-2;break;}
+            result=read_exact(file,h,512,&total);if(result) break;
+            for(size_t i=0;i<512;i++) if(h[i]){result=-2;break;}
+            if(!result)result=drain_zero_padding(file,&total);
+            break;
+        }
+        uint64_t size=0,check=0,sum=0;
+        for(size_t i=0;i<512;i++) sum+=i>=148&&i<156?32:h[i];
+        if(octal(h+148,8,&check)||sum!=check||octal(h+124,12,&size)){result=-2;break;}
+        if(h[156]=='x'||h[156]=='g'||h[156]=='L') {
+            if(size==0||size>65536){result=-3;break;}
+            result=read_exact(file,buffer,(size_t)size,&total);if(result)break;
+            if(h[156]=='L') {
+                if(size>=sizeof name){result=-3;break;}
+                memcpy(name,buffer,(size_t)size);name[size]=0;pending=1;
+            } else {
+                result=pax(buffer,(size_t)size,name,&pax_size,&has_size,h[156]=='g');
+                if(result)break;
+                if(h[156]=='x')pending=1;
+            }
+            result=skip_bytes(file,(512-size%512)%512,&total);if(result)break;
+            result=-3;continue;
+        }
+        if(has_size)size=pax_size;
+        if(size>NBT_MAX_INFLATED-total){result=-3;break;}
+        int selected=(h[156]==0||h[156]=='0') &&
+            (name[0]?is_pklg((const uint8_t*)name,sizeof name):is_pklg(h,100));
+        name[0]=0;has_size=0;pending=0;
+        if(selected) {
+            if(!size||size>256ULL*1024*1024||++found>64){result=-3;break;}
+            if(callback(0,NULL,0,context)){result=-4;break;}
+            uint64_t left=size;
+            while(left) {
+                size_t part=left>sizeof buffer?sizeof buffer:(size_t)left;
+                result=read_exact(file,buffer,part,&total);if(result)break;
+                if(callback(1,buffer,part,context)){result=-4;break;}
+                left-=part;
+            }
+            if(result)break;
+            if(callback(2,NULL,0,context)){result=-4;break;}
+        } else {result=skip_bytes(file,size,&total);if(result)break;}
+        result=skip_bytes(file,(512-size%512)%512,&total);if(result)break;
+        result=-3;
+    }
+    if(gzclose(file)!=Z_OK&&result==0)result=-1;
     return result;
 }
