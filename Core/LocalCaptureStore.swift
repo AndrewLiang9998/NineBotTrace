@@ -2,7 +2,7 @@ import Foundation
 import CryptoKit
 
 // Only local filesystem operations. Raw bytes never enter Report or UploadTransaction.
-final class LocalCaptureStore {
+final class LocalCaptureStore:Sendable {
     enum Failure:Error {case invalidSource,tooLarge,empty,invalidSession}
     let root:URL
     init(root:URL){self.root=root}
