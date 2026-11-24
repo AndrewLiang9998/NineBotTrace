@@ -67,6 +67,60 @@ final class TraceCoreTests:XCTestCase {
             XCTAssertEqual(UploadPolicy.destination(UUID()).host,"api.github.com")
         }
     }
+    func testDiagnosticPurposeAndSlots()throws {
+        for _ in 0..<100 {
+            XCTAssertFalse(TracePurpose.projection.permits(.up))
+            XCTAssertFalse(TracePurpose.buttons.permits(.navigationOn))
+            XCTAssertTrue(TracePurpose.buttons.permits(.up))
+            XCTAssertEqual(Set([TraceSlot(purpose:.projection,source:.live).storageComponent,
+                TraceSlot(purpose:.projection,source:.systemWindow).storageComponent,
+                TraceSlot(purpose:.buttons,source:.live).storageComponent,
+                TraceSlot(purpose:.buttons,source:.systemWindow).storageComponent]).count,4)
+            var r=Recorder(start:10,selectedBLE:false,purpose:.projection)
+            XCTAssertFalse(r.add(Event(ms:0,kind:.key,key:.up),now:10))
+            XCTAssertFalse(r.add(Event(ms:0,kind:.marker,marker:.up),now:10))
+            XCTAssertTrue(r.add(Event(ms:0,kind:.marker,marker:.navigationOn),now:10))
+            let report=try XCTUnwrap(r.finish(.user,now:30))
+            XCTAssertEqual(report.effectivePurpose,.projection)
+            XCTAssertTrue(UploadPolicy.destination(report).path.contains("/reports/projection/live/"))
+        }
+    }
+    func testProjectionWindowsDoNotDoubleCountAndKeepDirection() {
+        for _ in 0..<100 {
+            let report=Report(schemaVersion:1,sessionID:UUID(),source:.systemWindow,durationMs:40000,selectedBLE:false,
+                stop:.systemWindow,events:[Event(ms:0,kind:.marker,marker:.baseline),Event(ms:10000,kind:.marker,marker:.navigationOn),Event(ms:24000,kind:.marker,marker:.navigationVisible)],purpose:.projection)
+            let hci=HCISelection(linkAlias:1,events:[
+                ATTEvent(ms:9999,direction:.peerToPhone,kind:.notify,attributeAlias:1,valueBytes:2),
+                ATTEvent(ms:10000,direction:.phoneToPeer,kind:.write,attributeAlias:1,valueBytes:3),
+                ATTEvent(ms:23999,direction:.peerToPhone,kind:.notify,attributeAlias:2,valueBytes:4),
+                ATTEvent(ms:24000,direction:.peerToPhone,kind:.notify,attributeAlias:2,valueBytes:4)
+            ],omitted:0,source:"synthetic")
+            let w=report.windows(for:hci)
+            XCTAssertEqual(w.map(\.durationMs),[10000,14000,16000])
+            XCTAssertEqual(w.map(\.attInbound),[1,1,1])
+            XCTAssertEqual(w.map(\.attOutbound),[0,1,0])
+            XCTAssertEqual(w[1].notificationCount,1)
+            XCTAssertEqual(w[1].signatures.count,2)
+        }
+    }
+    func testClockAndUploadRevisionIsolation()throws {
+        for _ in 0..<100 {
+            XCTAssertEqual(WindowClock.elapsed(wallStart:1000,uptimeStart:50,wall:1020,uptime:70),20)
+            XCTAssertNil(WindowClock.elapsed(wallStart:1000,uptimeStart:50,wall:1100,uptime:70))
+            XCTAssertNil(WindowClock.elapsed(wallStart:1000,uptimeStart:50,wall:1020,uptime:1))
+            var r=Report(schemaVersion:1,sessionID:UUID(),source:.systemWindow,durationMs:1000,selectedBLE:false,
+                stop:.systemWindow,events:[],purpose:.buttons)
+            let original=UploadPolicy.destination(r)
+            r.archiveEvidence=ArchiveEvidence(parsedLogs:1,unsupportedLogs:0,candidateLinks:0,retainedEvents:0,omittedEvents:0)
+            r.revised()
+            XCTAssertNotEqual(original,UploadPolicy.destination(r))
+            XCTAssertEqual(UploadPolicy.destination(r),UploadPolicy.destination(r))
+            let json=String(decoding:try r.json(),as:UTF8.self)
+            XCTAssertTrue(json.contains("candidateLinks"))
+            XCTAssertFalse(json.contains("uptimeStart"))
+            XCTAssertFalse(json.contains("wallStart"))
+        }
+    }
     private func frame(_ type:UInt8,_ bytes:[UInt8],seconds:UInt32=1000,micros:UInt32=100_000,little:Bool=false)->Data {
         func word(_ value:UInt32)->[UInt8] {
             let a=(0..<4).reversed().map{UInt8(truncatingIfNeeded:value>>($0*8))}

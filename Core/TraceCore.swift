@@ -1,6 +1,47 @@
 import Foundation
 
-enum Source: String, Codable { case live, systemWindow }
+enum Source: String, Codable { case live, systemWindow
+    var title:String { self == .live ? "实时只读观察" : "Apple 系统日志" }
+}
+enum TracePurpose: String, Codable {
+    case projection, buttons, legacy
+    var title:String {
+        switch self { case .projection:return "投屏 / CarPlay 诊断"; case .buttons:return "原车按键诊断"; case .legacy:return "旧版报告" }
+    }
+    var markers:[Marker] {
+        switch self {
+        case .projection:return [.baseline,.navigationOn,.navigationVisible,.navigationNotVisible,.navigationOff,.navigationEnded]
+        case .buttons:return [.baseline,.up,.down,.left,.right,.confirm,.back,.media,.otherDisplay]
+        case .legacy:return Marker.allCases
+        }
+    }
+    func windowMs(_ source:Source)->Int {
+        switch self { case .projection:return 20000; case .buttons:return source == .systemWindow ? 10000:5000; case .legacy:return 5000 }
+    }
+    func permits(_ marker:Marker)->Bool { markers.contains(marker) }
+    var acceptsKeys:Bool { self != .projection }
+}
+struct TraceSlot: Equatable {
+    let purpose:TracePurpose
+    let source:Source
+    var storageComponent:String { purpose.rawValue+"-"+source.rawValue }
+}
+enum WindowClock {
+    // Both clocks must agree. Wall time anchors system logs; uptime detects
+    // clock jumps while the app is suspended. Neither is exported.
+    static func elapsed(wallStart:Double, uptimeStart:Double, wall:Double, uptime:Double)->Double? {
+        let a=wall-wallStart,b=uptime-uptimeStart
+        guard a.isFinite,b.isFinite,a>=0,b>=0,abs(a-b)<=3 else { return nil }
+        return b
+    }
+}
+struct ArchiveEvidence: Codable {
+    let parsedLogs:Int
+    let unsupportedLogs:Int
+    let candidateLinks:Int
+    let retainedEvents:Int
+    let omittedEvents:Int
+}
 enum Radio: String, Codable { case ready, unavailable, denied, unknown }
 enum Path: String, Codable { case wifi, cellular, wired, other, unavailable }
 enum WiFi: String, Codable { case directNamed, otherNamed, unavailable }
@@ -18,12 +59,15 @@ enum Service: String, Codable, CaseIterable {
     }
 }
 enum Marker: String, Codable, CaseIterable {
-    case baseline, navigationOn, navigationOff, up, down, left, right, confirm, back, media, otherDisplay
+    case baseline, navigationOn, navigationOff, navigationVisible, navigationNotVisible, navigationEnded, up, down, left, right, confirm, back, media, otherDisplay
     var title: String {
         switch self {
         case .baseline: return "静止基线"
-        case .navigationOn: return "导航开启"
-        case .navigationOff: return "导航结束"
+        case .navigationOn: return "准备开启投屏"
+        case .navigationOff: return "准备结束投屏"
+        case .navigationVisible: return "已看到仪表画面"
+        case .navigationNotVisible: return "仪表未出画"
+        case .navigationEnded: return "已结束投屏"
         case .up: return "上"
         case .down: return "下"
         case .left: return "左"
@@ -37,7 +81,7 @@ enum Marker: String, Codable, CaseIterable {
 }
 enum KeyOrigin: String, Codable { case focusedKeyboard, standardController }
 enum Key: String, Codable { case up, down, left, right, enter, escape, space }
-enum Stop: String, Codable { case user, duration, eventLimit, background, systemWindow }
+enum Stop: String, Codable { case user, duration, eventLimit, background, systemWindow, clockChanged }
 struct Advertisement: Codable, Equatable {
     let rssiBucket: Int?
     let services: [Service]
@@ -95,11 +139,17 @@ struct Report: Codable {
     let source: Source
     var durationMs: Int
     let selectedBLE: Bool
-    let stop: Stop
+    var stop: Stop
     var events: [Event]
     var hci: HCISelection? = nil
+    var purpose: TracePurpose? = nil
+    var revision: UUID? = nil
+    var archiveEvidence: ArchiveEvidence? = nil
+    var effectivePurpose:TracePurpose { purpose ?? .legacy }
+    mutating func revised() { revision=UUID() }
     var coverage: [String] {
-        ["BLE: selected advertising device only; no GATT connection",
+        ["Purpose: " + effectivePurpose.rawValue,
+         "BLE: selected advertising device only; no GATT connection",
          "Wi-Fi: path/category/identity change only",
          "Keys: allowlisted focused-app hardware keyboard or explicitly enabled existing controller events; no vehicle identity proof",
          "Markers: operator annotations, not button detection",
@@ -110,20 +160,40 @@ struct Report: Codable {
         let marker: Marker; let ms: Int; let durationMs: Int
         let advertisements: Int; let changes: Int; let keys: Int
         let attInbound: Int; let attOutbound: Int
+        let networkChanges:Int; let notificationCount:Int
+        let signatures:[Signature]
+    }
+    struct Signature:Codable {
+        let direction:Direction;let kind:ATTKind;let attributeAlias:Int?;let valueBytes:Int;let count:Int
     }
     var windows: [Window] { windows(for: hci) }
     func windows(for selection: HCISelection?) -> [Window] {
-        events.compactMap { e in
-            guard let marker = e.marker else { return nil }
-            let end = min(durationMs,e.ms+5000)
-            let recent = events.filter { $0.ms >= e.ms && $0.ms <= end }
-            let packets = (selection?.events ?? []).filter { $0.ms >= e.ms && $0.ms <= end }
-            return Window(marker: marker, ms: e.ms, durationMs: max(0,end-e.ms),
-                          advertisements: recent.compactMap(\.advertisement).reduce(0) { $0+$1.reports },
-                          changes: recent.compactMap(\.advertisement).reduce(0) { $0+$1.changes },
-                          keys: recent.filter { $0.key != nil }.count,
-                          attInbound: packets.filter { $0.direction == .peerToPhone }.count,
-                          attOutbound: packets.filter { $0.direction == .phoneToPeer }.count)
+        let markers=events.filter { $0.marker != nil }.sorted{$0.ms<$1.ms}
+        return markers.enumerated().compactMap { i,e in
+            guard let marker=e.marker else { return nil }
+            let next=i+1<markers.count ? markers[i+1].ms:durationMs
+            let end=min(durationMs,next,e.ms+effectivePurpose.windowMs(source))
+            let recent=events.filter{$0.ms>=e.ms && $0.ms<end}
+            let packets=(selection?.events ?? []).filter{$0.ms>=e.ms && $0.ms<end}
+            // Aggregate only non-secret metadata. No GATT value or stable identifier.
+            let groups=Dictionary(grouping:packets) { p in
+                "\(p.direction.rawValue)|\(p.kind.rawValue)|\(p.attributeAlias ?? 0)|\(p.valueBytes)"
+            }
+            let signatures=groups.sorted { a,b in
+                a.value.count == b.value.count ? a.key<b.key:a.value.count>b.value.count
+            }.prefix(8).compactMap { group -> Signature? in
+                guard let p=group.value.first else { return nil }
+                return Signature(direction:p.direction,kind:p.kind,attributeAlias:p.attributeAlias,valueBytes:p.valueBytes,count:group.value.count)
+            }
+            return Window(marker:marker,ms:e.ms,durationMs:max(0,end-e.ms),
+                advertisements:recent.compactMap(\.advertisement).reduce(0){$0+$1.reports},
+                changes:recent.compactMap(\.advertisement).reduce(0){$0+$1.changes},
+                keys:recent.filter{$0.key != nil}.count,
+                attInbound:packets.filter{$0.direction == .peerToPhone}.count,
+                attOutbound:packets.filter{$0.direction == .phoneToPeer}.count,
+                networkChanges:recent.filter{$0.network?.changed == true}.count,
+                notificationCount:packets.filter{$0.direction == .peerToPhone && ($0.kind == .notify || $0.kind == .indicate)}.count,
+                signatures:signatures)
         }
     }
     private struct Export: Encodable {
@@ -140,6 +210,7 @@ struct Recorder {
     let id = UUID()
     let start: Double
     let selectedBLE: Bool
+    var purpose:TracePurpose = .legacy
     private(set) var events: [Event] = []
     private(set) var finished = false
     func ms(_ time: Double) -> Int {
@@ -153,13 +224,15 @@ struct Recorder {
     }
     @discardableResult mutating func add(_ event: Event, now: Double) -> Bool {
         guard !finished, now.isFinite, now >= start, limit(now) == nil,
-              event.ms == ms(now), event.ms >= (events.last?.ms ?? 0) else { return false }
+              event.ms == ms(now), event.ms >= (events.last?.ms ?? 0),
+              event.marker.map(purpose.permits) ?? true,
+              event.kind != .key || purpose.acceptsKeys else { return false }
         events.append(event); return true
     }
     mutating func finish(_ reason: Stop, now: Double) -> Report? {
         guard !finished else { return nil }; finished = true
         return Report(schemaVersion:1,sessionID:id,source:.live,durationMs:ms(now),
-                      selectedBLE:selectedBLE,stop:reason,events:events)
+                      selectedBLE:selectedBLE,stop:reason,events:events,purpose:purpose)
     }
 }
 enum UploadPolicy {
@@ -179,5 +252,11 @@ enum UploadPolicy {
     }
     static func destination(_ id: UUID) -> URL {
         root.appendingPathComponent("contents").appendingPathComponent("reports").appendingPathComponent(id.uuidString.lowercased()+".json")
+    }
+    static func destination(_ report:Report)->URL {
+        let name=report.sessionID.uuidString.lowercased()+(report.revision.map{"-"+$0.uuidString.lowercased()} ?? "")+".json"
+        return root.appendingPathComponent("contents").appendingPathComponent("reports")
+            .appendingPathComponent(report.effectivePurpose.rawValue).appendingPathComponent(report.source.rawValue)
+            .appendingPathComponent(name)
     }
 }
