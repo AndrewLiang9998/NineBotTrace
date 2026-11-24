@@ -222,6 +222,7 @@ struct ButtonTrial:Codable {
     var outcome:TrialOutcome = .pending
     var decisionMs:Int? = nil
     static let observationMs=10000
+    static let confirmationReserveMs=3000
 }
 struct UploadReceipt:Codable {
     let sessionID:UUID
@@ -230,7 +231,7 @@ struct UploadReceipt:Codable {
     func matches(_ report:Report)->Bool {sessionID==report.sessionID && revision==report.revision}
 }
 struct Report: Codable {
-    let schemaVersion: Int
+    var schemaVersion: Int
     let sessionID: UUID
     let source: Source
     var durationMs: Int
@@ -245,6 +246,10 @@ struct Report: Codable {
     var buttonTrials:[ButtonTrial]? = nil
     var effectivePurpose:TracePurpose { purpose ?? .legacy }
     mutating func revised() { revision=UUID() }
+    @discardableResult mutating func migrateEncoding()->Bool {
+        guard schemaVersion==1 else{return false}
+        schemaVersion=2;revised();return true
+    }
     var pendingTrial:ButtonTrial? {buttonTrials?.last.flatMap{$0.outcome == .pending ? $0:nil}}
     func confirmedCount(_ marker:Marker)->Int {
         (buttonTrials ?? []).filter{$0.marker==marker && $0.outcome == .confirmed}.count
@@ -252,7 +257,7 @@ struct Report: Codable {
     mutating func beginTrial(_ marker:Marker,at ms:Int)->Bool {
         guard effectivePurpose == .buttons,source == .systemWindow,marker != .baseline,
             effectivePurpose.permits(marker),pendingTrial==nil,confirmedCount(marker)<3,
-            ms>=10000,ms<=durationMs-ButtonTrial.observationMs,events.count<36,
+            ms>=10000,ms<=durationMs-ButtonTrial.observationMs-ButtonTrial.confirmationReserveMs,events.count<36,
             ms >= (events.last?.ms ?? 0)+ButtonTrial.observationMs,
             ms >= (buttonTrials?.last?.decisionMs ?? 0) else {return false}
         if buttonTrials==nil {buttonTrials=[]}
@@ -375,7 +380,7 @@ struct Recorder {
     }
     mutating func finish(_ reason: Stop, now: Double) -> Report? {
         guard !finished else { return nil }; finished = true
-        return Report(schemaVersion:1,sessionID:id,source:.live,durationMs:ms(now),
+        return Report(schemaVersion:2,sessionID:id,source:.live,durationMs:ms(now),
                       selectedBLE:selectedBLE,stop:reason,events:events,purpose:purpose)
     }
 }

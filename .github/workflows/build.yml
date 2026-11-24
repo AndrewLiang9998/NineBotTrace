@@ -2,7 +2,7 @@ name: NineBotTrace iPhone build and core tests
 on:
   push:
     branches: [main, 'trace/**']
-    paths: ['App/**','Core/**','ArchiveReader/**','Tests/**','Tools/**','Package.swift','NineBotTrace.xcodeproj/**','.github/workflows/**']
+    paths: ['App/**','Core/**','ArchiveReader/**','Tests/**','UITests/**','Tools/**','Package.swift','NineBotTrace.xcodeproj/**','.github/workflows/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,18 +30,26 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$APP/Info.plist" | grep -qx iPhoneOS
           mkdir -p build/Payload
           cp -R "$APP" build/Payload/
-          (cd build && /usr/bin/zip -qry NineBotTrace-0.4.0-B7-unsigned.ipa Payload)
-          unzip -t build/NineBotTrace-0.4.0-B7-unsigned.ipa
-          shasum -a 256 build/NineBotTrace-0.4.0-B7-unsigned.ipa > build/ipa-sha256.txt
+          (cd build && /usr/bin/zip -qry NineBotTrace-0.4.1-B8-unsigned.ipa Payload)
+          unzip -t build/NineBotTrace-0.4.1-B8-unsigned.ipa
+          shasum -a 256 build/NineBotTrace-0.4.1-B8-unsigned.ipa > build/ipa-sha256.txt
       - name: Build iOS Simulator target (compile check)
         run: |
           set -euo pipefail
           xcodebuild -project NineBotTrace.xcodeproj -scheme NineBotTrace -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/SimDerived CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build/simulator-build.log
+      - name: Run guided flows on an iPhone Simulator
+        run: |
+          set -euo pipefail
+          ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; a=[x["udid"] for k,v in sorted(d.items(),reverse=True) if "iOS" in k for x in v if x["name"].startswith("iPhone") and x.get("isAvailable",True)]; print(a[0] if a else "")')
+          test -n "$ID"
+          xcrun simctl shutdown "$ID" 2>/dev/null || true
+          xcrun simctl erase "$ID"
+          xcodebuild -project NineBotTrace.xcodeproj -scheme NineBotTrace -configuration Debug -destination "platform=iOS Simulator,id=$ID" -derivedDataPath build/SimDerived -resultBundlePath build/GuidedTests.xcresult -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test 2>&1 | tee build/guided-ui-tests.log
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: NineBotTrace-0.4.0-B7-unsigned-iPhoneOS
-          path: build/NineBotTrace-0.4.0-B7-unsigned.ipa
+          name: NineBotTrace-0.4.1-B8-unsigned-iPhoneOS
+          path: build/NineBotTrace-0.4.1-B8-unsigned.ipa
           if-no-files-found: error
       - name: Upload evidence
         if: always()
@@ -51,4 +59,5 @@ jobs:
           path: |
             build/*.log
             build/*sha256.txt
+            build/GuidedTests.xcresult
           if-no-files-found: warn

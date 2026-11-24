@@ -211,6 +211,35 @@ final class TraceCoreTests:XCTestCase {
             XCTAssertEqual(p.coverage.otherRecords,1)
         }
     }
+    func testRevisionMigrationAndConfirmationReserve()throws {
+        for _ in 0..<100 {
+            var r=Report(schemaVersion:1,sessionID:UUID(),source:.systemWindow,durationMs:180000,
+                selectedBLE:false,stop:.systemWindow,events:[Event(ms:0,kind:.marker,marker:.baseline)],purpose:.buttons,buttonTrials:[])
+            let old=UploadReceipt(r)
+            XCTAssertTrue(r.migrateEncoding());XCTAssertEqual(r.schemaVersion,2)
+            XCTAssertFalse(old.matches(r));let revision=r.revision
+            XCTAssertFalse(r.migrateEncoding());XCTAssertEqual(r.revision,revision)
+            XCTAssertFalse(r.beginTrial(.up,at:167001))
+            XCTAssertTrue(r.beginTrial(.up,at:167000))
+            XCTAssertTrue(r.decideTrial(confirmed:true,at:179500))
+        }
+    }
+    func testConfirmedWindowsOnlyAndBoundedPatterns()throws {
+        for _ in 0..<100 {
+            var r=Report(schemaVersion:2,sessionID:UUID(),source:.systemWindow,durationMs:180000,
+                selectedBLE:false,stop:.systemWindow,events:[Event(ms:0,kind:.marker,marker:.baseline)],purpose:.buttons,buttonTrials:[])
+            XCTAssertTrue(r.beginTrial(.up,at:10000));XCTAssertTrue(r.decideTrial(confirmed:false,at:20000))
+            for ms in [20000,30000,40000] {XCTAssertTrue(r.beginTrial(.up,at:ms));XCTAssertTrue(r.decideTrial(confirmed:true,at:ms+10000))}
+            XCTAssertFalse(r.beginTrial(.up,at:50000))
+            r.durationMs=50000
+            let link=HCISelection(linkAlias:99,events:[11000,21000,31000,41000].map{ATTEvent(ms:$0,direction:.peerToPhone,kind:.notify,attributeAlias:87,valueBytes:12)},omitted:0,source:"synthetic")
+            let s=CandidateAnalysis.summarize(report:r,links:[link])
+            XCTAssertEqual(s.first?.supportingWindows,3)
+            XCTAssertEqual(s.first?.counts.map(\.startMs),[0,20000,30000,40000])
+            XCTAssertEqual(s.first?.counts.last?.patterns?.first?.sizeBucket,"9-16")
+            XCTAssertEqual(s.first?.counts.last?.patterns?.first?.twoSecondBins,[1,0,0,0,0])
+        }
+    }
     private func frame(_ type:UInt8,_ bytes:[UInt8],seconds:UInt32=1000,micros:UInt32=100_000,little:Bool=false)->Data {
         func word(_ value:UInt32)->[UInt8] {
             let a=(0..<4).reversed().map{UInt8(truncatingIfNeeded:value>>($0*8))}

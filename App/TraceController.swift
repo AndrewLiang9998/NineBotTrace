@@ -90,16 +90,20 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
             saveFailed=true;status="请解锁手机，软件会重新读取已保存报告。";return
         }
         do {
-            let data=try Data(contentsOf:savedURL)
+            let handle=try FileHandle(forReadingFrom:savedURL)
+            defer {try? handle.close()}
+            let data=try handle.read(upToCount:2_000_001) ?? Data()
             guard data.count<=2_000_000 else {throw CocoaError(.fileReadCorruptFile)}
             let saved=try JSONDecoder().decode(LocalSession.self,from:data)
-            guard saved.report.schemaVersion==1,purpose == .legacy || (saved.report.purpose==purpose && saved.report.source==method) else {throw CocoaError(.fileReadCorruptFile)}
-            report=saved.report;wallStart=saved.wallStart;receipt=saved.receipt
+            guard (1...2).contains(saved.report.schemaVersion),purpose == .legacy || (saved.report.purpose==purpose && saved.report.source==method) else {throw CocoaError(.fileReadCorruptFile)}
+            var restored=saved.report
+            let migrated=restored.migrateEncoding()
+            report=restored;wallStart=saved.wallStart;receipt=saved.receipt
             uptimeStart=saved.clockVersion==2 ? saved.uptimeStart:nil
             saveFailed=false
             systemReferenceOpen=purpose != .legacy && method == .systemWindow && saved.systemOpen == true
             if systemReferenceOpen {tickSystem();if systemReferenceOpen{armSystemTimer()}}
-            else {status="已恢复本机报告";refreshExport()}
+            else {status="已恢复本机报告";if migrated{persist()}else{refreshExport()}}
             if let e=report?.archiveEvidence {
                 archiveStatus="已保存：可解析 \(e.parsedLogs) 份 / 不支持 \(e.unsupportedLogs) 份 / 候选 \(e.candidateLinks) 条"
             }
@@ -368,7 +372,7 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
         stopDiscovery(); candidates=[];selected=nil;links=[];archiveStatus="尚未导入系统日志"
         systemReferenceOpen=true;systemSeconds=0;exportURL=nil;receipt=nil
         wallStart=Date().timeIntervalSince1970;uptimeStart=now
-        report=Report(schemaVersion:1,sessionID:UUID(),source:.systemWindow,durationMs:180000,
+        report=Report(schemaVersion:2,sessionID:UUID(),source:.systemWindow,durationMs:180000,
             selectedBLE:false,stop:.systemWindow,events:[Event(ms:0,kind:.marker,marker:.baseline)],purpose:purpose,buttonTrials:purpose == .buttons ? []:nil)
         status="已记录基线时间；请保持静止10秒后标记操作。系统时间窗本身不抓包。"
         persist();armSystemTimer()
@@ -420,20 +424,22 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
         DispatchQueue.global(qos:.userInitiated).async {
             let scoped=url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let result:Result<ArchiveImport.Result,Error>
+            let result:Result<(ArchiveImport.Result,[CandidateSummary]?),Error>
             do {
-                result = .success(try ArchiveImport.detailed(url,wallStart:anchor,durationMs:duration))
+                let parsed=try ArchiveImport.detailed(url,wallStart:anchor,durationMs:duration)
+                let summaries=includeCandidateSummaries ? CandidateAnalysis.summarize(report:current,links:parsed.links.map(\.selection)):nil
+                result = .success((parsed,summaries))
             } catch { result = .failure(error) }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }; self.importing=false
                 guard self.report?.sessionID==session else { return }
                 switch result {
-                case .success(let parsed):
+                case .success(let (parsed,summaries)):
                     self.links=parsed.links; self.parsedLogs=parsed.parsed; self.unsupportedLogs=parsed.unsupported
                     // Replace stale attribution on a successful new import, even when no candidate is found.
                     if var report=self.report {
                         report.hci=nil
-                        report.candidateSummaries=includeCandidateSummaries ? CandidateAnalysis.summarize(report:current,links:parsed.links.map(\.selection)):nil
+                        report.candidateSummaries=summaries
                         report.archiveEvidence=ArchiveEvidence(parsedLogs:parsed.parsed,unsupportedLogs:parsed.unsupported,
                             candidateLinks:parsed.links.count,retainedEvents:parsed.links.reduce(0){$0+$1.events.count},
                             omittedEvents:parsed.links.reduce(0){$0+$1.omitted},parserCoverage:parsed.coverage)
@@ -457,7 +463,7 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
         }
     }
     func selectLink(_ id:Int) {
-        guard var report,let chosen=links.first(where:{$0.id==id}),!recording else { return }
+        guard !busy,!saveFailed,var report,let chosen=links.first(where:{$0.id==id}) else { return }
         var selection=chosen.selection; selection.parsedLogs=parsedLogs; selection.unsupportedLogs=unsupportedLogs
         report.hci=selection; report.revised(); self.report=report; links=[]
         status="已加入所选链路的脱敏ATT元数据（非车辆身份确认）"; persist()

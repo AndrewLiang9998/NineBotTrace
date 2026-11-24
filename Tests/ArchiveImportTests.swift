@@ -34,6 +34,8 @@ final class ArchiveImportTests:XCTestCase {
             let links=try ArchiveImport.read(file,wallStart:1000,durationMs:2000)
             XCTAssertEqual(links.count,1); XCTAssertEqual(links[0].events.count,1)
             XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath:temp.path),["capture.tar"])
+            var trailing=data;trailing.append(7);try trailing.write(to:file)
+            XCTAssertThrowsError(try ArchiveImport.read(file,wallStart:1000,durationMs:2000))
             var bad=data; bad.removeLast(600); try bad.write(to:file)
             XCTAssertThrowsError(try ArchiveImport.read(file,wallStart:1000,durationMs:2000))
         }
@@ -50,5 +52,7 @@ final class ArchiveImportTests:XCTestCase {
         XCTAssertEqual(proc.terminationStatus,0);try output.write(to:zipped)
         let links=try ArchiveImport.read(zipped,wallStart:1000,durationMs:2000)
         XCTAssertEqual(links.first?.events.first?.kind,.notify)
+        var corrupt=output;corrupt[corrupt.count-8] ^= 0xff;try corrupt.write(to:zipped)
+        XCTAssertThrowsError(try ArchiveImport.read(zipped,wallStart:1000,durationMs:2000))
     }
 }

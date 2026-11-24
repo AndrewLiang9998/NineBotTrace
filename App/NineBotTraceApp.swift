@@ -17,16 +17,16 @@ struct TraceHome:View {
                 Section("选择任务") {
                     NavigationLink { DiagnosticPage(purpose:.projection,method:.systemWindow,guided:true) } label: {
                         VStack(alignment:.leading,spacing:6) {
-                            Label("测试投屏",systemImage:"display").font(.headline)
+                            Label("测试投屏",systemImage:"display").font(.title3.weight(.semibold))
                             Text("正常在九号出行开一次投屏，观察仪表是否出画。").font(.caption).foregroundStyle(.secondary)
-                        }.padding(.vertical,8)
-                    }
+                        }.padding(.vertical,12)
+                    }.accessibilityIdentifier("home.projection")
                     NavigationLink { DiagnosticPage(purpose:.buttons,method:.systemWindow,guided:true) } label: {
                         VStack(alignment:.leading,spacing:6) {
-                            Label("测试车上按键",systemImage:"gamecontroller").font(.headline)
+                            Label("测试车上按键",systemImage:"gamecontroller").font(.title3.weight(.semibold))
                             Text("按提示短按方向键、确认键或音乐键。").font(.caption).foregroundStyle(.secondary)
-                        }.padding(.vertical,8)
-                    }
+                        }.padding(.vertical,12)
+                    }.accessibilityIdentifier("home.buttons")
                 }
                 Section("安全和报告") {
                     Text("必须停车。只使用自己的车辆，不碰启动、锁车、油门、制动或动力控制。不会主动连接车辆、写入GATT、改变Wi-Fi或抢占音乐控制。扫描仍可能增加无线负载，异常即停止。").font(.callout)
@@ -101,6 +101,7 @@ struct GuidedTrace:View {
     @State private var didUpload=false
     @State private var stopConfirm=false
     @State private var linkChoice:PacketLogger.Link?
+    @State private var showLinkConfirm=false
     private var projection:Bool {trace.purpose == .projection}
     private var marks:[Marker] {trace.report?.events.compactMap(\.marker) ?? []}
     private var hasAction:Bool {marks.contains(.navigationOn)}
@@ -144,7 +145,7 @@ struct GuidedTrace:View {
             Button("停止并保存",role:.destructive){trace.finishSystemWindow()}
             Button("继续测试",role:.cancel){}
         }
-        .alert("确认这是自己的车辆链路",isPresented:Binding(get:{linkChoice != nil},set:{if !$0 {linkChoice=nil}})) {
+        .alert("确认这是自己的车辆链路",isPresented:$showLinkConfirm) {
             Button("确认加入"){if let linkChoice{trace.selectLink(linkChoice.id);self.linkChoice=nil;didUpload=false}}
             Button("取消",role:.cancel){linkChoice=nil}
         } message:{Text("只有已经独立确认设备身份时才可加入详细脱敏元数据。时序吻合不能证明身份；不确定请取消。")}
@@ -158,8 +159,8 @@ struct GuidedTrace:View {
             Text(projection ? "停车，正常连好九号车辆蓝牙，但先不要开启导航投屏。":"停车，正常连接车辆，保持显示和音乐功能处于你平常使用的状态。")
             Text("第一次测试需先启用 Apple 蓝牙日志；开发者模式不能替代这个设置。")
             setupHelp
-            Toggle("我已停车，并按官方说明开启本次蓝牙日志",isOn:$ready)
-            Button("开始测试"){trace.systemWindow()}.buttonStyle(.borderedProminent)
+            Toggle("我已停车，并按官方说明开启本次蓝牙日志",isOn:$ready).accessibilityIdentifier("guided.ready")
+            Button("开始测试"){trace.systemWindow()}.buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier("guided.start")
                 .disabled(!ready || trace.busy || trace.saveFailed)
         }
     }
@@ -179,9 +180,9 @@ struct GuidedTrace:View {
             else {buttonSteps}
             if wait>0 {Text("请等待 \(wait) 秒").font(.title2.monospacedDigit())}
             if trace.report?.pendingTrial != nil {
-                Button("停止测试",role:.destructive){stopConfirm=true}
+                Button("停止测试",role:.destructive){stopConfirm=true}.accessibilityIdentifier("guided.stop")
             } else {
-                Button("完成测试并保存"){trace.finishSystemWindow()}.disabled(!trace.canFinishGuided)
+                Button("完成测试并保存"){trace.finishSystemWindow()}.accessibilityIdentifier("guided.finish").disabled(!trace.canFinishGuided)
             }
             Text("切到九号出行是正常操作；本工具只记录操作时间，真正的蓝牙记录由 Apple 系统完成。").font(.caption).foregroundStyle(.secondary)
         }
@@ -189,11 +190,11 @@ struct GuidedTrace:View {
     @ViewBuilder private var projectionSteps:some View {
         if !hasAction {
             Text(wait>0 ? "先静止，不操作车辆或手机。":"现在准备打开投屏。").font(.title3.bold())
-            Button("我现在去开启投屏"){trace.markSystem(.navigationOn)}.buttonStyle(.borderedProminent).disabled(wait>0 || trace.saveFailed)
+            Button("我现在去开启投屏"){trace.markSystem(.navigationOn)}.buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier("projection.start").disabled(wait>0 || trace.saveFailed)
         } else if !hasResult {
             Text("切换到九号出行，按平时方式开启导航投屏，然后回到这里。").font(.title3.bold())
-            Button("仪表已经出画"){trace.markSystem(.navigationVisible)}.buttonStyle(.borderedProminent).disabled(wait>0 || trace.saveFailed)
-            Button("仪表没有出画"){trace.markSystem(.navigationNotVisible)}.buttonStyle(.bordered).disabled(wait>0 || trace.saveFailed)
+            Button("仪表已经出画"){trace.markSystem(.navigationVisible)}.buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier("projection.visible").disabled(wait>0 || trace.saveFailed)
+            Button("仪表没有出画"){trace.markSystem(.navigationNotVisible)}.buttonStyle(.bordered).accessibilityIdentifier("projection.notVisible").disabled(wait>0 || trace.saveFailed)
         } else if !endStarted {
             Text("开启结果已经记录。可以结束测试；也可以再记录一次关闭投屏。")
             Button("我现在去结束投屏"){trace.markSystem(.navigationOff)}.buttonStyle(.bordered).disabled(wait>0 || trace.saveFailed)
@@ -207,27 +208,27 @@ struct GuidedTrace:View {
         if let trial=trace.report?.pendingTrial {
             VStack(spacing:12) {
                 Image(systemName:"hand.tap").font(.system(size:32)).foregroundStyle(Color.accentColor)
-                Text(wait>0 ? "请短按一次":"刚才按下了吗？").font(.title2.bold())
+                Text(wait>0 ? "请短按一次":"刚才倒计时内按过了吗？").font(.title2.bold())
                 Text(trial.marker.title).font(.title.bold())
                 Text("第 \(tries(trial.marker)+1) / 3 次").font(.subheadline).foregroundStyle(.secondary)
                 Text(String(format:"00:%02d",max(0,wait))).font(.system(size:44,weight:.semibold,design:.rounded).monospacedDigit())
                 ProgressView(value:Double(10-min(10,wait)),total:10)
             }.frame(maxWidth:.infinity).padding(.vertical,10)
             if wait>0 {Text("只按一次，然后等待倒计时结束。").font(.callout)}
-            Button("我已按下"){trace.resolveButtonTrial(confirmed:true)}.buttonStyle(.borderedProminent).controlSize(.large).disabled(wait>0 || trace.saveFailed)
-            Button("没按到，重试本次"){trace.resolveButtonTrial(confirmed:false)}.buttonStyle(.bordered).disabled(wait>0 || trace.saveFailed)
+            Button("我已按下"){trace.resolveButtonTrial(confirmed:true)}.buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier("button.confirm").disabled(wait>0 || trace.saveFailed)
+            Button("没按到，重试本次"){trace.resolveButtonTrial(confirmed:false)}.buttonStyle(.bordered).accessibilityIdentifier("button.retry").disabled(wait>0 || trace.saveFailed)
         } else {
             if marks.count<=1 && wait>0 {Text("先静止，不按任何键。").font(.title3.bold())}
             Picker("选择车上按键",selection:$chosen) {
                 ForEach(trace.purpose.markers.filter{$0 != .baseline},id:\.self){m in Text(m.title).tag(m)}
             }.disabled(wait>0)
-            Text("「\(chosen.title)」已确认 \(tries(chosen))/3 次").font(.headline)
+            Text("「\(chosen.title)」已确认 \(tries(chosen))/3 次").font(.headline).accessibilityIdentifier("button.count")
             if tries(chosen)<3 {
                 Button("开始第 \(tries(chosen)+1) 次"){trace.markSystem(chosen)}
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-                    .disabled(wait>0 || trace.saveFailed || trace.systemSeconds>169)
+                    .buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier("button.start")
+                    .disabled(wait>0 || trace.saveFailed || trace.systemSeconds>=167)
             } else {Text("这组已完成。选下一键，或完成测试。")}
-            if trace.systemSeconds>169 {Text("剩余时间不足10秒，请完成测试，下一次继续。").font(.caption)}
+            if trace.systemSeconds>=167 {Text("剩余时间不足以完成观察和确认，请结束本次测试。").font(.caption)}
         }
         Text("确认只表示你实际操作过，不代表软件已经识别车键。").font(.caption).foregroundStyle(.secondary)
     }
@@ -241,7 +242,7 @@ struct GuidedTrace:View {
                     Text(report.archiveEvidence == nil ? "测试操作已保存。还需导入 Apple 生成的蓝牙日志。":"日志已在手机上整理完成，不用挑选或解释技术数据。")
                     if report.archiveEvidence == nil {fileHelp}
                     if !projection,let trials=report.buttonTrials {
-                        Text("已确认操作 \(trials.filter{$0.outcome == .confirmed}.count) 次；未完成或重试 \(trials.filter{$0.outcome != .confirmed}.count) 次。").font(.caption)
+                        Text("已确认操作 \(trials.filter{$0.outcome == .confirmed}.count) 次；未完成或重试 \(trials.filter{$0.outcome != .confirmed}.count) 次。").font(.caption).accessibilityIdentifier("button.summary")
                     }
                     if let e=report.archiveEvidence {
                         if e.retainedEvents==0 {Text("这份日志没有找到时间范围内的可读事件；可以发送情况报告，但不能当作抓包成功。").foregroundStyle(.orange)}
@@ -255,12 +256,12 @@ struct GuidedTrace:View {
                         DisclosureGroup("技术详情（一般不用）") {
                             if let p=e.parserCoverage {Text("窗口内 \(p.inWindowRecords) 条记录；完整ATT \(p.completeATT)；分片 \(p.fragmentedACL)；其他通道 \(p.otherChannelACL)；格式异常 \(p.malformedACL)；其他记录 \(p.otherRecords)。").font(.caption)}
                             Text("系统日志并非完整抓包，未解析部分不会推定为零通信。")
-                            ForEach(trace.links){link in Button("已确认的匿名链路 \(link.id) · \(link.events.count) 条"){linkChoice=link}}
+                            ForEach(trace.links){link in Button("候选链路 \(link.id) · \(link.events.count) 条"){linkChoice=link;showLinkConfirm=true}}
                         }.font(.caption)
                     }
                 }
                 Button(trace.currentUploaded ? "已发送（可重新发送）":"发送脱敏报告"){upload=true}
-                    .buttonStyle(.borderedProminent).disabled(trace.importing || trace.saveFailed || trace.exportURL==nil)
+                    .buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier("guided.send").disabled(trace.importing || trace.saveFailed || trace.exportURL==nil)
                 Text("如果车机 Wi-Fi 没有互联网，先完成测试，再使用正常网络发送。只发送脱敏报告，不发送日志原件。").font(.caption).foregroundStyle(.secondary)
                 if let url=trace.exportURL {ShareLink(item:url){Label("另存报告",systemImage:"square.and.arrow.up")}}
                 Button("重新测试"){newTest=true}.disabled(trace.importing || trace.saveFailed)

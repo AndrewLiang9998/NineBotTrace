@@ -50,6 +50,20 @@ static int is_pklg(const uint8_t *name,size_t n) {
     }
     return 1;
 }
+static int drain_zero_padding(gzFile file,uint64_t *total) {
+    uint8_t bytes[32768];
+    for (;;) {
+        int n=gzread(file,bytes,sizeof bytes);
+        if(n<0) return -1;
+        if(n==0) {
+            int err=Z_OK; (void)gzerror(file,&err);
+            return (gzeof(file) && (err==Z_OK || err==Z_STREAM_END)) ? 0 : -1;
+        }
+        if((uint64_t)n>NBT_MAX_INFLATED-*total) return -3;
+        *total+=(uint64_t)n;
+        for(int i=0;i<n;i++) if(bytes[i]!=0) return -2;
+    }
+}
 int nbt_visit_pklg(const char *path,nbt_pklg_callback callback,void *context) {
     if(!path || !callback) return -1;
     gzFile file=gzopen(path,"rb"); if(!file) return -1;
@@ -63,6 +77,7 @@ int nbt_visit_pklg(const char *path,nbt_pklg_callback callback,void *context) {
             result=read_exact(file,header,sizeof header,&total);
             if(result) break;
             for(size_t i=0;i<512;i++) if(header[i]) { result=-2; break; }
+            if(!result) result=drain_zero_padding(file,&total);
             break;
         }
         uint64_t size=0,check=0,sum=0;
@@ -86,6 +101,6 @@ int nbt_visit_pklg(const char *path,nbt_pklg_callback callback,void *context) {
         result=skip_bytes(file,(512-(size%512))%512,&total); if(result) break;
         result=-3; // No valid end-of-archive yet.
     }
-    gzclose(file);
+    if(gzclose(file)!=Z_OK && result==0) result=-1;
     return result;
 }
