@@ -7,22 +7,23 @@ enum Source: String, Codable { case live, systemWindow
     var title:String { self == .live ? "实时只读观察" : "Apple 系统日志" }
 }
 enum TracePurpose: String, Codable {
-    case projection, buttons, legacy
+    case projection, buttons, legacy, capture
     var title:String {
-        switch self { case .projection:return "投屏 / CarPlay 诊断"; case .buttons:return "原车按键诊断"; case .legacy:return "旧版报告" }
+        switch self { case .projection:return "投屏 / CarPlay 诊断"; case .buttons:return "原车按键诊断"; case .legacy:return "旧版报告";case .capture:return "认证 / 启动 / 保活采集摘要" }
     }
     var markers:[Marker] {
         switch self {
         case .projection:return [.baseline,.navigationOn,.navigationVisible,.navigationNotVisible,.navigationOff,.navigationEnded]
         case .buttons:return [.baseline,.up,.down,.left,.right,.confirm,.back,.media,.otherDisplay]
         case .legacy:return Marker.allCases
+        case .capture:return []
         }
     }
     func windowMs(_ source:Source)->Int {
-        switch self { case .projection:return source == .systemWindow ? 60000:20000; case .buttons:return source == .systemWindow ? 10000:5000; case .legacy:return 5000 }
+        switch self { case .projection:return source == .systemWindow ? 60000:20000; case .buttons:return source == .systemWindow ? 10000:5000; case .legacy:return 5000;case .capture:return 0 }
     }
     func permits(_ marker:Marker)->Bool { markers.contains(marker) }
-    var acceptsKeys:Bool { self != .projection }
+    var acceptsKeys:Bool { self == .buttons || self == .legacy }
 }
 struct TraceSlot: Equatable {
     let purpose:TracePurpose
@@ -227,7 +228,7 @@ struct ButtonTrial:Codable {
     static let observationMs=10000
     static let confirmationReserveMs=3000
 }
-struct UploadReceipt:Codable {
+struct UploadReceipt:Codable,Equatable {
     let sessionID:UUID
     let revision:UUID?
     init(_ report:Report) {sessionID=report.sessionID;revision=report.revision}
@@ -247,6 +248,7 @@ struct Report: Codable {
     var archiveEvidence: ArchiveEvidence? = nil
     var candidateSummaries: [CandidateSummary]? = nil
     var buttonTrials:[ButtonTrial]? = nil
+    var captureSummary:CaptureUploadSummary? = nil
     var effectivePurpose:TracePurpose { purpose ?? .legacy }
     mutating func revised() { revision=UUID() }
     @discardableResult mutating func migrateEncoding()->Bool {
@@ -295,7 +297,13 @@ struct Report: Codable {
             buttonTrials.contains{$0.marker==w.marker && $0.startMs==w.ms && $0.outcome == .confirmed}
     }
     var coverage: [String] {
-        ["Purpose: " + effectivePurpose.rawValue,
+        if captureSummary != nil {
+            return ["Operator timeline only; observations are not protocol acknowledgements",
+                    "Original logs stay local; upload contains no payload, filenames, hashes, absolute time, device identifiers or credentials",
+                    "Raw retention count is not proof of complete BLE capture or successful authentication",
+                    "No radio connection, vehicle writes or cross-app capture by this workflow"]
+        }
+        return ["Purpose: " + effectivePurpose.rawValue,
          "BLE: selected advertising device only; no GATT connection",
          "Wi-Fi: foreground system network path and Wi-Fi category/identity change only; path is not proof of Wi-Fi association",
          "Keys: allowlisted focused-app hardware keyboard or explicitly enabled existing controller events; no vehicle identity proof",

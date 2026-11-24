@@ -12,9 +12,12 @@ struct TraceHome:View {
             List {
                 Section {
                     Text("车辆通信诊断").font(.largeTitle.bold())
-                    Text("选一个测试，跟着提示操作车辆，最后发送报告。其他分析由我们完成。").foregroundStyle(.secondary)
+                    Text("研究独立投屏请选择 MMAX2 三步采集；原有投屏与按键测试仍可使用。").foregroundStyle(.secondary)
                 }
                 Section("选择任务") {
+                    NavigationLink { CaptureGuide() } label: {
+                        Label("MMAX2 认证、启动与保活采集",systemImage:"waveform.path.ecg")
+                    }.accessibilityIdentifier("home.capture")
                     NavigationLink { DiagnosticPage(purpose:.projection,method:.systemWindow,guided:true) } label: {
                         VStack(alignment:.leading,spacing:6) {
                             Label("测试投屏",systemImage:"display").font(.title3.weight(.semibold))
@@ -30,7 +33,7 @@ struct TraceHome:View {
                 }
                 Section("安全和报告") {
                     Text("必须停车。只使用自己的车辆，不碰启动、锁车、油门、制动或动力控制。不会主动连接车辆、写入GATT、改变Wi-Fi或抢占音乐控制。扫描仍可能增加无线负载，异常即停止。").font(.callout)
-                    Text("报告只上传你确认过的脱敏JSON。原始系统日志不上传。每种方式保留最近一份报告；同一方式新建前会提示。").font(.caption)
+                    Text("原有诊断只上传你确认的脱敏JSON。MMAX2 三步采集按次保留原件与时间线，仅本机保存和手动导出到 Mac。").font(.caption)
                     DisclosureGroup("高级工具（一般不用）") {
                         NavigationLink("投屏实时观察与技术报告"){PurposePage(purpose:.projection)}
                         NavigationLink("按键实时观察与技术报告"){PurposePage(purpose:.buttons)}

@@ -26,6 +26,29 @@ final class GuidedFlowTests:XCTestCase {
         visible(start,in:app);enabled(start);start.tap()
         return app
     }
+    func testCaptureAuthenticationRecoveryAndLocalExport() {
+        let app=XCUIApplication();app.launch()
+        let entry=app.buttons["home.capture"]
+        XCTAssertTrue(entry.waitForExistence(timeout:15));entry.tap()
+        let ready=app.buttons["capture.ready"],begin=app.buttons["capture.begin"]
+        visible(begin,in:app);XCTAssertFalse(begin.isEnabled)
+        visible(ready,in:app);ready.tap();visible(begin,in:app);begin.tap()
+        let connect=app.buttons["capture.connectRequested"]
+        XCTAssertTrue(connect.waitForExistence(timeout:15));visible(connect,in:app);connect.tap()
+        app.terminate();app.launch()
+        XCTAssertTrue(entry.waitForExistence(timeout:15));entry.tap()
+        let connected=app.buttons["capture.connected"]
+        XCTAssertTrue(connected.waitForExistence(timeout:10));visible(connected,in:app);connected.tap()
+        let done=app.buttons["capture.completed"];visible(done,in:app);done.tap()
+        let count=app.staticTexts["capture.rawCount"];visible(count,in:app)
+        XCTAssertTrue(count.label.contains("0"),"No system log has been imported")
+        let export=app.buttons["capture.export"];visible(export,in:app);XCTAssertTrue(export.isEnabled)
+        let upload=app.buttons["capture.upload"];visible(upload,in:app);upload.tap()
+        let send=app.buttons["upload.send"];visible(send,in:app)
+        XCTAssertFalse(send.isEnabled,"Missing token/consent must prevent an actual network upload")
+        let consent=app.buttons["upload.consent"];visible(consent,in:app);consent.tap()
+        visible(send,in:app);XCTAssertFalse(send.isEnabled,"No token means no upload")
+    }
     func testProjectionFlow() {
         let app=begin("home.projection")
         let launch=app.buttons["projection.start"];visible(launch,in:app);enabled(launch);launch.tap()
