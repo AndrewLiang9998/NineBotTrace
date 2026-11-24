@@ -5,7 +5,7 @@ final class GuidedFlowTests:XCTestCase {
         if element.exists && element.isHittable{return}
         for _ in 0..<6 {app.swipeUp();if element.exists && element.isHittable{return}}
         for _ in 0..<6 {app.swipeDown();if element.exists && element.isHittable{return}}
-        XCTAssertTrue(element.exists && element.isHittable,"Missing or not tappable \(element)")
+        XCTAssertTrue(element.exists && element.isHittable,"Missing or not tappable \(element)\n\(app.debugDescription)")
     }
     private func enabled(_ e:XCUIElement,timeout:Double=18) {
         let p=NSPredicate {object,_ in
@@ -43,19 +43,24 @@ final class GuidedFlowTests:XCTestCase {
     }
     func testButtonRetryConfirmAndInterrupt() {
         let app=begin("home.buttons")
-        let start=app.buttons["button.start"];visible(start,in:app);enabled(start);start.tap()
+        let start=app.buttons["button.start"];visible(start,in:app);enabled(start);visible(start,in:app);start.tap()
+        let pending=app.staticTexts["button.pending"]
+        XCTAssertTrue(pending.waitForExistence(timeout:5),app.debugDescription)
         let confirm=app.buttons["button.confirm"]
-        XCTAssertTrue(confirm.waitForExistence(timeout:5))
+        XCTAssertTrue(confirm.waitForExistence(timeout:5),app.debugDescription)
         XCTAssertFalse(confirm.isEnabled,"Cannot confirm until 10s observation ends")
-        let retry=app.buttons["button.retry"];visible(retry,in:app);enabled(retry);retry.tap()
+        let retry=app.buttons["button.retry"];visible(retry,in:app);enabled(retry);visible(retry,in:app);retry.tap()
         visible(start,in:app);enabled(start)
         XCTAssertTrue(app.staticTexts["button.count"].label.contains("0/3"))
-        start.tap();visible(confirm,in:app);enabled(confirm);confirm.tap()
+        visible(start,in:app);start.tap()
+        XCTAssertTrue(pending.waitForExistence(timeout:5),app.debugDescription)
+        visible(confirm,in:app);enabled(confirm);visible(confirm,in:app);confirm.tap()
         visible(start,in:app);enabled(start)
         XCTAssertTrue(app.staticTexts["button.count"].label.contains("1/3"))
-        start.tap()
+        visible(start,in:app);start.tap()
+        XCTAssertTrue(pending.waitForExistence(timeout:5),app.debugDescription)
         let stop=app.buttons["guided.stop"];visible(stop,in:app);stop.tap()
-        let stopNow=app.buttons["停止并保存"];XCTAssertTrue(stopNow.waitForExistence(timeout:5));stopNow.tap()
+        let stopNow=app.buttons["停止并保存"];XCTAssertTrue(stopNow.waitForExistence(timeout:5),app.debugDescription);stopNow.tap()
         let summary=app.staticTexts["button.summary"];visible(summary,in:app)
         XCTAssertTrue(summary.label.contains("已确认操作 1 次"))
         XCTAssertTrue(summary.label.contains("未完成或重试 2 次"))
