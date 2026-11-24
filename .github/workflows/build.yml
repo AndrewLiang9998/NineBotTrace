@@ -1,0 +1,50 @@
+name: NineBotTrace iPhone build and core tests
+on:
+  push:
+    branches: [main, 'trace/**']
+    paths: ['App/**','Core/**','Tests/**','Tools/**','Package.swift','NineBotTrace.xcodeproj/**','.github/workflows/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test actual report and parser core
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          python3 Tools/verify_scope.py
+          python3 -m py_compile Tools/*.py
+          swift test 2>&1 | tee build/core-tests.log
+      - name: Build iPhoneOS arm64 unsigned
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          xcodebuild -project NineBotTrace.xcodeproj -scheme NineBotTrace -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO ARCHS=arm64 build 2>&1 | tee build/xcodebuild.log
+          APP=build/DerivedData/Build/Products/Release-iphoneos/NineBotTrace.app
+          test -f "$APP/NineBotTrace"
+          /usr/bin/lipo -archs "$APP/NineBotTrace" | grep -qw arm64
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$APP/Info.plist" | grep -qx iPhoneOS
+          mkdir -p build/Payload
+          cp -R "$APP" build/Payload/
+          (cd build && /usr/bin/zip -qry NineBotTrace-0.1.0-B1-unsigned.ipa Payload)
+          unzip -t build/NineBotTrace-0.1.0-B1-unsigned.ipa
+          shasum -a 256 build/NineBotTrace-0.1.0-B1-unsigned.ipa > build/ipa-sha256.txt
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: NineBotTrace-0.1.0-B1-unsigned-iPhoneOS
+          path: build/NineBotTrace-0.1.0-B1-unsigned.ipa
+          if-no-files-found: error
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: NineBotTrace-build-evidence
+          path: |
+            build/*.log
+            build/*sha256.txt
+          if-no-files-found: warn
