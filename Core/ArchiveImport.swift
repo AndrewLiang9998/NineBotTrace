@@ -22,6 +22,7 @@ enum ArchiveImport {
     static func detailed(_ url:URL,wallStart:Double,durationMs:Int)throws->Result {
         let ext=url.pathExtension.lowercased()
         if ext=="pklg" {
+            guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size>0,size<=PacketLogger.maxBytes else {throw Failure.limit}
             let handle=try FileHandle(forReadingFrom:url); defer { try? handle.close() }
             let data=try handle.read(upToCount:PacketLogger.maxBytes+1) ?? Data()
             return Result(links:try PacketLogger.parse(data,wallStart:wallStart,durationMs:durationMs),parsed:1,unsupported:0)

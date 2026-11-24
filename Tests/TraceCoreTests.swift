@@ -123,6 +123,37 @@ final class TraceCoreTests:XCTestCase {
             XCTAssertFalse(json.contains("wallStart"))
         }
     }
+    func testCandidateAnalysisRequiresRepeatedEvidenceAndExportsOnlySummary()throws {
+        for _ in 0..<100 {
+            let r=Report(schemaVersion:1,sessionID:UUID(),source:.systemWindow,durationMs:40000,selectedBLE:false,
+                stop:.systemWindow,events:[Event(ms:0,kind:.marker,marker:.baseline),
+                  Event(ms:10000,kind:.marker,marker:.up),Event(ms:20000,kind:.marker,marker:.up),Event(ms:30000,kind:.marker,marker:.up)],purpose:.buttons)
+            func selection(_ times:[Int],omitted:Int=0)->HCISelection {
+                HCISelection(linkAlias:1234,events:times.map{ATTEvent(ms:$0,direction:.peerToPhone,kind:.notify,attributeAlias:4567,valueBytes:99)},omitted:omitted,source:"synthetic")
+            }
+            XCTAssertTrue(CandidateAnalysis.summarize(report:r,links:[selection([11000])]).isEmpty)
+            XCTAssertTrue(CandidateAnalysis.summarize(report:r,links:[selection([11000,21000,31000],omitted:1)]).isEmpty)
+            let summary=CandidateAnalysis.summarize(report:r,links:[selection([11000,21000,31000]),selection([1000,11000,21000,31000])])
+            XCTAssertEqual(summary.count,1)
+            XCTAssertEqual(summary.first?.supportingWindows,3)
+            var out=r;out.candidateSummaries=summary
+            let encoded=String(decoding:try out.json(),as:UTF8.self)
+            XCTAssertFalse(encoded.contains("attributeAlias"))
+            XCTAssertFalse(encoded.contains("1234"))
+            XCTAssertFalse(encoded.contains("4567"))
+            XCTAssertNil(out.hci)
+        }
+    }
+    func testLongerProjectionWindowIsBoundedByNextMarker() {
+        for _ in 0..<100 {
+            let r=Report(schemaVersion:1,sessionID:UUID(),source:.systemWindow,durationMs:85000,selectedBLE:false,
+                stop:.systemWindow,events:[Event(ms:0,kind:.marker,marker:.baseline),Event(ms:10000,kind:.marker,marker:.navigationOn),Event(ms:70000,kind:.marker,marker:.navigationVisible)],purpose:.projection)
+            let h=HCISelection(linkAlias:1,events:[ATTEvent(ms:50000,direction:.phoneToPeer,kind:.write,attributeAlias:1,valueBytes:3)],omitted:0,source:"synthetic")
+            XCTAssertEqual(r.windows(for:h)[1].durationMs,60000)
+            XCTAssertEqual(r.windows(for:h)[1].attOutbound,1)
+            XCTAssertEqual(CandidateAnalysis.summarize(report:r,links:[h]).count,1)
+        }
+    }
     private func frame(_ type:UInt8,_ bytes:[UInt8],seconds:UInt32=1000,micros:UInt32=100_000,little:Bool=false)->Data {
         func word(_ value:UInt32)->[UInt8] {
             let a=(0..<4).reversed().map{UInt8(truncatingIfNeeded:value>>($0*8))}

@@ -10,25 +10,29 @@ struct TraceHome:View {
             List {
                 Section {
                     Text("车辆通信诊断").font(.largeTitle.bold())
-                    Text("请选择你要研究的功能。两项诊断独立，系统日志和实时观察也分开保存。").foregroundStyle(.secondary)
+                    Text("选一个测试，跟着提示操作车辆，最后发送报告。其他分析由我们完成。").foregroundStyle(.secondary)
                 }
                 Section("选择任务") {
-                    NavigationLink { PurposePage(purpose:.projection) } label: {
+                    NavigationLink { DiagnosticPage(purpose:.projection,method:.systemWindow,guided:true) } label: {
                         VStack(alignment:.leading,spacing:6) {
-                            Label("投屏 / CarPlay 诊断",systemImage:"display").font(.headline)
-                            Text("研究九号出行开启、结束投屏的事件与连接状态；不需要按车辆按钮。").font(.caption).foregroundStyle(.secondary)
+                            Label("测试投屏",systemImage:"display").font(.headline)
+                            Text("正常在九号出行开一次投屏，观察仪表是否出画。").font(.caption).foregroundStyle(.secondary)
                         }.padding(.vertical,8)
                     }
-                    NavigationLink { PurposePage(purpose:.buttons) } label: {
+                    NavigationLink { DiagnosticPage(purpose:.buttons,method:.systemWindow,guided:true) } label: {
                         VStack(alignment:.leading,spacing:6) {
-                            Label("原车按键诊断",systemImage:"gamecontroller").font(.headline)
-                            Text("观察显示、方向、确认和媒体键，逐个对照按键时间与蓝牙事件。").font(.caption).foregroundStyle(.secondary)
+                            Label("测试车上按键",systemImage:"gamecontroller").font(.headline)
+                            Text("按提示短按方向键、确认键或音乐键。").font(.caption).foregroundStyle(.secondary)
                         }.padding(.vertical,8)
                     }
                 }
                 Section("安全和报告") {
                     Text("必须停车。只使用自己的车辆，不碰启动、锁车、油门、制动或动力控制。不会主动连接车辆、写入GATT、改变Wi-Fi或抢占音乐控制。扫描仍可能增加无线负载，异常即停止。").font(.callout)
                     Text("报告只上传你确认过的脱敏JSON。原始系统日志不上传。每种方式保留最近一份报告；同一方式新建前会提示。").font(.caption)
+                    DisclosureGroup("高级工具（一般不用）") {
+                        NavigationLink("投屏实时观察与技术报告"){PurposePage(purpose:.projection)}
+                        NavigationLink("按键实时观察与技术报告"){PurposePage(purpose:.buttons)}
+                    }
                     NavigationLink("查看旧版报告（如有）") { DiagnosticPage(purpose:.legacy,method:.live) }
                 }
             }.navigationTitle("NineBotTrace")
@@ -67,14 +71,169 @@ struct PurposePage:View {
 struct DiagnosticPage:View {
     @StateObject private var trace:TraceController
     @Environment(\.scenePhase) private var phase
-    init(purpose:TracePurpose,method:Source) { _trace=StateObject(wrappedValue:TraceController(purpose:purpose,method:method)) }
+    let guided:Bool
+    init(purpose:TracePurpose,method:Source,guided:Bool=false) {
+        self.guided=guided;_trace=StateObject(wrappedValue:TraceController(purpose:purpose,method:method))
+    }
     var body:some View {
-        TraceView(trace:trace)
-            .navigationBarBackButtonHidden(trace.busy)
+        Group { if guided { GuidedTrace(trace:trace) } else { TraceView(trace:trace) } }
+            .navigationBarBackButtonHidden(trace.busy || trace.saveFailed)
             .onChange(of:phase) { _,new in
                 if new == .background { trace.background() }
                 else if new == .active { trace.foreground() }
             }.onDisappear { trace.leave() }
+    }
+}
+// The standard path never asks an operator to identify an ATT link or interpret
+// packet counts. It uses exactly the same recorder and sanitized import core.
+struct GuidedTrace:View {
+    @ObservedObject var trace:TraceController
+    @State private var ready=false
+    @State private var ownOnly=false
+    @State private var importer=false
+    @State private var upload=false
+    @State private var newTest=false
+    @State private var chosen:Marker = .up
+    @State private var didUpload=false
+    private var projection:Bool {trace.purpose == .projection}
+    private var marks:[Marker] {trace.report?.events.compactMap(\.marker) ?? []}
+    private var hasAction:Bool {marks.contains(.navigationOn)}
+    private var hasResult:Bool {marks.contains(.navigationVisible) || marks.contains(.navigationNotVisible)}
+    private var endStarted:Bool {marks.contains(.navigationOff)}
+    private var endDone:Bool {marks.contains(.navigationEnded)}
+    private var lastButton:Marker? {
+        marks.reversed().first(where:{$0 != .baseline})
+    }
+    private func tries(_ marker:Marker)->Int {marks.filter{$0==marker}.count}
+    private var wait:Int {trace.nextMarkIn}
+    var body:some View {
+        List {
+            Section {
+                Text(projection ? "测试投屏":"测试车上按键").font(.largeTitle.bold())
+                Text(trace.status).font(.callout).foregroundStyle(.secondary)
+                if trace.saveFailed {
+                    Text("报告还没保存好，请先重新保存。").foregroundStyle(.orange)
+                    Button("重新保存"){trace.retrySave()}.buttonStyle(.borderedProminent)
+                }
+            }
+            if trace.systemReferenceOpen {running}
+            else if trace.report != nil {completed}
+            else {preparation}
+        }
+        .navigationTitle(projection ? "投屏测试":"按键测试").navigationBarTitleDisplayMode(.inline)
+        .fileImporter(isPresented:$importer,allowedContentTypes:[.data]) { result in
+            if case .success(let url)=result {
+                didUpload=false
+                trace.loadPacketLogger(url,includeCandidateSummaries:ownOnly)
+            }
+        }
+        .sheet(isPresented:$upload) {
+            if let report=trace.report {UploadView(report:report,onSuccess:{didUpload=true})}
+        }
+        .confirmationDialog("重新开始将替换这个入口上一次报告。请先发送或保存旧报告。",isPresented:$newTest,titleVisibility:.visible) {
+            Button("重新测试"){ready=false;ownOnly=false;didUpload=false;trace.erase()}
+            Button("取消",role:.cancel){}
+        }
+    }
+    @ViewBuilder private var preparation:some View {
+        Section("1 · 准备一下") {
+            Text(projection ? "停车，正常连好九号车辆蓝牙，但先不要开启导航投屏。":"停车，正常连接车辆，保持显示和音乐功能处于你平常使用的状态。")
+            Text("第一次测试需先启用 Apple 蓝牙日志；开发者模式不能替代这个设置。")
+            setupHelp
+            Toggle("我已停车，并按官方说明开启本次蓝牙日志",isOn:$ready)
+            Button("开始测试"){trace.systemWindow()}.buttonStyle(.borderedProminent)
+                .disabled(!ready || trace.busy || trace.saveFailed)
+        }
+    }
+    private var setupHelp:some View {
+        DisclosureGroup("第一次怎么设置？") {
+            Link("打开 Apple 官方蓝牙日志设置",destination:URL(string:"https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios")!)
+            Text("找到 Bluetooth for iOS/iPadOS，先读 Instructions，再下载官方 Profile。")
+            Text("打开设置 → 已下载描述文件；若没有，去通用 → VPN 与设备管理。按 Apple 提示安装，完成官方说明里的重启或开始记录步骤。")
+            Text("日志可能有有效期限，每次测试前确认仍在记录。不要关闭系统安全机制。")
+        }.font(.subheadline)
+    }
+    @ViewBuilder private var running:some View {
+        Section("2 · 跟着提示操作") {
+            ProgressView(value:Double(trace.systemSeconds),total:180)
+            Text("剩余 \(max(0,180-trace.systemSeconds)) 秒").font(.subheadline.monospacedDigit())
+            if projection {projectionSteps}
+            else {buttonSteps}
+            if wait>0 {Text("请等待 \(wait) 秒").font(.title2.monospacedDigit())}
+            Button("结束测试并保存"){trace.finishSystemWindow()}.disabled(!trace.canFinishGuided)
+            Text("切到九号出行是正常操作；本工具只记录操作时间，真正的蓝牙记录由 Apple 系统完成。").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+    @ViewBuilder private var projectionSteps:some View {
+        if !hasAction {
+            Text(wait>0 ? "先静止，不操作车辆或手机。":"现在准备打开投屏。").font(.title3.bold())
+            Button("我现在去开启投屏"){trace.markSystem(.navigationOn)}.buttonStyle(.borderedProminent).disabled(wait>0 || trace.saveFailed)
+        } else if !hasResult {
+            Text("切换到九号出行，按平时方式开启导航投屏，然后回到这里。").font(.title3.bold())
+            Button("仪表已经出画"){trace.markSystem(.navigationVisible)}.buttonStyle(.borderedProminent).disabled(wait>0 || trace.saveFailed)
+            Button("仪表没有出画"){trace.markSystem(.navigationNotVisible)}.buttonStyle(.bordered).disabled(wait>0 || trace.saveFailed)
+        } else if !endStarted {
+            Text("开启结果已经记录。可以结束测试；也可以再记录一次关闭投屏。")
+            Button("我现在去结束投屏"){trace.markSystem(.navigationOff)}.buttonStyle(.bordered).disabled(wait>0 || trace.saveFailed)
+        } else if !endDone {
+            Text("回到九号出行，正常结束投屏，再返回本页。")
+            Button("已正常结束投屏"){trace.markSystem(.navigationEnded)}.buttonStyle(.borderedProminent).disabled(wait>0 || trace.saveFailed)
+        } else { Text("操作已记录，点击结束测试。").font(.headline) }
+    }
+    @ViewBuilder private var buttonSteps:some View {
+        Text("只测试车上实际存在的显示或音乐键，不测试锁车、制动、动力等按键。").font(.subheadline)
+        if marks.count<=1 && wait>0 {Text("保持静止，不按任何键。").font(.title3.bold())}
+        Picker("要测试的按钮",selection:$chosen){
+            ForEach(trace.purpose.markers.filter{$0 != .baseline},id:\.self){m in Text(m.title).tag(m)}
+        }.disabled(wait>0 || (lastButton != nil && tries(lastButton!)<3 && tries(chosen)==0))
+        let active=lastButton != nil && tries(lastButton!)<3 ? lastButton!:chosen
+        if wait>0 && marks.count>1 {
+            Text("请现在短按一次车上的「\(lastButton?.title ?? chosen.title)」；然后不要再按。").font(.title3.bold())
+        } else {
+            Text("「\(active.title)」已经标记 \(min(3,tries(active)))/3 次。").font(.headline)
+            if tries(active)<3 {
+                Button("准备第 \(tries(active)+1) 次：\(active.title)"){trace.markSystem(active)}
+                    .buttonStyle(.borderedProminent).disabled(wait>0 || trace.saveFailed)
+            } else {
+                Text("这个键已测完，选择下一个按钮，或结束测试。")
+            }
+        }
+        Text("每次按手机上的准备按钮后，10秒内只短按一次对应车键；软件自动记录时序。").font(.caption)
+    }
+    @ViewBuilder private var completed:some View {
+        Section("3 · 把本次记录发给我们") {
+            if let report=trace.report {
+                if report.stop == .clockChanged {
+                    Text("手机时间变化，本次时间记录无效，请重新测试。").foregroundStyle(.orange)
+                } else {
+                    if projection && !hasResult {Text("本次没有记录出画结果，仍可发送已有记录；必要时重新测试。").foregroundStyle(.orange)}
+                    Text(report.archiveEvidence == nil ? "测试操作已保存。还需导入 Apple 生成的蓝牙日志。":"日志已在手机上整理完成，不用挑选或解释技术数据。")
+                    if report.archiveEvidence == nil {fileHelp}
+                    if let e=report.archiveEvidence {
+                        if e.retainedEvents==0 {Text("这份日志没有找到时间范围内的可读事件；可以发送情况报告，但不能当作抓包成功。").foregroundStyle(.orange)}
+                        else if report.candidateSummaries?.isEmpty == false {Text("已整理与测试时间有关的匿名候选摘要，来源还需研究确认。")}
+                        else {Text("暂时无法确认相关信号。已保留覆盖摘要，不能宣称没有通信。")}
+                    }
+                    Toggle("这是我自己的手机与车辆的测试记录，同意整理有限匿名候选摘要",isOn:$ownOnly).disabled(trace.importing)
+                    Button(trace.importing ? "正在整理，请保持本页":"导入本次日志"){importer=true}
+                        .buttonStyle(.bordered).disabled(!trace.canImport || trace.saveFailed || !ownOnly)
+                }
+                Button(didUpload ? "已发送（可重新发送）":"发送脱敏报告"){upload=true}
+                    .buttonStyle(.borderedProminent).disabled(trace.importing || trace.saveFailed || trace.exportURL==nil)
+                Text("如果车机 Wi-Fi 没有互联网，先完成测试，再使用正常网络发送。只发送脱敏报告，不发送日志原件。").font(.caption).foregroundStyle(.secondary)
+                if let url=trace.exportURL {ShareLink(item:url){Label("另存报告",systemImage:"square.and.arrow.up")}}
+                Button("重新测试"){newTest=true}.disabled(trace.importing || trace.saveFailed)
+            }
+        }
+    }
+    private var fileHelp:some View {
+        DisclosureGroup("怎样取得日志文件？") {
+            Text("1. 按 Apple Bluetooth Instructions 中适合你手机的步骤生成系统诊断。不要随意尝试组合键。")
+            Link("查看官方操作说明",destination:URL(string:"https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios")!)
+            Text("2. 等待生成后，通常在 设置 → 隐私与安全性 → 分析与改进 → 分析数据 中找到本次 sysdiagnose。")
+            Text("3. 打开文件 → 分享 → 存储到“文件”。返回这里，点导入本次日志，选择刚保存的文件。")
+            Text("找不到文件或无法读取时，不必自己分析；先发送已有的情况报告。")
+        }.font(.subheadline)
     }
 }
 struct TraceView:View {
@@ -314,7 +473,7 @@ struct TraceView:View {
             if !projection && !system && !report.events.contains(where:{$0.key != nil}) {Text("没有观察到标准按键，不等于车辆没有发送信号。").font(.caption)}
             ForEach(Array(report.windows.enumerated()),id:\.offset){_,w in windowRow(w,hasATT:report.hci != nil)}
             if let url=trace.exportURL {ShareLink(item:url){Label("导出脱敏JSON",systemImage:"square.and.arrow.up")}}
-            Button("预览并上传私有GitHub"){uploadSheet=true}.disabled(trace.importing || trace.discovering)
+            Button("预览并上传私有GitHub"){uploadSheet=true}.disabled(trace.importing || trace.discovering || trace.saveFailed)
             Text("GitHub：仅NineBotTrace私有仓库。输入之前生成的细粒度Token，需互联网；车机热点无互联网时，结束诊断后再正常联网上传。").font(.caption).foregroundStyle(.secondary)
             Button("删除此入口本机报告",role:.destructive){eraseConfirm=true}.disabled(trace.importing)
         }
@@ -322,6 +481,7 @@ struct TraceView:View {
 }
 struct UploadView:View {
     let report:Report
+    var onSuccess:()->Void = {}
     @State private var token=""
     @State private var agreed=false
     @State private var busy=false
@@ -341,22 +501,28 @@ struct UploadView:View {
                         let credential=token
                         token=""; busy=true; agreed=false; message=""
                         Task {
-                            do { try await GitHubUploader.upload(report,token:credential); message="已成功创建私有仓库报告" }
-                            catch let GitHubUploader.Failure.status(code) { message="GitHub返回HTTP \(code)。未确认成功，请检查令牌、网络或同名文件。" }
+                            do { try await GitHubUploader.upload(report,token:credential); message="已发送成功，可以关闭页面。";onSuccess() }
+                            catch let GitHubUploader.Failure.status(code) {
+                                if code==401 || code==403 {message="GitHub令牌无效、过期或权限不足。请检查之前创建的令牌。"}
+                                else if code==404 {message="无法访问指定私有仓库，请检查令牌的仓库授权。"}
+                                else {message="发送未确认（HTTP \(code)）；报告仍在手机，可稍后重试。"}
+                            }
                             catch { message="上传未确认成功：身份校验、令牌或网络异常；本机文件仍保留。" }
                             busy=false
                         }
                     }.disabled(!agreed || !UploadPolicy.validToken(token) || busy)
                     Text(message).font(.caption)
                 }
-                Section("实际JSON预览") {
+                Section("报告内容（脱敏）") {
+                    DisclosureGroup("展开查看完整JSON"){
                     ScrollView(.vertical) {
                         Text((try? String(decoding:report.json(),as:UTF8.self)) ?? "无法编码")
                             .font(.system(.caption,design:.monospaced)).textSelection(.enabled)
                             .frame(maxWidth:.infinity,alignment:.leading)
                     }.frame(height:320)
+                    }
                 }
-            }.navigationTitle("检查后上传")
+            }.navigationTitle("发送报告")
                 .toolbar { ToolbarItem(placement:.cancellationAction) { Button("关闭") { token=""; dismiss() }.disabled(busy) } }
                 .interactiveDismissDisabled(busy)
         }

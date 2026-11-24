@@ -33,11 +33,10 @@ enum GitHubUploader {
         // Retrying an upload with an unknown previous result must not overwrite.
         // Only count the retry as successful if the private file is exactly identical.
         if response.statusCode==422 || response.statusCode==409 {
-            let (bytes,check)=try await session.data(for:request(UploadPolicy.destination(report)))
-            if let h=check as? HTTPURLResponse,h.statusCode==200,
-               let object=try? JSONSerialization.jsonObject(with:bytes) as? [String:Any],
-               object["encoding"] as? String == "base64",let encoded=object["content"] as? String,
-               Data(base64Encoded:encoded,options:.ignoreUnknownCharacters)==data { return }
+            var read=request(UploadPolicy.destination(report))
+            read.setValue("application/vnd.github.raw+json",forHTTPHeaderField:"Accept")
+            let (bytes,check)=try await session.data(for:read)
+            if let h=check as? HTTPURLResponse,h.statusCode==200,bytes==data {return}
         }
         throw Failure.status(response.statusCode)
     }

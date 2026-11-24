@@ -16,7 +16,7 @@ enum TracePurpose: String, Codable {
         }
     }
     func windowMs(_ source:Source)->Int {
-        switch self { case .projection:return 20000; case .buttons:return source == .systemWindow ? 10000:5000; case .legacy:return 5000 }
+        switch self { case .projection:return source == .systemWindow ? 60000:20000; case .buttons:return source == .systemWindow ? 10000:5000; case .legacy:return 5000 }
     }
     func permits(_ marker:Marker)->Bool { markers.contains(marker) }
     var acceptsKeys:Bool { self != .projection }
@@ -133,6 +133,55 @@ struct HCISelection: Codable {
     var parsedLogs: Int? = nil
     var unsupportedLogs: Int? = nil
 }
+// Unverified candidates are deliberately summarized, not exported as packet
+// streams. No BLE identifiers, attributes, raw values or per-packet timestamps.
+struct CandidateSummary: Codable {
+    struct Count: Codable {
+        let marker:Marker; let startMs:Int; let durationMs:Int
+        let inbound:Int; let outbound:Int; let notifications:Int
+    }
+    let rank:Int
+    let supportingWindows:Int
+    let counts:[Count]
+}
+struct CandidateAnalysis {
+    static func summarize(report:Report,links:[HCISelection])->[CandidateSummary] {
+        guard report.effectivePurpose != .legacy,report.source == .systemWindow else { return [] }
+        var ranked:[(support:Int,score:Double,counts:[CandidateSummary.Count])]=[]
+        for link in links where link.omitted == 0 {
+            let windows=report.windows(for:link)
+            let baseline=windows.filter{$0.marker == .baseline && $0.durationMs>=5000}
+            guard let b=baseline.first else {continue}
+            let projection=report.effectivePurpose == .projection
+            func count(_ w:Report.Window)->Int {
+                projection ? w.attInbound+w.attOutbound:w.notificationCount
+            }
+            let baseRate=Double(count(b))/Double(b.durationMs)
+            let actions=windows.filter { w in
+                w.durationMs>=1000 && (projection ? w.marker == .navigationOn: w.marker != .baseline)
+            }
+            let hits=actions.filter { w in
+                let excess=Double(count(w))-baseRate*Double(w.durationMs)
+                return count(w)>0 && excess>=max(1,baseRate*Double(w.durationMs)*0.5)
+            }
+            if projection { guard !hits.isEmpty else {continue} }
+            else {
+                let repeated=Dictionary(grouping:actions,by:\.marker)
+                let matched=Dictionary(grouping:hits,by:\.marker)
+                guard repeated.contains(where:{ k,group in group.count>=3 && (matched[k]?.count ?? 0)>=2 }) else {continue}
+            }
+            let score=hits.reduce(0.0){$0+max(0,Double(count($1))-baseRate*Double($1.durationMs))}
+            let counts=windows.prefix(36).map{w in CandidateSummary.Count(marker:w.marker,startMs:w.ms,durationMs:w.durationMs,inbound:w.attInbound,outbound:w.attOutbound,notifications:w.notificationCount)}
+            ranked.append((hits.count,score,counts))
+        }
+        return ranked.sorted {
+            if $0.support != $1.support {return $0.support>$1.support}
+            return $0.score>$1.score
+        }.prefix(3).enumerated().map {i,item in
+            CandidateSummary(rank:i+1,supportingWindows:item.support,counts:item.counts)
+        }
+    }
+}
 struct Report: Codable {
     let schemaVersion: Int
     let sessionID: UUID
@@ -145,6 +194,7 @@ struct Report: Codable {
     var purpose: TracePurpose? = nil
     var revision: UUID? = nil
     var archiveEvidence: ArchiveEvidence? = nil
+    var candidateSummaries: [CandidateSummary]? = nil
     var effectivePurpose:TracePurpose { purpose ?? .legacy }
     mutating func revised() { revision=UUID() }
     var coverage: [String] {
@@ -154,6 +204,7 @@ struct Report: Codable {
          "Keys: allowlisted focused-app hardware keyboard or explicitly enabled existing controller events; no vehicle identity proof",
          "Markers: operator annotations, not button detection",
          "HCI: optional imported selected ACL/ATT metadata; no payload or verified peer identity",
+         "Candidate summaries: correlation only, unverified, aggregated by operator window; no peer IDs or ATT payloads",
          "No global cross-app capture or vehicle control"]
     }
     struct Window: Codable {

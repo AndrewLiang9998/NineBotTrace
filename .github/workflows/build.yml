@@ -30,14 +30,14 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$APP/Info.plist" | grep -qx iPhoneOS
           mkdir -p build/Payload
           cp -R "$APP" build/Payload/
-          (cd build && /usr/bin/zip -qry NineBotTrace-0.2.1-B4-unsigned.ipa Payload)
-          unzip -t build/NineBotTrace-0.2.1-B4-unsigned.ipa
-          shasum -a 256 build/NineBotTrace-0.2.1-B4-unsigned.ipa > build/ipa-sha256.txt
+          (cd build && /usr/bin/zip -qry NineBotTrace-0.3.0-B5-unsigned.ipa Payload)
+          unzip -t build/NineBotTrace-0.3.0-B5-unsigned.ipa
+          shasum -a 256 build/NineBotTrace-0.3.0-B5-unsigned.ipa > build/ipa-sha256.txt
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: NineBotTrace-0.2.1-B4-unsigned-iPhoneOS
-          path: build/NineBotTrace-0.2.1-B4-unsigned.ipa
+          name: NineBotTrace-0.3.0-B5-unsigned-iPhoneOS
+          path: build/NineBotTrace-0.3.0-B5-unsigned.ipa
           if-no-files-found: error
       - name: Upload evidence
         if: always()
