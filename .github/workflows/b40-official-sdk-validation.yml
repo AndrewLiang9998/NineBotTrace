@@ -1,0 +1,54 @@
+name: B40 actual official SDK iPhoneOS build
+on:
+  push:
+    branches: ['build/b40-official-sdk-validation']
+permissions:
+  contents: read
+jobs:
+  official-sdk:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify exact B40 source bytes
+        run: |
+          set -euo pipefail
+          shasum -a 256 -c B40-SDK-SOURCE-SHA256.txt
+          mkdir -p build
+          git rev-parse HEAD | tee build/official-sdk-commit.log
+          xcodebuild -version | tee build/official-sdk-xcode.log
+      - name: Install pinned vendor SDK and build actual iPhoneOS target
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd Tools/SDKSupport/ProbeApp
+          pod install 2>&1 | tee ../../../build/official-sdk-dependencies.log
+          cp Podfile.lock ../../../build/official-sdk-Podfile.lock
+          NBT_SDK_OUTPUT_DIR="$PWD/../../../build" sh verify_vendor_build.sh 2>&1 | tee ../../../build/official-sdk-build.log
+      - name: Inspect actual linked IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/inspection
+          unzip -q build/NineBotTrace-Companion-1.4-B5-official-sdk-unsigned.ipa -d build/inspection
+          APP=build/inspection/Payload/SDKProbe.app
+          test -f "$APP/SDKProbe"
+          /usr/bin/lipo -archs "$APP/SDKProbe" | tee build/official-sdk-architectures.log
+          /usr/bin/otool -L "$APP/SDKProbe" | tee build/official-sdk-linked-libraries.log
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$APP/Info.plist" | grep -qx iPhoneOS
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: NineBotTrace-Companion-1.4-B5-official-sdk-unsigned
+          path: build/NineBotTrace-Companion-1.4-B5-official-sdk-unsigned.ipa
+          if-no-files-found: error
+      - name: Preserve build evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: official-sdk-build-evidence
+          path: |
+            build/official-sdk-*.log
+            build/official-sdk-Podfile.lock
+            build/official-sdk-ipa-sha256.txt
+          if-no-files-found: warn
