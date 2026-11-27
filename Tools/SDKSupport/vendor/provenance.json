@@ -1,0 +1,132 @@
+{
+  "schema": 1,
+  "sdk": "NBIoTBleKit",
+  "version": "1.1.2",
+  "repository": "https://github.com/NinebotMobileTeam/NBIoTBleKit-iOS",
+  "commit": "f4be8f3a41bd8cb930a8555eb3faefbef102e232",
+  "retrieved_utc": "2026-11-27T11:32:53.790384+00:00",
+  "license": "Apache-2.0",
+  "upstream_notice_present": false,
+  "files": [
+    {
+      "path": "LICENSE",
+      "bytes": 11357,
+      "git_blob_sha1": "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    {
+      "path": "NBIoTBleKit.framework/Headers/NBBaseBleController.h",
+      "bytes": 1470,
+      "git_blob_sha1": "e7ae4944741cd460ce81342a48b3fe49b271bb2b",
+      "sha256": "8385ce60ba8a009b66cad5c906b43aba34dfbe798be62f930a83d4c01d7727bf"
+    },
+    {
+      "path": "NBIoTBleKit.framework/Headers/NBBaseDeleagate.h",
+      "bytes": 570,
+      "git_blob_sha1": "3fcfea5d6b498f1375718fd9be74315dca7ee582",
+      "sha256": "3673470e0e5989efa77bdcee79a04d1a16224c771cf48889d548eab9aa490419"
+    },
+    {
+      "path": "NBIoTBleKit.framework/Headers/NBCommandType.h",
+      "bytes": 729,
+      "git_blob_sha1": "f871ded07506d4cbed4d505edb8975679ad2b2d7",
+      "sha256": "c02cf997487f437fdd696f7094d6acc2723769849a812c064c3cf72f3cb40f8f"
+    },
+    {
+      "path": "NBIoTBleKit.framework/Headers/NBConnectionState.h",
+      "bytes": 348,
+      "git_blob_sha1": "412bef2ed602a7b1529f5b1ab92fdddd20a80c01",
+      "sha256": "fef822be82dde0b05cb23c9c592e2f29f0648299038a91272bc0a57d0384923c"
+    },
+    {
+      "path": "NBIoTBleKit.framework/Headers/NBHelmetBle.h",
+      "bytes": 634,
+      "git_blob_sha1": "1205f72f8c9a14eb1cf48af42e27cded47ab5211",
+      "sha256": "1e8d9b729ad6ae9f34557b8434a5b0cb6eb929f141a8e69c754c7af88520fc96"
+    },
+    {
+      "path": "NBIoTBleKit.framework/Headers/NBHelmetBleDeleagate.h",
+      "bytes": 994,
+      "git_blob_sha1": "8e7c4725e46a1092c48b924a765f4f150e421c8e",
+      "sha256": "f5df0f18525d3e04ecac66ce416dfd5d8007b2d9d5ed6a8915124f8e92902519"
+    },
+    {
+      "path": "NBIoTBleKit.framework/Headers/NBHelmetLockInfo.h",
+      "bytes": 341,
+      "git_blob_sha1": "27102ab9aca8fc288aa93e7b748ecf60222f72c2",
+      "sha256": "a6680719d35725ca069641a2ba86b36e8566595b4985900d98de02a9ae43087b"
+    },
+    {
+      "path": "NBIoTBleKit.framework/Headers/NBHelmetLockStatus.h",
+      "bytes": 340,
+      "git_blob_sha1": "99d66b3751768ff760c22c10fdcd8bf22d5caea6",
+      "sha256": "269a65e3edd07490e871e8b2095b41f52307d7a1d47268ee896321031ae92cd4"
+    },
+    {
+      "path": "NBIoTBleKit.framework/Headers/NBIoTBle.h",
+      "bytes": 815,
+      "git_blob_sha1": "3ee83a57a0192d8e39b7c15c9432ed3cf7167750",
+      "sha256": "7f045d2a6ab0e3492ed01ca74c49195f49566978cf3a27d0b28f52284edbfc8c"
+    },
+    {
+      "path": "NBIoTBleKit.framework/Headers/NBIoTBleDelegate.h",
+      "bytes": 1384,
+      "git_blob_sha1": "b07e351be7cd39affe76da6d2c9eb48664315f9a",
+      "sha256": "9dc837c0c46ff10dbc1418e5077eb68863cb646aa6c06d4c038b3d21cb3a27f6"
+    },
+    {
+      "path": "NBIoTBleKit.framework/Headers/NBIoTBleKit.h",
+      "bytes": 792,
+      "git_blob_sha1": "a8a9686da6e7f429f3b8379a6bffc582e5a07571",
+      "sha256": "6ca0729c8202566a6dc2ae54a387add26a92a333433ffd631328f60262615755"
+    },
+    {
+      "path": "NBIoTBleKit.framework/Headers/NBIoTBleService.h",
+      "bytes": 886,
+      "git_blob_sha1": "a7455ae346fde2451adadf225bcfec777d8facad",
+      "sha256": "7f5aa8bfbceaac7a6b7b5e27912bf5d7b0225c280f75548198d3636a0fc559ac"
+    },
+    {
+      "path": "NBIoTBleKit.framework/Headers/NBIoTInfo.h",
+      "bytes": 1534,
+      "git_blob_sha1": "dc99387708e78051fbae4b2a43aacc1ebb561708",
+      "sha256": "a491a18280e60f144eded5224d57f1229881ca88e4b6784eb32a03ec7aa0484f"
+    },
+    {
+      "path": "NBIoTBleKit.framework/Headers/NBVehicleInfo.h",
+      "bytes": 1225,
+      "git_blob_sha1": "659d593b56d6f5aff88a6db16bbd663c4c0e65b6",
+      "sha256": "038f44984509a07d93f1c443c0f82893f4c63b3e6b205e20570600d734609649"
+    },
+    {
+      "path": "NBIoTBleKit.framework/Info.plist",
+      "bytes": 738,
+      "git_blob_sha1": "746515a86e2061f1c98d6ee43de44e2c9d2692c1",
+      "sha256": "b0751c2484fef24cf2aee38294f38fe72f18cfa2c33548d2bafa8169b7daae49"
+    },
+    {
+      "path": "NBIoTBleKit.framework/Modules/module.modulemap",
+      "bytes": 103,
+      "git_blob_sha1": "1c56a78ef3afa7b6e06f4c2368dbfdede117e9d1",
+      "sha256": "902f2b79da3d26dea36c0e277f3aa30c349ec3377d94e68b3813cc98c2e967a0"
+    },
+    {
+      "path": "NBIoTBleKit.framework/NBIoTBleKit",
+      "bytes": 1966208,
+      "git_blob_sha1": "644b359796e0c11f5ccdb38f38a5c80de7058762",
+      "sha256": "6d45189e778ab05192eb70307bd8e9f05e82609f58f7195c87fafdf374de1de2"
+    },
+    {
+      "path": "NBIoTBleKit.framework/_CodeSignature/CodeResources",
+      "bytes": 6406,
+      "git_blob_sha1": "8db1814fc21c7275d3e0fb24505a69c6694e26e2",
+      "sha256": "7ced69237912b110e10ef891573b995327222f14fcad0433c3811c299a4a8550"
+    },
+    {
+      "path": "NBIoTBleKit.podspec",
+      "bytes": 6520,
+      "git_blob_sha1": "f9b3d6a15e5a5ee660f5e5959060c2800e081c19",
+      "sha256": "f859681beb334fcf3964ddff0cbe6f6a1ab564adfe3d01909810a4cf9a5ed2d0"
+    }
+  ]
+}

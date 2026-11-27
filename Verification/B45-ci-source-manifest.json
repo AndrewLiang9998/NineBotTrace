@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "purpose": "exact B45 Swift Companion source, public vendor fetched by pinned SHA256",
+  "sha256": {
+    ".github/workflows/b45-sdk-validation.yml": "220d2df5d80aec47d32d4b3cda11c29bb8aaac1a8872f1a6dcd35111788ec68a",
+    "Core/CompanionJournal.swift": "f7066ef23f58651e142c1bdf73cc93b956843f1fa9dfd5000f956d5f46aeca9d",
+    "Core/SDKResponseJournal.swift": "a16ca5408f50a2f36f85c6325e0454f2e4d43e21cdd365796dc839edfeb6ac23",
+    "Tools/SDKSupport/ProbeApp/AuthorizedProbeApp.swift": "2cb99e4cafa22e04ccd3209244a6baf4c45597f5fa675a6ba0cb607d55c03c5b",
+    "Tools/SDKSupport/ProbeApp/DisplayProbe.swift": "edce6b8d8604ab969a636a97d834af68fd26c5ebda9e38d42d84c6b0524193fd",
+    "Tools/SDKSupport/ProbeApp/DisplayProbeCore.swift": "311dc953939c981d621264ee18ab6c5065c430120562f4d7fa8dd59d6ecfdd54",
+    "Tools/SDKSupport/ProbeApp/Info.plist": "976c42b8fb7bc89838b87c9a8562355a5e8cf0b1340e16c5ccab7272a1feb374",
+    "Tools/SDKSupport/ProbeApp/OwnedBLELab.swift": "f212029100a838ca2aef57eb5c7bf25b7461cdab2d1e77d8e7e9668b59e344c7",
+    "Tools/SDKSupport/ProbeApp/OwnedBLELabCore.swift": "15f5c3c38d75a473672abab919b4ce2d899e34c150b7010121122b94fc365d53",
+    "Tools/SDKSupport/ProbeApp/Podfile": "b42157fb8b94c3f434a91a37a08294f7b82c8bd2756ec5bca72b7ed55e9cadcf",
+    "Tools/SDKSupport/ProbeApp/ProbeState.swift": "bb5ef16f8b2c1c9cecb55dd4cdde4f2b153ccb16e3456bc6869ef8c3710f6097",
+    "Tools/SDKSupport/ProbeApp/ProjectionTrial.swift": "a647877aa8e4bb562b7984fd2d75e97ac145ca1f08d877540f71e405295cfecf",
+    "Tools/SDKSupport/ProbeApp/README.md": "0ecfc6fc958905309e9fd3d1e4069f8e3d2a2a2dccdb14c5a1e336a625679d90",
+    "Tools/SDKSupport/ProbeApp/SDKProbe.xcodeproj/project.pbxproj": "7a997deda6a8f5abe9f9a850065a69cd5d90fbc3a6e1e4cf35a4b195aafdd9bf",
+    "Tools/SDKSupport/ProbeApp/SDKProbe.xcodeproj/xcshareddata/xcschemes/SDKProbe.xcscheme": "cedc672304cea982683f9ee185db3b28292730b6622d820acf0cf9431906f74d",
+    "Tools/SDKSupport/ProbeApp/verify_vendor_build.sh": "a88f305ab774a338a09243b922c6c746ec8e110945d8ce6e13e7881ce87103e5",
+    "Tools/SDKSupport/ReadOnlyProbeExport.swift": "b8bf51f793dec570b0281574289441ba9bf377476797211355d566c3a18f3585",
+    "Tools/SDKSupport/fetch_official_vendor.py": "d050c7f32c2a02bdd5177390b7795f792a210400251759efa5472ce63eba74e3",
+    "Tools/SDKSupport/vendor/provenance.json": "36c75a1c6d7a4160d5262c28e96163020050e1817b73559964e1a9a13c1af601",
+    "Tools/SDKSupport/verify_vendor.py": "4699f3f80c2bb7c4ce00cd4090253b8acae6ae025c1467718d47ac369ca5570f",
+    "Verification/run_authorized_sdk_state_tests.sh": "e764317306a451b81b3e81a6e2538a4a484ff5cf230b37c380a567eb9dea9281",
+    "Verification/run_b40_sdk_response_tests.sh": "495d2e47d9481f3f49d41bd5f2a74f72585d4f7ac4f282e1da997061fac5e1c7"
+  }
+}

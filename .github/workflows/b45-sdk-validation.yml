@@ -1,0 +1,45 @@
+name: B45 actual official SDK iPhoneOS build
+on:
+  push:
+    branches: ['build/b45-native-transport-validation']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  official-sdk:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify exact submitted source bytes
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          manifest=json.loads(pathlib.Path('Verification/B45-ci-source-manifest.json').read_text())
+          for name,wanted in manifest['sha256'].items():
+              assert hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest()==wanted,name
+          print('PASS: exact submitted source bytes')
+          PY
+      - name: Run actual Swift state and journal regressions
+        run: |
+          set -euo pipefail
+          sh Verification/run_authorized_sdk_state_tests.sh
+          sh Verification/run_b40_sdk_response_tests.sh
+      - name: Fetch and verify the exact public vendor release
+        run: python3 Tools/SDKSupport/fetch_official_vendor.py
+      - name: Compile and package the vendor-required iPhoneOS app
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          NBT_USE_VENDORED_SDK=1 NBT_SDK_OUTPUT_DIR="$GITHUB_WORKSPACE/build" sh Tools/SDKSupport/ProbeApp/verify_vendor_build.sh 2>&1 | tee build/official-sdk-build.log
+      - name: Preserve actual build result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: B45-official-sdk-build-result
+          path: |
+            build/official-sdk-build.log
+            build/official-sdk-ipa-sha256.txt
+            build/NineBotTrace-Companion-1.4.3-B8-official-sdk-unsigned.ipa
+          if-no-files-found: warn
