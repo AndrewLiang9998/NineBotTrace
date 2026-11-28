@@ -8,8 +8,9 @@ struct WizardMetadataBudgetStatus: Codable, Equatable, Sendable {
     var inputEventsRemoved = 0
     var legacyInputEventsRemoved = 0
     var inputSourcesRemoved = 0
+    var mediaDetailsRemoved: Int? = nil
     var consistent: Bool {
-        let values = [protocolSamplesRemoved,markChecksRemoved,inputEventsRemoved,legacyInputEventsRemoved,inputSourcesRemoved]
+        let values = [protocolSamplesRemoved,markChecksRemoved,inputEventsRemoved,legacyInputEventsRemoved,inputSourcesRemoved,mediaDetailsRemoved ?? 0]
         return values.allSatisfy { (0...1_000_000_000).contains($0) } && values.contains { $0 > 0 }
     }
 }
@@ -22,7 +23,7 @@ enum WizardMetadataBudget {
         let compactDraft: Int, prettyDraft: Int, compactReport: Int, prettyReport: Int
         var maximum: Int { max(compactDraft,prettyDraft,compactReport,prettyReport) }
     }
-    private enum Detail: CaseIterable { case protocolSamples, markChecks, inputEvents, legacyEvents, sources }
+    private enum Detail: CaseIterable { case protocolSamples, markChecks, inputEvents, legacyEvents, sources, mediaDetails }
 
     // A single report constructor also lets callers measure running checkpoints
     // exactly; it does not require the session to be complete or export anything.
@@ -61,6 +62,7 @@ enum WizardMetadataBudget {
             case .inputEvents: status.inputEventsRemoved += removed
             case .legacyEvents: status.legacyInputEventsRemoved += removed
             case .sources: status.inputSourcesRemoved += removed
+            case .mediaDetails: status.mediaDetailsRemoved = (status.mediaDetailsRemoved ?? 0)+removed
             }
             value.metadataBudget = status
             guard status.consistent, value.isValid(step:phase) else { throw Failure.invalidEvidence }
@@ -87,6 +89,7 @@ enum WizardMetadataBudget {
         case .markChecks: return protocols(draft).reduce(0) { $0+($1.markChecks?.count ?? 0)*230 }
         case .inputEvents: return (draft.operationEvidence?.inputCapture?.events.count ?? 0)*320
         case .legacyEvents: return (draft.operationEvidence?.inputEvents.count ?? 0)*180
+        case .mediaDetails: return (draft.operationEvidence?.mediaCapture?.events.count ?? 0)*350 + protocols(draft).reduce(0) { $0+($1.mediaWire?.samples.count ?? 0)*450 }
         case .sources:
             return draft.operationEvidence?.inputCapture?.sources.reduce(0) { $0+300+$1.elements.count*80+$1.remappings.count*200 } ?? 0
         }
@@ -143,6 +146,10 @@ enum WizardMetadataBudget {
             operation.inputEvents = Array(operation.inputEvents.prefix(operation.inputEvents.count/2))
             operation.omittedInputEvents = min(1_000_000,operation.omittedInputEvents+removed)
             draft.operationEvidence = operation
+            return removed
+        case .mediaDetails:
+            var removed=modifyProtocols(&draft) { evidence in evidence.mediaWire?.trim() ?? 0 }
+            if var operation=draft.operationEvidence, var capture=operation.mediaCapture { removed += capture.trim();operation.mediaCapture=capture;draft.operationEvidence=operation }
             return removed
         case .sources:
             guard var operation = draft.operationEvidence, var capture = operation.inputCapture else { return 0 }

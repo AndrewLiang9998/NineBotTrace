@@ -1,8 +1,14 @@
-# NineBotTrace 0.9.21 / Build 49
+# NineBotTrace 0.9.22 / Build 50
 
 原生 iPhone 本机诊断工具，最低 iOS 17。当前版本以用户提供的 B48 源码为基线，修复输入事件、离线蓝牙解析、查询文件保留和桌面导出中的证据缺口。使用公开系统接口，不需要 Root、越狱或额外 entitlement。
 
-## 本版修复
+## B50 多通道媒体诊断
+
+B49 功能保留。普通采集前台阶段观察系统音量变化和匿名音频输出类型；用户主动打开有声测试后，才短时注册公开媒体命令。音量变化不是按键来源证明；媒体指令不进行 CarPlay 映射。退出、切后台、音频中断、设备变更或60秒结束后停止测试，恢复本 App 的媒体设置。系统可能不授予 Now Playing 命令；无回调不代表车辆没发指令。
+
+离线 PKLG 识别已协商的 AVCTP 控制通道，并区分查询/回复、按下/释放、音量设置/通知；方向分开计数，最多保留16条关联样本。未识别通道和分片不猜测指令。电脑对齐工具将 `mediaCapture`、`mediaWire` 与手动标记作时间邻近分析（仅有效时间线及偏移假设），不自动映射或去重。报告省略计数透明，原件仍留存。
+
+## B49 基础能力（保留）
 
 | 部分 | B49 的行为 |
 |---|---|
@@ -64,7 +70,7 @@ Mac 使用系统 CryptoKit；Linux 使用锁定版本的 Apple Swift Crypto，�
 
 Xcode 打开 NineBotTrace.xcodeproj，选择个人 Team。主包不嵌入 Live Activity 扩展，保留单个应用标识的侧载结构；页面中的实时状态条是 App 内显示。需要独立的设备签名和实机验收。车型选择只是报告信息，不代表已验证所有九号车型兼容。
 
-GitHub Actions 支持手动执行，并在本次隔离修复分支 codex/b49-stability 更新时运行。依次执行三平台 Python 检查、Apple SwiftPM、iPhoneOS 构建、模拟器构建和 UI 测试；构建产物为未签名 IPA。主分支及已有报告保留。实际执行结果见 Verification/验收报告.md。
+GitHub Actions 支持手动执行，并在本次隔离修复分支 codex/b50-media-diagnostics 更新时运行。依次执行三平台 Python 检查、Apple SwiftPM、iPhoneOS 构建、模拟器构建和 UI 测试；构建产物为未签名 IPA。主分支及已有报告保留。实际执行结果见 Verification/验收报告.md。
 
 本项目不实现受保护密钥提取、车辆私有协议认证或独立 CarPlay 投屏启动。代码和离线回放通过不等于车把实机已经采集成功；实机交付状态以同版本、同一轮的报告与原件为准。
 

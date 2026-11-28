@@ -6,6 +6,7 @@ Independent clock bases are never treated as synchronized without evidence.
 import argparse, json, math, queue, re, shutil, stat, subprocess, struct, sys, threading, time, uuid
 from pathlib import Path
 from typing import Optional, Sequence
+from b50_media import sanitize_media_capture, sanitize_media_wire
 
 def strict_json(text):
     # Reject ambiguous keys and nonstandard non-finite JSON before classification.
@@ -102,7 +103,7 @@ def stream_pklg_summary(path: Path, max_bytes: int = 128 * 1024 * 1024, max_time
     if first is not None:
         for stage, epoch in (("log_interval_start", first), ("log_interval_end", last)):
             events.append({"epoch": epoch, "timeBasis": "hci-record-timestamp", "source": "packetlogger-pklg", "stage": stage, "category": "log_coverage"})
-    return {"tool": "NineBotTrace-DesktopCompanion-0.9.21-B49", "fileBytes": size,
+    return {"tool": "NineBotTrace-DesktopCompanion-0.9.22-B50", "fileBytes": size,
             "integrityStatus": integrity, "corruptOffset": corrupt, "totalRecords": total,
             "aclRecordCount": acl, "bytesInspected": offset, "fileFullyInspected": integrity == "valid",
             "timelineEvents": events[:max(0, max_timeline_events)],
@@ -459,8 +460,11 @@ def sanitize_extended_wizard_metadata(wizard):
 def sanitize_metadata_budget(value):
     fields = ("protocolSamplesRemoved", "markChecksRemoved", "inputEventsRemoved", "legacyInputEventsRemoved", "inputSourcesRemoved")
     if (not isinstance(value, dict) or any(not bounded_int(value.get(k), 0, 1_000_000_000) for k in fields)
-            or not any(value[k] for k in fields)):
+            or not (any(value[k] for k in fields) or value.get("mediaDetailsRemoved",0))):
         raise ValueError("metadata_budget_invalid")
+    if "mediaDetailsRemoved" in value:
+        if not bounded_int(value["mediaDetailsRemoved"],0,1_000_000_000):raise ValueError("metadata_budget_invalid")
+        fields += ("mediaDetailsRemoved",)
     return {k:value[k] for k in fields}
 
 def sanitize_live_health(value):
@@ -558,6 +562,7 @@ def sanitize_protocol_evidence(value, records, hid):
             if nearest is not None: row["nearestDeltaSeconds"] = nearest
             output.append(row)
         result["markChecks"] = output
+    if "mediaWire" in value:result["mediaWire"]=sanitize_media_wire(value["mediaWire"],records)
     return result
 
 PUBLIC_CONTROLLER_ELEMENTS = frozenset(("dpad.up", "dpad.down", "dpad.left", "dpad.right", "button.a", "button.b", "button.x", "button.y",
@@ -750,7 +755,8 @@ def sanitize_wizard_quality(wizard):
                     except ValueError:
                         invalid += 1; continue
                     if state != "validRecords" and ("markChecks" in log["protocolEvidence"]
-                            or any("windows" in sample for sample in log["protocolEvidence"]["hidSamples"])):
+                            or any("windows" in sample for sample in log["protocolEvidence"]["hidSamples"])
+                            or any("positions" in sample for sample in log["protocolEvidence"].get("mediaWire",{}).get("samples",[]))):
                         invalid += 1; continue
                 if "archiveHID" in entry:
                     archive = entry["archiveHID"]
@@ -869,6 +875,10 @@ def sanitize_operation_evidence(wizard):
     if not saturated and sum(totals) != len(output) + result["omittedInputEvents"]: return None, 1
     if result["simulated"] and (result["foregroundCallbacks"] or result["backgroundCallbacks"] or result["foregroundScanStarts"] or result["backgroundScanStarts"] or result["pathUpdates"] or result["omittedInputEvents"] or result["radioUnavailableEvents"] or availability != "notChecked" or any(totals)): return None, 1
     result["inputEvents"] = output
+    if "mediaCapture" in raw:
+        if result["simulated"]:return None,1
+        try:result["mediaCapture"]=sanitize_media_capture(raw["mediaCapture"])
+        except ValueError:return None,1
     if "inputCapture" in raw:
         if result["simulated"]: return None, 1
         try: result["inputCapture"] = sanitize_input_capture(raw["inputCapture"])
@@ -1061,6 +1071,11 @@ def merge_multi_source(wizard_json: Optional[Path], desktop_jsonl: Optional[Path
         mobile_health["status"] = "simulated" if wizard_operation["simulated"] else "observedCallbacksOnly"
         if wizard_operation["limitReached"]: mobile_health["reasons"].append("observationLimitReached")
         if wizard_operation["omittedInputEvents"]: mobile_health["reasons"].append("legacyInputEventsOmitted")
+        media=wizard_operation.get("mediaCapture")
+        if media:
+            if media["omitted"]:mobile_health["reasons"].append("mediaDetailsOmitted")
+            if media["counts"].get("testFailed"):mobile_health["reasons"].append("mediaTestFailed")
+            if media["counts"].get("testBlocked"):mobile_health["reasons"].append("mediaTestBlocked")
         capture = wizard_operation.get("inputCapture")
         if capture:
             for field in ("omittedEvents", "omittedSources", "omittedIntervals"):
@@ -1068,7 +1083,7 @@ def merge_multi_source(wizard_json: Optional[Path], desktop_jsonl: Optional[Path
             if capture.get("queueDroppedEvents", 0): mobile_health["reasons"].append("inputCapture_queueDroppedEvents")
             if any(i["state"] == "paused" for i in capture["intervals"]): mobile_health["reasons"].append("inputListeningPaused")
         if mobile_health["reasons"] and not wizard_operation["simulated"]: mobile_health["status"] = "partialObservation"
-    return {"tool":"NineBotTrace-MultiSourceMerger-0.9.21-B49","allowlistSanitized":True,
+    return {"tool":"NineBotTrace-MultiSourceMerger-0.9.22-B50","allowlistSanitized":True,
             "sourcesPresent":sources,"mergedTimelineCount":total,"emittedTimelineCount":len(events),"omittedTimelineCount":omitted,"rejectedEventCount":rejected,
             "untimedEventCount":untimed,"wizardPreviouslyOmittedEvents":wizard_omitted,"timeline":events,"inputErrors":input_errors,"wizardClockValid":clock_valid,
             "pklgIntegrityStatus":summary["integrityStatus"] if summary else None,
@@ -1086,7 +1101,7 @@ def merge_multi_source(wizard_json: Optional[Path], desktop_jsonl: Optional[Path
             "clockAlignment":"unverified_separate_time_bases","syncNote":"No cross-source clock calibration established. Events are sorted within each clock basis only; missing times remain null. Do not infer exact event ordering across sources."}
 
 def main():
-    ap = argparse.ArgumentParser(description="NineBotTrace v0.9.21 Cross-Platform Desktop Companion (Windows/macOS/Linux)")
+    ap = argparse.ArgumentParser(description="NineBotTrace v0.9.22 Cross-Platform Desktop Companion (Windows/macOS/Linux)")
     ap.add_argument("--check-env", action="store_true", help="Check installed desktop diagnostic backends")
     ap.add_argument("--devices", action="store_true", help="List connected iOS USB devices (anonymized count)")
     ap.add_argument("--udid", type=str, default=None, help="Target iPhone UDID for live session")

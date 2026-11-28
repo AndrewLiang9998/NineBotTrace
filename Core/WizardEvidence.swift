@@ -245,7 +245,7 @@ struct WizardLogCheck: Codable, Sendable {
             guard archiveFormat == nil, let records, let classicHID,
                   protocolEvidence.consistent(records: records, hid: classicHID) else { return false }
             if structure != .validRecords {
-                guard protocolEvidence.markChecks == nil, protocolEvidence.hidSamples.allSatisfy({ $0.windows == nil }) else { return false }
+                guard protocolEvidence.markChecks == nil, protocolEvidence.hidSamples.allSatisfy({ $0.windows == nil }), (protocolEvidence.mediaWire?.samples.allSatisfy({ $0.positions == nil }) ?? true) else { return false }
             }
         }
         if let records, records < 0 { return false }
@@ -508,7 +508,7 @@ enum WizardSDKImportPolicy {
 }
 
 struct WizardSanitizedReport: Encodable {
-    let tool = "NineBotTrace-OneButtonWizard-0.9.21-B49"
+    let tool = "NineBotTrace-OneButtonWizard-0.9.22-B50"
     let modeClassification = "passive-observation-only"
     let timeBasis = "device-wall-clock"
     let clockValid: Bool
@@ -528,7 +528,7 @@ struct WizardSanitizedReport: Encodable {
     var bleBroadcastStats: WizardBLEBroadcastStats? = nil
     var sdkEvidence: [WizardSDKEvidence]? = nil
     var metadataBudget: WizardMetadataBudgetStatus? = nil
-    let scopeDisclaimer = "前后 BLE 窗口仅为前台系统回调；操作阶段另记系统实际交付的前台及后台广播回调（含符合条件时的增强模式子集；可能被合并、暂停或延迟），最多统计256个不同外设及128个候选；不是无线空口总包数，不证明车辆归属或连接成功。标准控制器与键盘事件仅来自系统交付给本 App 的允许事件，不能确认车把身份；inputProbe.marks 为用户手动标记，不计作真实输入；用户出画、按键和稳定性报告不等同协议回执；前后台时间为 App 生命周期事件；网络变化仅为前后快照比较；日志结构检查不证明内容完整；离线经典 HID 统计不等于实时输入、车辆身份或物理键映射，归档成员可能重复。sessionChecks 为未确认的时钟偏移假设；边界附近有日志不证明连续覆盖或车辆身份。"
+    let scopeDisclaimer = "前后 BLE 窗口仅为前台系统回调；操作阶段另记系统实际交付的前台及后台广播回调（含符合条件时的增强模式子集；可能被合并、暂停或延迟），最多统计256个不同外设及128个候选；不是无线空口总包数，不证明车辆归属或连接成功。标准控制器与键盘事件仅来自系统交付给本 App 的允许事件，不能确认车把身份；inputProbe.marks 为用户手动标记，不计作真实输入；用户出画、按键和稳定性报告不等同协议回执；前后台时间为 App 生命周期事件；网络变化仅为前后快照比较；日志结构检查不证明内容完整；离线经典 HID 统计不等于实时输入、车辆身份或物理键映射，归档成员可能重复。sessionChecks 为未确认的时钟偏移假设；边界附近有日志不证明连续覆盖或车辆身份。B50 音量和媒体回调均为独立证据，媒体播放需手动启动，不代表车辆来源或真实物理键；AVRCP 查询、回复与指令分开，未确认通道及分片不推断按键。"
 }
 
 // Intermediate operation-stage evidence. Counts describe callbacks actually delivered
@@ -969,6 +969,7 @@ struct WizardOperationEvidence: Codable, Equatable, Sendable {
     var inputEvents: [WizardInputEvent] = []
     var inputProbe: WizardInputProbe? = nil
     var inputCapture: WizardInputCapture? = nil
+    var mediaCapture: B50MediaCapture? = nil
     var omittedInputEvents = 0
     var pathHealth: WizardPathHealth? = nil
     var activityObservation: WizardActivityObservation? = nil
@@ -977,7 +978,8 @@ struct WizardOperationEvidence: Codable, Equatable, Sendable {
         && wifiPathUpdates <= pathUpdates && (pathHealth?.consistent(pathUpdates: pathUpdates) ?? true) && controllerInputs.consistent && focusedInputs.consistent
         && inputEvents.count <= 256 && (0...1_000_000).contains(omittedInputEvents)
         && inputEvents.allSatisfy { $0.consistent } && (inputProbe?.consistent ?? true) && (inputCapture?.consistent ?? true)
-        && (!simulated || (inputProbe == nil && inputCapture == nil))
+        && (mediaCapture?.consistent ?? true)
+        && (!simulated || (inputProbe == nil && inputCapture == nil && mediaCapture == nil))
         && inputCountMatches
         && WizardInputKind.allCases.allSatisfy { kind in
             inputEvents.filter { $0.origin == .standardController && $0.kind == kind }.count <= controllerInputs.count(kind)
@@ -1381,10 +1383,11 @@ struct WizardProtocolEvidence: Codable, Equatable, Sendable {
     var omittedHIDSamples = 0
     var sourceCount = 0, channelCount = 0, patternCount = 0
     var markChecks: [WizardHIDMarkCheck]? = nil
+    var mediaWire: B50WireSummary? = nil
     func consistent(records: Int, hid: ClassicHIDSummary) -> Bool {
         guard records >= 0, hid.confirmed >= 0, hid.candidates >= 0, hid.confirmed <= records, hid.candidates <= records-hid.confirmed else { return false }
         let hits = hid.confirmed+hid.candidates
-        guard acl.consistent(records: records), (0...256).contains(sourceCount), (0...1024).contains(channelCount), (0...512).contains(patternCount),
+        guard (mediaWire?.consistent(records:records) ?? true), acl.consistent(records: records), (0...256).contains(sourceCount), (0...1024).contains(channelCount), (0...512).contains(patternCount),
               hidSamples.count <= 512, omittedHIDSamples >= 0, omittedHIDSamples <= hits, hidSamples.count == hits-omittedHIDSamples else { return false }
         guard hidSamples.filter({ $0.confirmed }).count <= hid.confirmed,
               hidSamples.filter({ !$0.confirmed }).count <= hid.candidates,
@@ -1498,6 +1501,7 @@ struct ClassicHIDObserver {
     private struct Pattern: Hashable { let channel: Int; let bytes: Data }
     private var pending: [Request: Setup] = [:]
     private var channels: [Channel:Channel] = [:]
+    private var mediaChannels: [Channel:Channel] = [:]
     private var assembler = BluetoothACLAssembler()
     private var sourceAliases: [Int:Int] = [:], channelAliases: [Channel:Int] = [:]
     private var patterns: [Pattern:Int] = [:], lastPayloads: [Int:Data] = [:]
@@ -1511,6 +1515,7 @@ struct ClassicHIDObserver {
     var protocolEvidence: WizardProtocolEvidence { var result = evidence; result.acl = assembler.diagnostics; return result }
     init(window: WizardLogWindowSpec? = nil) {
         self.window = window
+        evidence.mediaWire = B50WireSummary()
         if let window, !window.marks.isEmpty {
             evidence.markChecks = window.marks.indices.flatMap { mark in window.offsets.map { WizardHIDMarkCheck(markIndex:mark,offsetSeconds:$0) } }
             markSources = Array(repeating:Set<Int>(),count:evidence.markChecks!.count)
@@ -1519,8 +1524,9 @@ struct ClassicHIDObserver {
     private func word(_ data: [UInt8], _ i: Int) -> Int { Int(data[i]) | Int(data[i+1]) << 8 }
     private mutating func removeChannel(_ key: Channel) {
         let peer = channels.removeValue(forKey:key)
-        for item in [key,peer].compactMap({ $0 }) {
-            channels.removeValue(forKey:item)
+        let mediaPeer = mediaChannels.removeValue(forKey:key)
+        for item in [key,peer,mediaPeer].compactMap({ $0 }) {
+            channels.removeValue(forKey:item);mediaChannels.removeValue(forKey:item)
             if let alias = channelAliases.removeValue(forKey:item) { lastPayloads.removeValue(forKey:alias) }
         }
     }
@@ -1529,10 +1535,10 @@ struct ClassicHIDObserver {
         if let boundary = BluetoothGenerationBoundary.detect(type:type,data:data) {
             switch boundary {
             case .all:
-                pending.removeAll(); channels.removeAll(); sourceAliases.removeAll(); channelAliases.removeAll(); lastPayloads.removeAll()
+                pending.removeAll(); channels.removeAll(); mediaChannels.removeAll(); sourceAliases.removeAll(); channelAliases.removeAll(); lastPayloads.removeAll()
             case .handle(let handle):
                 pending = pending.filter { $0.key.handle != handle }
-                let keys = Set(channels.keys.filter { $0.handle == handle }).union(channelAliases.keys.filter { $0.handle == handle })
+                let keys = Set(channels.keys.filter { $0.handle == handle }).union(mediaChannels.keys.filter { $0.handle == handle }).union(channelAliases.keys.filter { $0.handle == handle })
                 for key in keys { removeChannel(key) }
                 sourceAliases.removeValue(forKey:handle)
             }
@@ -1562,6 +1568,7 @@ struct ClassicHIDObserver {
                             removeChannel(a); removeChannel(b)
                             if channels.count >= 8192 { channels.removeAll() }
                             if setup.psm == 0x13 { channels[a] = b; channels[b] = a }
+                            if setup.psm == 0x17 { if mediaChannels.count >= 8192 { mediaChannels.removeAll() }; mediaChannels[a] = b;mediaChannels[b] = a }
                         }
                         if result != 1 { pending.removeValue(forKey:key) }
                     }
@@ -1571,14 +1578,28 @@ struct ClassicHIDObserver {
                     let requestDirection = code == 6 ? type : reverse
                     let responseDirection = code == 6 ? reverse : type
                     let a = Channel(handle:handle,direction:requestDirection,cid:word(data,start)), b = Channel(handle:handle,direction:responseDirection,cid:word(data,start+2))
-                    if channels[a] == b { removeChannel(a) }
+                    if channels[a] == b || mediaChannels[a] == b { removeChannel(a) }
                 }
                 i = start+length
             }
             return 0
         }
+        let key = Channel(handle:handle,direction:type,cid:cid)
+        if mediaChannels[key] != nil {
+            let classification = B50AVRCP.classify(data)
+            let positions: [B50WirePosition]? = window.map { spec in
+                guard let epoch, epoch.isFinite else { return [] }
+                return spec.offsets.compactMap { offset in
+                    let t=epoch-Double(offset), elapsed=t-spec.epochOrigin
+                    guard t >= spec.start, t < spec.end, (0..<900).contains(elapsed) else { return nil }
+                    return .init(offsetSeconds:offset,elapsedSeconds:elapsed)
+                }
+            }
+            evidence.mediaWire?.observe(classification,record:recordCount,incoming:type == 3,positions:positions)
+            return 0
+        }
         guard type == 3, cid >= 0x40, data.count >= 2, data[0] == 0xA1 else { return 0 }
-        let key = Channel(handle:handle,direction:type,cid:cid), confirmed = channels[key] != nil
+        let confirmed = channels[key] != nil
         if confirmed { summary.confirmed += 1 } else { summary.candidates += 1 }
         recordSample(key:key,data:Array(data.dropFirst()),confirmed:confirmed,epoch:epoch)
         return confirmed ? 1 : 2
@@ -1773,6 +1794,7 @@ enum PKLGMetadataReader {
             // Valid prefixes remain useful, but a partial/changing file must not
             // produce complete-session or manual-mark association evidence.
             protocolEvidence.markChecks = nil
+            if var wire=protocolEvidence.mediaWire { for i in wire.samples.indices { wire.samples[i].positions=nil };protocolEvidence.mediaWire=wire }
             for i in protocolEvidence.hidSamples.indices { protocolEvidence.hidSamples[i].windows = nil }
         }
         return PKLGFilterSummary(

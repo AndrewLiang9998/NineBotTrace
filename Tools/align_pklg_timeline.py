@@ -21,6 +21,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from b50_media import wire_summary, observe_wire, sanitize_media_capture, correlate_marks
+
 MAX_PKLG_BYTES = 128 * 1024 * 1024
 MAX_PKLG_RECORDS = 300_000
 
@@ -171,6 +173,9 @@ class ClassicHIDObserver:
     def __init__(self):
         self.pending = {}
         self.channels = {}
+        self.media_channels = {}
+        self.media_wire = wire_summary()
+        self.media_sample_epochs = []
         self.assembler = ACLAssembler()
         self.last_sdu = None
         self.source_aliases = {};self.channel_aliases = {};self.patterns = {};self.last_payloads = {}
@@ -179,9 +184,10 @@ class ClassicHIDObserver:
 
     def remove_channel(self,key):
         peer=self.channels.pop(key,None)
-        for item in (key,peer):
+        media_peer=self.media_channels.pop(key,None)
+        for item in (key,peer,media_peer):
             if item is None:continue
-            self.channels.pop(item,None)
+            self.channels.pop(item,None);self.media_channels.pop(item,None)
             alias=self.channel_aliases.pop(item,None)
             if alias is not None:self.last_payloads.pop(alias,None)
 
@@ -189,10 +195,10 @@ class ClassicHIDObserver:
         self.record_count+=1
         boundary=_generation_boundary(typ,data)
         if boundary=='all':
-            self.pending.clear();self.channels.clear();self.source_aliases.clear();self.channel_aliases.clear();self.last_payloads.clear()
+            self.pending.clear();self.channels.clear();self.media_channels.clear();self.source_aliases.clear();self.channel_aliases.clear();self.last_payloads.clear()
         elif boundary is not None:
             self.pending={k:v for k,v in self.pending.items() if k[0]!=boundary}
-            for key in set(self.channels)|set(self.channel_aliases):
+            for key in set(self.channels)|set(self.media_channels)|set(self.channel_aliases):
                 if key[0]==boundary:self.remove_channel(key)
             self.source_aliases.pop(boundary,None)
         self.last_sdu=self.assembler.observe(typ,data)
@@ -227,6 +233,9 @@ class ClassicHIDObserver:
                                 self.channels.clear()
                             if setup[0]==0x13:
                                 self.channels[a]=b;self.channels[b]=a
+                            if setup[0]==0x17:
+                                if len(self.media_channels)>=8192:self.media_channels.clear()
+                                self.media_channels[a]=b;self.media_channels[b]=a
                         if result != 1:
                             self.pending.pop(key, None)
                 elif code==1 and length>=2:
@@ -235,8 +244,11 @@ class ClassicHIDObserver:
                     dest, source = struct.unpack_from("<HH", data, start)
                     request_direction = typ if code == 6 else reverse
                     a,b=(handle,request_direction,dest),(handle,5-request_direction,source)
-                    if self.channels.get(a)==b:self.remove_channel(a)
+                    if self.channels.get(a)==b or self.media_channels.get(a)==b:self.remove_channel(a)
                 i = start+length
+            return None
+        if (handle,typ,cid) in self.media_channels:
+            if observe_wire(self.media_wire,self.record_count,typ==3,data):self.media_sample_epochs.append(epoch)
             return None
         if typ == 3 and cid >= 0x40 and len(data) >= 2 and data[0] == 0xa1:
             key=(handle,typ,cid);kind="confirmed" if key in self.channels else "candidate"
@@ -272,7 +284,7 @@ class ClassicHIDObserver:
         else:self.evidence['omittedHIDSamples']+=1
 
     def protocol_evidence(self):
-        return dict(self.evidence,acl=self.assembler.diagnostics())
+        return dict(self.evidence,acl=self.assembler.diagnostics(),mediaWire=self.media_wire)
 
 
 def _finite_number(value):
@@ -372,6 +384,8 @@ def project_protocol_evidence(report,meta,clock_offset):
     evidence=meta.get('protocol_evidence')
     if not isinstance(evidence,dict):return None
     result={**evidence,'hidSamples':[dict(x) for x in evidence['hidSamples']]}
+    if isinstance(evidence.get('mediaWire'),dict):
+        result['mediaWire']={**evidence['mediaWire'],'samples':[dict(x) for x in evidence['mediaWire']['samples']]}
     if meta.get('truncated') is True:return result
     spec,_=_session_spec(report)
     if spec is None or not spec['eligible'] or not _finite_number(clock_offset) or int(clock_offset)!=clock_offset or not -50400<=clock_offset<=50400:
@@ -381,6 +395,10 @@ def project_protocol_evidence(report,meta,clock_offset):
         t=epoch-clock_offset;elapsed=t-spec['origin']
         sample['windows']=([{'offsetSeconds':int(clock_offset),'elapsedSeconds':elapsed,'captureState':_capture_state(spec,t)}]
                            if spec['start']<=t<spec['end'] and 0<=elapsed<900 else [])
+    for sample,epoch in zip(result.get('mediaWire',{}).get('samples',[]),meta.get('media_sample_epochs',[])):
+        if epoch is None:continue
+        t=epoch-clock_offset;elapsed=t-spec['origin']
+        sample['positions']=([{'offsetSeconds':int(clock_offset),'elapsedSeconds':elapsed}] if spec['start']<=t<spec['end'] and 0<=elapsed<900 else [])
     if spec['marks']:
         checks=[]
         for index,mark in enumerate(spec['marks']):
@@ -484,6 +502,7 @@ def parse_pklg_metadata(path: Path) -> Dict[str, Any]:
         "protocol_evidence": hid_observer.protocol_evidence(),
         "hid_details": hid_observer.hid_details,
         "hid_sample_epochs": hid_observer.sample_epochs,
+        "media_sample_epochs": hid_observer.media_sample_epochs,
     }
 
 
@@ -614,6 +633,16 @@ def align_report_with_pklg(
     hid_alignment["source_truncated"] = pklg_meta["truncated"]
     if not matched or pklg_meta["truncated"]:
         hid_alignment["alignment_valid"] = False
+    protocol=project_protocol_evidence(report,pklg_meta,clock_offset)
+    spec,_=_session_spec(report)
+    live=None;media_error=None
+    raw=(report.get("operationEvidence") or {}) if isinstance(report.get("operationEvidence"),dict) else {}
+    if "mediaCapture" in raw:
+        try:live=sanitize_media_capture(raw["mediaCapture"])
+        except ValueError:media_error="invalid_media_metadata"
+    media_associations=None
+    if spec and spec["eligible"] and hid_alignment["alignment_valid"] and protocol and not media_error and _finite_number(clock_offset) and int(clock_offset)==clock_offset and -50400<=clock_offset<=50400:
+        media_associations=correlate_marks(spec["marks"],live,protocol.get("mediaWire"),int(clock_offset))
     return {
         "tool": report.get("tool"),
         "clock_valid": report.get("clockValid"),
@@ -634,7 +663,9 @@ def align_report_with_pklg(
         "windows": aligned_windows,
         "classic_hid_in_observation": hid_alignment,
         "classic_hid_full_file": dict(Counter(kind for _,kind in pklg_meta.get("hid_records", []))),
-        "protocol_evidence": project_protocol_evidence(report,pklg_meta,clock_offset),
+        "protocol_evidence": protocol,
+        "media_mark_associations":media_associations,
+        "media_metadata_error":media_error,
         "protocol_note": "有界ACL重组：最多64条未完成流、每条65535字节L2CAP载荷；样本最多512，模式编号不解码物理键；手动标记关联仅为±2秒邻近，不证明因果。别名仅单文件有效，不跨旋转文件合并。",
         "window_note": "扩展阶段窗可能重叠；不可将各窗总量相加。HID 仅按不扩展的整轮时间窗计算。",
         "operation_vs_baseline_delta": delta,
@@ -668,6 +699,12 @@ def format_markdown(result: Dict[str, Any]) -> str:
     if protocol:
         lines.append(f"- **重组与样本覆盖**：{protocol.get('acl', {})}；保留匿名HID样本 {len(protocol.get('hidSamples', []))}，省略 {protocol.get('omittedHIDSamples', 0)}。")
         lines.append("- "+result.get('protocol_note',''))
+        if "mediaWire" in protocol:
+            wire=protocol["mediaWire"];lines.append(f"- **已协商 AVCTP 通道媒体分类**：{wire['counts']}；省略样本 {wire['omitted']}。查询及响应不是物理按键。")
+    if result.get("media_mark_associations") is not None:
+        lines.append("- **多通道时间邻近**：详见 JSON 的 media_mark_associations；不是按键映射或去重依据。")
+    if result.get("media_metadata_error"):lines.append("- 媒体字段校验失败；不进行关联。")
+    if protocol:
         for mark in protocol.get('markChecks',[]):
             lines.append(f"- **手动标记 {mark['markIndex']+1} 的邻近报告**：±2秒内 {mark['matchedReports']} 条；最近偏差 {mark.get('nearestDeltaSeconds', '无匹配')} 秒。仅为时间邻近，不自动建立键位映射。")
     lines.append("- " + result.get("window_note", ""))

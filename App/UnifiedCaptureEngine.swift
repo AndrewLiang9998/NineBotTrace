@@ -209,7 +209,7 @@ private final class WizardControllerBinding {
 }
 
 // Operation-stage monitor: OS-delivered callbacks only. No device connection,
-// payload collection, controller discovery, media-session takeover or network sends.
+// payload collection, controller discovery or network sends. B50 media test is explicit and foreground-only.
 @MainActor
 private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
     private var central: CBCentralManager?
@@ -230,6 +230,25 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
     private var requestedMode: WizardAdvertisementMode?
     private let activityEligible: () -> Bool
     private var evidence: WizardOperationEvidence
+    private var mediaProbe: B50MediaProbe?
+    var mediaTestActive: Bool { mediaProbe?.testActive == true }
+    private func startMediaObservation() {
+        if mediaProbe == nil {
+            let start=sessionStart
+            mediaProbe=B50MediaProbe(clock:{ wizardContinuousSeconds()-start }) { [weak self] kind, timestamp, before, after, routes in
+                guard let self,self.running else { return }
+                var media=self.evidence.mediaCapture ?? B50MediaCapture()
+                media.record(kind,at:timestamp,before:before,after:after,routes:routes)
+                self.evidence.mediaCapture=media
+            }
+        }
+        mediaProbe?.beginObservation()
+    }
+    func toggleMediaTest() {
+        guard !background,checkBudget() else { return }
+        if mediaTestActive { mediaProbe?.endTest() } else { mediaProbe?.beginTest() }
+        checkpointIfNeeded(force:true)
+    }
     private let allowed: () -> WizardMonitorDecision
     private let sessionStart: Double
     private let onCheckpoint: (WizardOperationEvidence) -> Void
@@ -242,6 +261,7 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
     func start(background: Bool) {
         guard !running, allowed() == .observe else { return }
         running = true; self.background = background
+        if !background { startMediaObservation() }
         evidence.inputTransition(at: elapsedNow, reason: background ? .background : .reconnecting)
         central = CBCentralManager(delegate: self, queue: .main, options: [CBCentralManagerOptionShowPowerAlertKey: false])
         let monitor = NWPathMonitor(); pathMonitor = monitor
@@ -290,11 +310,12 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
     func setBackground(_ value: Bool, reason: WizardInputPauseReason = .background) {
         guard checkBudget() else { return }
         if value {
+            mediaProbe?.suspend()
             inputInbox.pauseAll(); drainInputInbox(publish: false)
             evidence.inputTransition(at: elapsedNow, reason: reason)
         }
         if background != value { background = value; refreshController(); refreshKeyboard() }
-        if !value { synchronizeInputCoverage() }
+        if !value { startMediaObservation(); synchronizeInputCoverage() }
         configureScan()
         checkpointIfNeeded(force: true)
     }
@@ -588,6 +609,9 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
               bounded.inputProbe == evidence.inputProbe, bounded.controllerAvailability == evidence.controllerAvailability,
               bounded.limitReached == evidence.limitReached, bounded.simulated == evidence.simulated,
               bounded.pathHealth == evidence.pathHealth, bounded.activityObservation == evidence.activityObservation,
+              bounded.mediaCapture?.total == evidence.mediaCapture?.total,
+              bounded.mediaCapture?.last == evidence.mediaCapture?.last,
+              bounded.mediaCapture?.counts == evidence.mediaCapture?.counts,
               bounded.inputCapture?.totalEvents == evidence.inputCapture?.totalEvents,
               bounded.inputCapture?.lastEvent == evidence.inputCapture?.lastEvent,
               bounded.inputCapture?.queueDroppedEvents == evidence.inputCapture?.queueDroppedEvents,
@@ -616,6 +640,7 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
     }
     func stop(reason: WizardInputPauseReason = .sessionStopped) {
         guard running else { return }
+        mediaProbe?.suspend();mediaProbe=nil
         inputInbox.pauseAll(); drainInputInbox(publish: false)
         evidence.inputTransition(at: elapsedNow, reason: reason)
         running = false; requestedMode = nil; scanConfirmation.invalidate()
@@ -885,6 +910,8 @@ final class OneButtonWizardEngine: ObservableObject {
     private func pauseInputCapture(_ reason: WizardInputPauseReason) {
         draft.recordInputPause(reason, at: wizardContinuousSeconds() - draft.startedUptime, phase: step, simulated: testMode)
     }
+    var mediaTestActive: Bool { operationMonitor?.mediaTestActive == true }
+    func toggleMediaTest() { if step == .switchToNinebot, !testMode, !saveError { operationMonitor?.toggleMediaTest() } }
     func toggleKeyboardRoute() { if step == .switchToNinebot { operationMonitor?.toggleKeyboardRoute() } }
     func markExpectedInput(_ kind: WizardInputKind) { if step == .switchToNinebot { operationMonitor?.markExpectedInput(kind) } }
     func cancelActive() {

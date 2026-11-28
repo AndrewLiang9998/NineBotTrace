@@ -3,7 +3,12 @@ from source_layout import app_source
 import pathlib,re,plistlib
 root=pathlib.Path(__file__).resolve().parents[1]
 s="\n".join(p.read_text(encoding="utf-8") for folder in ("App","Core","LiveActivity") for p in (root/folder).glob("*.swift"))
-for token in (".connect(", ".writeValue(", ".setNotifyValue(", ".readValue(", ".discoverServices(", "NEHotspotConfigurationManager", "NETunnelProvider", "MPRemoteCommandCenter", "startUpdatingLocation", "requestAlwaysAuthorization", "startWirelessControllerDiscovery", ".setActive(", ".setCategory(", ".cancelPeripheralConnection("):
+media=(root/"App/MediaDiagnostics.swift").read_text(encoding="utf-8")
+nonmedia="\n".join(p.read_text(encoding="utf-8") for folder in ("App","Core","LiveActivity") for p in (root/folder).glob("*.swift") if p != root/"App/MediaDiagnostics.swift")
+for token in ("MPRemoteCommandCenter", ".setActive(", ".setCategory("):
+    assert token not in nonmedia, "Media API outside explicit probe: "+token
+assert "isOtherAudioPlaying" in media and "numberOfLoops = 0" in media and "withTimeInterval:60" in media and "removeTarget(handler)" in media
+for token in (".connect(", ".writeValue(", ".setNotifyValue(", ".readValue(", ".discoverServices(", "NEHotspotConfigurationManager", "NETunnelProvider", "startUpdatingLocation", "requestAlwaysAuthorization", "startWirelessControllerDiscovery", ".cancelPeripheralConnection("):
     if token in s: raise SystemExit("Forbidden active operation: "+token)
 p=plistlib.loads((root/"App/Info.plist").read_bytes())
 assert p.get("UIBackgroundModes") == ["bluetooth-central"]
@@ -43,8 +48,9 @@ assert "WizardSanitizedReport" in (root/"Core/WizardEvidence.swift").read_text()
 assert "withTaskCancellationHandler" in app_txt
 assert "case suspectedDashboard" in (root/"Core/WizardEvidence.swift").read_text()
 assert "self.draft.before = value" in app_txt and "self.draft.after = value" in app_txt
-print("PASS: B49 source scope guard (passive wizard, gated single TCP endpoint, local metadata filtering, user-directed transfer)")
+print("PASS: B50 source scope guard (passive wizard, gated single TCP endpoint, local metadata filtering, user-directed transfer)")
 
 # Main operation observer is bounded, does not connect or start discovery of controllers.
 assert "WizardOperationBudget.permits" in app_txt and "endOperationMonitor()" in app_txt
-assert "MPRemoteCommandCenter" not in app_txt and "startWirelessControllerDiscovery" not in app_txt
+assert "startWirelessControllerDiscovery" not in app_txt
+assert "toggleMediaTest()" in app_txt and "mediaProbe?.suspend()" in app_txt

@@ -134,8 +134,8 @@ with (app / "Info.plist").open("rb") as stream:
     info = plistlib.load(stream)
 checks = {
     "iphoneos": info.get("CFBundleSupportedPlatforms") == ["iPhoneOS"],
-    "version": info.get("CFBundleShortVersionString") == "0.9.21",
-    "build": info.get("CFBundleVersion") == "49",
+    "version": info.get("CFBundleShortVersionString") == "0.9.22",
+    "build": info.get("CFBundleVersion") == "50",
     "icon_name": info.get("CFBundleIcons", {}).get("CFBundlePrimaryIcon", {}).get("CFBundleIconName") == "AppIcon",
     "icon_asset": (app / "Assets.car").is_file() or any(app.glob("AppIcon*.png")),
     "single_app_slot": not any(app.rglob("*.appex")),
@@ -154,7 +154,7 @@ run_logged 09-simulator-build xcodebuild -project NineBotTrace.xcodeproj -scheme
 NBT_STAGE=10-create-temporary-simulator
 NBT_SIM_TYPE=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["deviceType"])' "$NBT_OUTPUT/simulator-selection.json")
 NBT_SIM_RUNTIME=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["runtime"])' "$NBT_OUTPUT/simulator-selection.json")
-NBT_TEMP_SIM=$(xcrun simctl create "NineBotTrace-B49-$NBT_STAMP-$$" "$NBT_SIM_TYPE" "$NBT_SIM_RUNTIME" 2>"$NBT_OUTPUT/10-create-temporary-simulator.log")
+NBT_TEMP_SIM=$(xcrun simctl create "NineBotTrace-B50-$NBT_STAMP-$$" "$NBT_SIM_TYPE" "$NBT_SIM_RUNTIME" 2>"$NBT_OUTPUT/10-create-temporary-simulator.log")
 printf '%s\n' "$NBT_TEMP_SIM" >>"$NBT_OUTPUT/10-create-temporary-simulator.log"
 run_logged 11-simulator-boot xcrun simctl bootstatus "$NBT_TEMP_SIM" -b
 run_logged 12-guided-ui-tests xcodebuild -project NineBotTrace.xcodeproj -scheme NineBotTrace \
@@ -165,9 +165,9 @@ run_logged 12-guided-ui-tests xcodebuild -project NineBotTrace.xcodeproj -scheme
 package_unsigned() {
     mkdir "$NBT_OUTPUT/Payload"
     cp -R "$NBT_APP" "$NBT_OUTPUT/Payload/"
-    (cd "$NBT_OUTPUT" && /usr/bin/zip -qry NineBotTrace-0.9.21-B49-unsigned.ipa Payload)
-    /usr/bin/unzip -t "$NBT_OUTPUT/NineBotTrace-0.9.21-B49-unsigned.ipa"
-    (cd "$NBT_OUTPUT" && /usr/bin/shasum -a 256 NineBotTrace-0.9.21-B49-unsigned.ipa) >"$NBT_OUTPUT/ipa-sha256.txt"
+    (cd "$NBT_OUTPUT" && /usr/bin/zip -qry NineBotTrace-0.9.22-B50-unsigned.ipa Payload)
+    /usr/bin/unzip -t "$NBT_OUTPUT/NineBotTrace-0.9.22-B50-unsigned.ipa"
+    (cd "$NBT_OUTPUT" && /usr/bin/shasum -a 256 NineBotTrace-0.9.22-B50-unsigned.ipa) >"$NBT_OUTPUT/ipa-sha256.txt"
 }
 run_logged 13-unsigned-package package_unsigned
 NBT_STAGE=completed

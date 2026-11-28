@@ -21,11 +21,11 @@ class TestV083Diagnostics(unittest.TestCase):
 
     def test_version_consistency(self):
         p = plistlib.loads((ROOT / "App/Info.plist").read_bytes())
-        self.assertEqual(p["CFBundleShortVersionString"], "0.9.21")
-        self.assertEqual(p["CFBundleVersion"], "49")
+        self.assertEqual(p["CFBundleShortVersionString"], "0.9.22")
+        self.assertEqual(p["CFBundleVersion"], "50")
         for doc in ("README.md", "MMAX2_手机采集与Mac分析.md"):
-            self.assertIn("0.9.21 / Build 49", (ROOT / doc).read_text(encoding="utf-8"))
-        self.assertIn("0.9.21-B49", (ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8"))
+            self.assertIn("0.9.22 / Build 50", (ROOT / doc).read_text(encoding="utf-8"))
+        self.assertIn("0.9.22-B50", (ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8"))
 
     def test_home_simplification_and_network_identity_and_passive_default(self):
         src = app_source() + (ROOT / "Core/WizardEvidence.swift").read_text(encoding="utf-8")

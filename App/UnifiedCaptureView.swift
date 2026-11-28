@@ -325,6 +325,18 @@ struct OneButtonWizardView: View {
                             Text("已标记 \(probe.marks.count)/64 · 系统输入 \(op.controllerInputs.total + op.focusedInputs.total) 次") .font(.caption2)
                         }
                     }
+                    DisclosureGroup("媒体与音量诊断") {
+                        Text("音量变化只代表系统状态，不能证明来自车把。媒体测试须先停止其他音乐，全程停车；仅播放短测试音，离开本页自动停止。")
+                            .font(.caption2).foregroundStyle(.secondary)
+                        if let media = op.mediaCapture {
+                            Text("音量变化 \(media.counts["volume"] ?? 0) · 媒体回调 \(media.remoteCount) · 路由事件 \(media.counts["route"] ?? 0)").font(.caption).monospacedDigit()
+                            if let event=media.last { Text("最近媒体证据：\(event.kind.rawValue)").font(.caption2) }
+                            if media.omitted > 0 { Text("省略 \(media.omitted) 条媒体明细；计数和最近事件保留。").font(.caption2).foregroundStyle(.orange) }
+                            if (media.counts["testBlocked"] ?? 0) > 0 { Text("检测到其他音频时会拒绝启动媒体测试。").font(.caption2).foregroundStyle(.orange) }
+                        }
+                        Button(engine.mediaTestActive ? "停止媒体测试" : "开始短音频媒体测试（有声音）") { engine.toggleMediaTest() }
+                            .buttonStyle(.bordered).accessibilityIdentifier("wizard.mediaTest")
+                    }
                     if let activity = op.activityObservation {
                         Text("增强模式回调 \(activity.deliveredCallbacks) 次（后台计数子集）")
                             .font(.caption2).foregroundStyle(.secondary)
@@ -403,6 +415,9 @@ struct OneButtonWizardView: View {
                             }
                             if let health = op.pathHealth {
                                 Text("系统网络路径：可用 \(health.satisfied) 次、不可用 \(health.unsatisfied) 次、需要连接 \(health.requiresConnection) 次、未知 \(health.unknown) 次（不代表仪表连接）。").font(.caption)
+                            }
+                            if let media=op.mediaCapture {
+                                Text("媒体：音量变化 \(media.counts["volume"] ?? 0) 次，公开遥控 \(media.remoteCount) 次；来源未知，非物理键映射。").font(.caption)
                             }
                             Text("标准控制器输入 \(op.controllerInputs.total) 次，聚焦硬件键 \(op.focusedInputs.total) 次；车辆身份及未交付的输入无法确认。") .font(.caption)
                             if op.omittedInputEvents > 0 { Text("另有 \(op.omittedInputEvents) 次输入超出事件明细上限，计数仍保留。") .font(.caption).foregroundStyle(.orange) }

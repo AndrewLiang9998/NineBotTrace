@@ -1,7 +1,7 @@
 name: NineBotTrace iPhone build and core tests
 on:
   push:
-    branches: [codex/b49-stability]
+    branches: [codex/b50-media-diagnostics]
   workflow_dispatch:
 permissions:
   contents: read
@@ -58,8 +58,8 @@ jobs:
           test -f "$APP/NineBotTrace"
           /usr/bin/lipo -archs "$APP/NineBotTrace" | grep -qw arm64
           /usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$APP/Info.plist" | grep -qx iPhoneOS
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist" | grep -qx 0.9.21
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist" | grep -qx 49
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist" | grep -qx 0.9.22
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist" | grep -qx 50
           # actool may emit compiled catalog assets and/or standalone icon PNGs.
           if [ ! -f "$APP/Assets.car" ]; then
             test -n "$(find "$APP" -maxdepth 1 -name 'AppIcon*.png' -print -quit)"
@@ -69,9 +69,9 @@ jobs:
           test ! -d "$APP/PlugIns/NineBotTraceLiveActivity.appex"
           mkdir -p build/Payload
           cp -R "$APP" build/Payload/
-          (cd build && /usr/bin/zip -qry NineBotTrace-0.9.21-B49-unsigned.ipa Payload)
-          unzip -t build/NineBotTrace-0.9.21-B49-unsigned.ipa
-          shasum -a 256 build/NineBotTrace-0.9.21-B49-unsigned.ipa > build/ipa-sha256.txt
+          (cd build && /usr/bin/zip -qry NineBotTrace-0.9.22-B50-unsigned.ipa Payload)
+          unzip -t build/NineBotTrace-0.9.22-B50-unsigned.ipa
+          shasum -a 256 build/NineBotTrace-0.9.22-B50-unsigned.ipa > build/ipa-sha256.txt
       - name: Build iOS Simulator target (compile check)
         run: |
           set -euo pipefail
@@ -88,8 +88,8 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: NineBotTrace-0.9.21-B49-unsigned-iPhoneOS
-          path: build/NineBotTrace-0.9.21-B49-unsigned.ipa
+          name: NineBotTrace-0.9.22-B50-unsigned-iPhoneOS
+          path: build/NineBotTrace-0.9.22-B50-unsigned.ipa
           if-no-files-found: error
       - name: Upload evidence
         if: always()
