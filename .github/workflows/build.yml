@@ -47,7 +47,8 @@ jobs:
           python3 Tools/verify_scope.py
           python3 -m py_compile Tools/*.py
           python3 -m unittest discover -s Tools -p 'test_*.py'
-          swift test 2>&1 | tee build/core-tests.log
+          NBT_FIXTURE_DIRECTORY="$PWD/build/swift-report-fixture" swift test 2>&1 | tee build/core-tests.log
+          python3 Tools/verify_b49_roundtrip.py build/swift-report-fixture | tee build/swift-desktop-roundtrip.log
       - name: Build iPhoneOS arm64 unsigned
         run: |
           set -euo pipefail

@@ -1,0 +1,89 @@
+{
+  "version": "0.9.21",
+  "build": 49,
+  "sourceBaseline": "user-provided B48 source ZIP",
+  "baselineZIP_SHA256": "97abb7b111c0938821455c24f7b49e16b1f289063b549448cfc46a898a6fa681",
+  "sourceCodeContentSHA256": "3b4910a16a6e1b5778f950ce2b99d3be1a8f5586d6580255a19310f2daae0353",
+  "sourceFilesCompared": 88,
+  "round1": {
+    "kind": "source-and-regression",
+    "swiftXCTest": {
+      "executed": 206,
+      "failed": 0,
+      "platform": "Linux Swift 6.4.3"
+    },
+    "pythonUnittest": {
+      "executed": 176,
+      "failed": 0,
+      "scope": "behavior and static/configuration checks"
+    },
+    "swiftSyntaxFiles": 19,
+    "swiftSyntaxPass": true,
+    "sourceScopeGuardPass": true,
+    "originalInputHashesUnchanged": 4
+  },
+  "round2": {
+    "kind": "real-log-and-production-export",
+    "actualSwiftCReplayPass": true,
+    "directRecords": [
+      53620,
+      3805
+    ],
+    "directATT": [
+      1939,
+      316
+    ],
+    "confirmedHID": [
+      18,
+      0
+    ],
+    "reassembledSDU": [
+      347,
+      0
+    ],
+    "archiveMembers": 3390,
+    "archivePKLGMembers": 2,
+    "archiveUnreadableMembers": 0,
+    "sharedMetadataExactMatch": true,
+    "swiftPythonRoundtripPass": true,
+    "manifestFilesVerified": 3,
+    "nativeBudgetMaxBytesBefore": 1152191,
+    "nativeBudgetMaxBytesAfter": 886396
+  },
+  "round3": {
+    "kind": "release-and-package-boundaries",
+    "independentUnpackedSourceByteMatch": true,
+    "packagedSwiftTests": 206,
+    "packagedSwiftFailures": 0,
+    "packagedPythonTests": 176,
+    "packagedPythonFailures": 0,
+    "packagedRoundtripPass": true,
+    "pythonCompilationPass": true,
+    "macScriptBashSyntaxPass": true,
+    "sourceCodeManifest": "source-code-hashes.json",
+    "usesExistingSwiftDependencyBuildCache": true
+  },
+  "appleGate": {
+    "status": "blocked_before_execution",
+    "runURL": "https://github.com/AndrewLiang9998/NineBotTrace/actions/runs/46126125738",
+    "commitAtFirstAttempt": "799730a51b49eba8bdb5b5536480aa2c1be636be",
+    "blockingReason": "github_account_payment_failure_or_spending_limit",
+    "desktopJobsExecuted": false,
+    "appleSDKBuildExecuted": false,
+    "simulatorUITestsExecuted": false,
+    "validatedIPAProduced": false
+  },
+  "physicalDevice": {
+    "status": "not_executed",
+    "vehicleKeyMappingVerified": false,
+    "historicalPhoneSummaryVersion": "0.9.17-B45",
+    "offsetSeconds28800IndependentlyCalibrated": false
+  },
+  "rawPrivateSystemLogsIncluded": false,
+  "limitations": [
+    "Linux core and syntax checks do not typecheck Apple SDK APIs",
+    "Source/code tests do not prove iPhone button delivery",
+    "Input omission and metadata budget counts must be checked",
+    "Clock offset hypotheses do not prove synchronization"
+  ]
+}

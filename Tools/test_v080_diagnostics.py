@@ -8,6 +8,17 @@ import desktop_diagnostics_companion as comp
 ROOT = Path(__file__).resolve().parents[1]
 
 class TestV083Diagnostics(unittest.TestCase):
+    def test_optional_game_controller_configuration(self):
+        p = plistlib.loads((ROOT / "App/Info.plist").read_bytes())
+        self.assertIs(p["GCSupportsControllerUserInteraction"], True)
+        self.assertEqual(p["GCSupportedGameControllers"], [
+            {"ProfileName": "ExtendedGamepad"},
+            {"ProfileName": "MicroGamepad"},
+            {"ProfileName": "DirectionalGamepad"},
+        ])
+        self.assertNotIn("GCRequiresControllerUserInteraction", p)
+        self.assertNotIn("game-controller", p.get("UIRequiredDeviceCapabilities", []))
+
     def test_version_consistency(self):
         p = plistlib.loads((ROOT / "App/Info.plist").read_bytes())
         self.assertEqual(p["CFBundleShortVersionString"], "0.9.21")

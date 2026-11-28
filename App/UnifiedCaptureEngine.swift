@@ -438,8 +438,8 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
                     let entered = wizardContinuousSeconds() - sessionStart
                     guard inbox.offer(.init(elapsed: entered, channel: .gameController, sourceID: sourceID,
                                              element: element, phase: pressed ? .down : .up, value: Double(value))) else { return }
-                    Self.deliverInputOnMain { [weak self] in
-                        self?.drainInputInbox()
+                    Self.deliverInputOnMain(inbox) { [weak self] batch in
+                        self?.acceptInputBatch(batch)
                         _ = self?.checkBudget()
                     }
                 }
@@ -453,12 +453,19 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
         else { evidence.controllerAvailability = .unsupported }
     }
     private var elapsedNow: Double { wizardContinuousSeconds() - sessionStart }
-    nonisolated private static func deliverInputOnMain(_ action: @MainActor @escaping @Sendable () -> Void) {
-        if Thread.isMainThread { MainActor.assumeIsolated { action() } }
-        else { DispatchQueue.main.async { action() } }
+    nonisolated private static func deliverInputOnMain(_ inbox: WizardInputDeliveryBuffer,
+            _ action: @MainActor @escaping @Sendable (WizardInputDeliveryBuffer.Batch) -> Void) {
+        if Thread.isMainThread { MainActor.assumeIsolated { action(inbox.drain()) } }
+        else if inbox.requestDelivery() {
+            // One queued main wakeup per inbox, regardless of callback rate.
+            // Taking data also releases its reservation, even if its owner died.
+            DispatchQueue.main.async { action(inbox.drain(completingScheduledDelivery: true)) }
+        }
     }
     private func drainInputInbox(publish: Bool = true) {
-        let batch = inputInbox.drain()
+        acceptInputBatch(inputInbox.drain(), publish: publish)
+    }
+    private func acceptInputBatch(_ batch: WizardInputDeliveryBuffer.Batch, publish: Bool = true) {
         guard !batch.receipts.isEmpty || batch.dropped > 0 else { return }
         let processed = elapsedNow
         for receipt in batch.receipts {
@@ -514,8 +521,8 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
             guard let element = names[key] else { return }
             guard inbox.offer(.init(elapsed: entered, channel: .gcKeyboard, sourceID: sourceID,
                                     element: element, phase: pressed ? .down : .up, value: pressed ? 1 : 0)) else { return }
-            Self.deliverInputOnMain { [weak self] in
-                self?.drainInputInbox()
+            Self.deliverInputOnMain(inbox) { [weak self] batch in
+                self?.acceptInputBatch(batch)
                 _ = self?.checkBudget()
             }
         }
@@ -896,13 +903,14 @@ final class OneButtonWizardEngine: ObservableObject {
             if self.viewVisible, self.step == .switchToNinebot, UIApplication.shared.applicationState == .active { self.beginOperationMonitor(resumed: true) }
         }
     }
-    private func observe() async -> WizardObservation {
+    private func observe(token: WizardObservationCallbackToken) async -> WizardObservation {
         if testMode { return .init(network: .noIPv4, likelyBroadcastCount: 0, bluetoothAvailable: false, bleWindow: BLEWindowCounter().snapshot(status: .simulated, seconds: 0)) }
         let local = WiFiObservation.currentWiFiIPv4()
         async let network = NetworkIdentityResolver.currentStatus(localIP: local)
         let advScanner = PassiveBLEAdvScanner()
         advScanner.onBroadcastSample = { [weak self] rssi, conn, name, mfg, uuids, sdata in
-            self?.recordBroadcastSample(rssi: rssi, connectable: conn, hasLocalName: name, hasManufacturerData: mfg, hasServiceUUIDs: uuids, hasServiceData: sdata)
+            guard let self, token.matches(sessionID: self.draft.id, operationID: self.operationID) else { return }
+            self.recordBroadcastSample(rssi: rssi, connectable: conn, hasLocalName: name, hasManufacturerData: mfg, hasServiceUUIDs: uuids, hasServiceData: sdata)
         }
         let sample = await advScanner.scan()
         let provisional = await network
@@ -951,8 +959,9 @@ final class OneButtonWizardEngine: ObservableObject {
         liveStatus = ""; mark(.baselineStart); step = .scanningBefore; pauseInputCapture(.baseline); persist()
         guard !saveError else { step = .readyBefore; return }
         let id = UUID(); operationID = id
+        let token = WizardObservationCallbackToken(sessionID: draft.id, operationID: id)
         activeTask = Task {
-            let value = await observe()
+            let value = await observe(token: token)
             guard !Task.isCancelled, self.operationID == id, self.step == .scanningBefore else { return }
             self.draft.before = value; self.mark(.baselineDone); self.step = .switchToNinebot; self.activeTask = nil; self.persist(); self.beginOperationMonitor()
         }
@@ -966,8 +975,9 @@ final class OneButtonWizardEngine: ObservableObject {
         mark(visible ? .userVisible : .userMissing); step = .scanningAfter; persist()
         guard !saveError else { step = .switchToNinebot; return }
         let id = UUID(); operationID = id
+        let token = WizardObservationCallbackToken(sessionID: draft.id, operationID: id)
         activeTask = Task {
-            let value = await observe()
+            let value = await observe(token: token)
             guard !Task.isCancelled, self.operationID == id, self.step == .scanningAfter else { return }
             self.draft.after = value; self.mark(.observationDone)
             self.draft.operationEvidence?.closeInputCapture(at: wizardContinuousSeconds() - self.draft.startedUptime)

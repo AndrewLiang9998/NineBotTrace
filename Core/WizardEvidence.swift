@@ -760,10 +760,15 @@ final class WizardInputDeliveryBuffer: @unchecked Sendable {
         let phase: WizardInputPhase
         let value: Double?
     }
+    struct Batch: Sendable {
+        let receipts: [Receipt]
+        let dropped: Int
+    }
     private let lock = NSLock()
     private var enabled = Set<Int>()
     private var pending: [Receipt] = []
     private var dropped = 0
+    private var deliveryQueued = false
     func enable(_ sourceID: Int) { lock.lock(); enabled.insert(sourceID); lock.unlock() }
     func disable(_ sourceID: Int) { lock.lock(); enabled.remove(sourceID); lock.unlock() }
     func pauseAll() { lock.lock(); enabled.removeAll(); lock.unlock() }
@@ -783,10 +788,34 @@ final class WizardInputDeliveryBuffer: @unchecked Sendable {
         }
         return true
     }
-    func drain() -> (receipts: [Receipt], dropped: Int) {
+    // A successful caller must enqueue exactly one consumer. Offers, synchronous
+    // checkpoint drains and pauses may race with that enqueue; they must leave
+    // this reservation intact until its own consumer actually starts draining.
+    func requestDelivery() -> Bool {
         lock.lock(); defer { lock.unlock() }
-        let result = (pending, dropped); pending.removeAll(keepingCapacity: true); dropped = 0
+        guard !deliveryQueued, !pending.isEmpty || dropped > 0 else { return false }
+        deliveryQueued = true
+        return true
+    }
+    func drain(completingScheduledDelivery: Bool = false) -> Batch {
+        lock.lock(); defer { lock.unlock() }
+        // Clear the wakeup and take its data under the same lock. An offer after
+        // this point can reserve the next consumer, so no late receipt is stranded.
+        // A synchronous stop/checkpoint must not clear an already queued wakeup.
+        if completingScheduledDelivery { deliveryQueued = false }
+        let result = Batch(receipts: pending, dropped: dropped)
+        pending.removeAll(keepingCapacity: true); dropped = 0
         return result
+    }
+}
+// Capture before launching an observation task. Its asynchronously delivered BLE
+// aggregates may still belong to the same completed observation, but never to a
+// cancelled observation, its replacement, or another session.
+struct WizardObservationCallbackToken: Equatable, Sendable {
+    let sessionID: UUID
+    let operationID: UUID
+    func matches(sessionID: UUID, operationID: UUID) -> Bool {
+        self.sessionID == sessionID && self.operationID == operationID
     }
 }
 extension WizardDraft {

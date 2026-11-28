@@ -11,6 +11,7 @@
 | 键盘 | GCKeyboard 与聚焦视图两条路径互斥，仅允许公开非文字控制键；不记录键入文本 |
 | 监听状态 | 记录实际监听、非活动、后台、离开页面、到期及停止等区间；离线 HID 的前后台阶段与实际监听状态分开统计 |
 | 详情上限 | 最多 2,048 条新输入详情、64 个来源、128 个监听区间；明确报告遗漏计数；最后一条输入单独更新，不会卡在最早保留的事件 |
+| 保存与恢复 | 初始真实观察可正常保存；检查点只覆盖实际已观察时刻；四种报告/草稿编码共同控制大小，缩减详情时保留计数、最近输入及原件收据 |
 | PKLG | 计入有效短 ATT；有界重组 ACL/L2CAP；HCI Reset、连接世代变化、CID 被其他服务复用会撤销旧 HID 通道身份 |
 | 压缩包 | 对 TAR、GZIP 和普通 ZIP 内受支持的 PKLG 流式检查；ZIP 检查 CRC、目录一致性及成员边界，单个成员分列，不将轮转日志简单相加 |
 | 离线关联 | 匿名 HID 来源、通道和模式编号，手动标记附近 ±2 秒关联；时钟偏移仍为假设，邻近事件不构成按键映射证明 |
@@ -50,6 +51,14 @@ python3 Tools/verify_scope.py
 python3 -m unittest discover -s Tools -p 'test_*.py'
 swift test
 ```
+
+在 Mac 上执行完整发布检查：
+
+```sh
+bash Tools/verify_macos_release.sh
+```
+
+脚本检查实际 Apple SDK，执行核心与桌面往返测试、iPhoneOS 构建、模拟器构建和 UI 测试，并保留日志及未签名 IPA。说明见 `Verification/Mac本地验证.md`。本轮云端任务因 GitHub 账户付款或支出限额问题未启动；Apple 构建和真机验收仍待完成。
 
 Mac 使用系统 CryptoKit；Linux 使用锁定版本的 Apple Swift Crypto，运行相同的核心、原件保留和哈希测试，需 Swift 6.2 或更高。bash Tools/run_linux_core_tests.sh 现在运行完整 SwiftPM 测试，新增测试会自动纳入。
 

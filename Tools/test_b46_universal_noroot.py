@@ -46,7 +46,7 @@ class UniversalNoRootTests(unittest.TestCase):
         view = (ROOT / "App/UnifiedCaptureView.swift").read_text(encoding="utf-8")
         for sym in [
             "车型与仪表规格（全系通用",
-            "BLE 广播 \(ble.totalCallbacks) 次 · RSSI \(ble.rssiSummary) · 可连接 \(ble.connectableCount)",
+            r"BLE 广播 \(ble.totalCallbacks) 次 · RSSI \(ble.rssiSummary) · 可连接 \(ble.connectableCount)",
             "导入 .nbtsdk / JSON 查询数据",
             "case .importSDK:",
             "case .attachSDK(let urls):",

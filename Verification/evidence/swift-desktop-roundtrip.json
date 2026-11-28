@@ -1,0 +1,52 @@
+{
+  "roundtrip": {
+    "verified": true,
+    "groupsEqual": {
+      "logChecks": true,
+      "operationEvidence": true,
+      "vehicleProfile": true,
+      "bleBroadcastStats": true,
+      "sdkEvidence": true,
+      "before.interfaces": true,
+      "after.interfaces": true
+    },
+    "failures": [],
+    "detailRetention": "notEstablished"
+  },
+  "originals": {
+    "verified": true,
+    "files": [
+      {
+        "fileID": "diagnostic-summary.json",
+        "status": "verified"
+      },
+      {
+        "fileID": "original-36535EDA-6364-4FEB-B410-774DCFFA370E.nbtsdk",
+        "status": "verified"
+      },
+      {
+        "fileID": "original-7F2E717D-6804-4AD3-88A1-0957613A33EE.pklg",
+        "status": "verified"
+      }
+    ],
+    "unlistedManagedFiles": 0,
+    "manifestUnchanged": true,
+    "managedDirectoryUnchanged": true,
+    "scope": "local_destination_verification_only"
+  },
+  "budgetRoundtrip": {
+    "verified": true,
+    "groupsEqual": {
+      "logChecks": true,
+      "operationEvidence": true,
+      "vehicleProfile": true,
+      "bleBroadcastStats": true,
+      "metadataBudget": true,
+      "before.interfaces": true,
+      "after.interfaces": true
+    },
+    "failures": [],
+    "detailRetention": "budgetReduced"
+  },
+  "verified": true
+}

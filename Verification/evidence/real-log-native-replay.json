@@ -1,0 +1,898 @@
+{
+  "archive" : {
+    "members" : [
+      {
+        "hid" : {
+          "candidates" : 0,
+          "confirmed" : 0
+        },
+        "protocolEvidence" : {
+          "acl" : {
+            "complete" : 621,
+            "continuations" : 0,
+            "discarded" : 0,
+            "fragmentStarts" : 0,
+            "limitDrops" : 0,
+            "malformed" : 0,
+            "pending" : 0,
+            "reassembled" : 0
+          },
+          "channelCount" : 0,
+          "hidSamples" : [
+
+          ],
+          "omittedHIDSamples" : 0,
+          "patternCount" : 0,
+          "sourceCount" : 0
+        },
+        "records" : 3805,
+        "sessionChecks" : [
+          {
+            "backgroundHID" : 0,
+            "boundarySamples" : false,
+            "candidateHID" : 0,
+            "confirmedHID" : 0,
+            "foregroundHID" : 0,
+            "listeningHID" : 0,
+            "offsetSeconds" : 0,
+            "pausedHID" : 0,
+            "records" : 0,
+            "unknownCoverageHID" : 0,
+            "unknownHID" : 0
+          },
+          {
+            "backgroundHID" : 0,
+            "boundarySamples" : false,
+            "candidateHID" : 0,
+            "confirmedHID" : 0,
+            "foregroundHID" : 0,
+            "listeningHID" : 0,
+            "offsetSeconds" : -28800,
+            "pausedHID" : 0,
+            "records" : 0,
+            "unknownCoverageHID" : 0,
+            "unknownHID" : 0
+          },
+          {
+            "backgroundHID" : 0,
+            "boundarySamples" : false,
+            "candidateHID" : 0,
+            "confirmedHID" : 0,
+            "foregroundHID" : 0,
+            "listeningHID" : 0,
+            "offsetSeconds" : 28800,
+            "pausedHID" : 0,
+            "records" : 2220,
+            "unknownCoverageHID" : 0,
+            "unknownHID" : 0
+          }
+        ]
+      },
+      {
+        "hid" : {
+          "candidates" : 0,
+          "confirmed" : 18
+        },
+        "protocolEvidence" : {
+          "acl" : {
+            "complete" : 5934,
+            "continuations" : 1163,
+            "discarded" : 0,
+            "fragmentStarts" : 347,
+            "limitDrops" : 0,
+            "malformed" : 0,
+            "pending" : 0,
+            "reassembled" : 347
+          },
+          "channelCount" : 1,
+          "hidSamples" : [
+            {
+              "channelAlias" : 1,
+              "confirmed" : true,
+              "patternAlias" : 1,
+              "payloadBytes" : 2,
+              "recordIndex" : 49043,
+              "relativeSeconds" : 0,
+              "sourceAlias" : 1,
+              "windows" : [
+                {
+                  "captureState" : "unknown",
+                  "elapsedSeconds" : 156.69957876205444,
+                  "offsetSeconds" : 28800
+                }
+              ]
+            },
+            {
+              "changed" : true,
+              "channelAlias" : 1,
+              "confirmed" : true,
+              "patternAlias" : 2,
+              "payloadBytes" : 2,
+              "recordIndex" : 49045,
+              "relativeSeconds" : 0.002000093460083008,
+              "sourceAlias" : 1,
+              "windows" : [
+                {
+                  "captureState" : "unknown",
+                  "elapsedSeconds" : 156.70157885551453,
+                  "offsetSeconds" : 28800
+                }
+              ]
+            },
+            {
+              "changed" : true,
+              "channelAlias" : 1,
+              "confirmed" : true,
+              "patternAlias" : 3,
+              "payloadBytes" : 2,
+              "recordIndex" : 49141,
+              "relativeSeconds" : 0.5240001678466797,
+              "sourceAlias" : 1,
+              "windows" : [
+                {
+                  "captureState" : "unknown",
+                  "elapsedSeconds" : 157.22357892990112,
+                  "offsetSeconds" : 28800
+                }
+              ]
+            },
+            {
+              "changed" : true,
+              "channelAlias" : 1,
+              "confirmed" : true,
+              "patternAlias" : 2,
+              "payloadBytes" : 2,
+              "recordIndex" : 49142,
+              "relativeSeconds" : 0.5250000953674316,
+              "sourceAlias" : 1,
+              "windows" : [
+                {
+                  "captureState" : "unknown",
+                  "elapsedSeconds" : 157.22457885742188,
+                  "offsetSeconds" : 28800
+                }
+              ]
+            },
+            {
+              "changed" : true,
+              "channelAlias" : 1,
+              "confirmed" : true,
+              "patternAlias" : 1,
+              "payloadBytes" : 2,
+              "recordIndex" : 49193,
+              "relativeSeconds" : 0.8450000286102295,
+              "sourceAlias" : 1,
+              "windows" : [
+                {
+                  "captureState" : "unknown",
+                  "elapsedSeconds" : 157.54457879066467,
+                  "offsetSeconds" : 28800
+                }
+              ]
+            },
+            {
+              "changed" : true,
+              "channelAlias" : 1,
+              "confirmed" : true,
+              "patternAlias" : 2,
+              "payloadBytes" : 2,
+              "recordIndex" : 49194,
+              "relativeSeconds" : 0.8460001945495605,
+              "sourceAlias" : 1,
+              "windows" : [
+                {
+                  "captureState" : "unknown",
+                  "elapsedSeconds" : 157.545578956604,
+                  "offsetSeconds" : 28800
+                }
+              ]
+            },
+            {
+              "changed" : true,
+              "channelAlias" : 1,
+              "confirmed" : true,
+              "patternAlias" : 1,
+              "payloadBytes" : 2,
+              "recordIndex" : 49341,
+              "relativeSeconds" : 1.5199999809265137,
+              "sourceAlias" : 1,
+              "windows" : [
+                {
+                  "captureState" : "unknown",
+                  "elapsedSeconds" : 158.21957874298096,
+                  "offsetSeconds" : 28800
+                }
+              ]
+            },
+            {
+              "changed" : true,
+              "channelAlias" : 1,
+              "confirmed" : true,
+              "patternAlias" : 2,
+              "payloadBytes" : 2,
+              "recordIndex" : 49342,
+              "relativeSeconds" : 1.5210001468658447,
+              "sourceAlias" : 1,
+              "windows" : [
+                {
+                  "captureState" : "unknown",
+                  "elapsedSeconds" : 158.2205789089203,
+                  "offsetSeconds" : 28800
+                }
+              ]
+            },
+            {
+              "changed" : true,
+              "channelAlias" : 1,
+              "confirmed" : true,
+              "patternAlias" : 3,
+              "payloadBytes" : 2,
+              "recordIndex" : 49466,
+              "relativeSeconds" : 2.0240001678466797,
+              "sourceAlias" : 1,
+              "windows" : [
+                {
+                  "captureState" : "unknown",
+                  "elapsedSeconds" : 158.72357892990112,
+                  "offsetSeconds" : 28800
+                }
+              ]
+            },
+            {
+              "changed" : true,
+              "channelAlias" : 1,
+              "confirmed" : true,
+              "patternAlias" : 2,
+              "payloadBytes" : 2,
+              "recordIndex" : 49467,
+              "relativeSeconds" : 2.0250000953674316,
+              "sourceAlias" : 1,
+              "windows" : [
+                {
+                  "captureState" : "unknown",
+                  "elapsedSeconds" : 158.72457885742188,
+                  "offsetSeconds" : 28800
+                }
+              ]
+            },
+            {
+              "changed" : true,
+              "channelAlias" : 1,
+              "confirmed" : true,
+              "patternAlias" : 4,
+              "payloadBytes" : 2,
+              "recordIndex" : 49565,
+              "relativeSeconds" : 2.5340001583099365,
+              "sourceAlias" : 1,
+              "windows" : [
+                {
+                  "captureState" : "unknown",
+                  "elapsedSeconds" : 159.23357892036438,
+                  "offsetSeconds" : 28800
+                }
+              ]
+            },
+            {
+              "changed" : true,
+              "channelAlias" : 1,
+              "confirmed" : true,
+              "patternAlias" : 2,
+              "payloadBytes" : 2,
+              "recordIndex" : 49566,
+              "relativeSeconds" : 2.5370001792907715,
+              "sourceAlias" : 1,
+              "windows" : [
+                {
+                  "captureState" : "unknown",
+                  "elapsedSeconds" : 159.23657894134521,
+                  "offsetSeconds" : 28800
+                }
+              ]
+            },
+            {
+              "changed" : true,
+              "channelAlias" : 1,
+              "confirmed" : true,
+              "patternAlias" : 4,
+              "payloadBytes" : 2,
+              "recordIndex" : 49627,
+              "relativeSeconds" : 2.8949999809265137,
+              "sourceAlias" : 1,
+              "windows" : [
+                {
+                  "captureState" : "unknown",
+                  "elapsedSeconds" : 159.59457874298096,
+                  "offsetSeconds" : 28800
+                }
+              ]
+            },
+            {
+              "changed" : true,
+              "channelAlias" : 1,
+              "confirmed" : true,
+              "patternAlias" : 2,
+              "payloadBytes" : 2,
+              "recordIndex" : 49628,
+              "relativeSeconds" : 2.8960001468658447,
+              "sourceAlias" : 1,
+              "windows" : [
+                {
+                  "captureState" : "unknown",
+                  "elapsedSeconds" : 159.5955789089203,
+                  "offsetSeconds" : 28800
+                }
+              ]
+            },
+            {
+              "changed" : true,
+              "channelAlias" : 1,
+              "confirmed" : true,
+              "patternAlias" : 5,
+              "payloadBytes" : 2,
+              "recordIndex" : 49689,
+              "relativeSeconds" : 3.3450000286102295,
+              "sourceAlias" : 1,
+              "windows" : [
+                {
+                  "captureState" : "unknown",
+                  "elapsedSeconds" : 160.04457879066467,
+                  "offsetSeconds" : 28800
+                }
+              ]
+            },
+            {
+              "changed" : true,
+              "channelAlias" : 1,
+              "confirmed" : true,
+              "patternAlias" : 2,
+              "payloadBytes" : 2,
+              "recordIndex" : 49690,
+              "relativeSeconds" : 3.3480000495910645,
+              "sourceAlias" : 1,
+              "windows" : [
+                {
+                  "captureState" : "unknown",
+                  "elapsedSeconds" : 160.0475788116455,
+                  "offsetSeconds" : 28800
+                }
+              ]
+            },
+            {
+              "changed" : true,
+              "channelAlias" : 1,
+              "confirmed" : true,
+              "patternAlias" : 5,
+              "payloadBytes" : 2,
+              "recordIndex" : 49767,
+              "relativeSeconds" : 3.690999984741211,
+              "sourceAlias" : 1,
+              "windows" : [
+                {
+                  "captureState" : "unknown",
+                  "elapsedSeconds" : 160.39057874679565,
+                  "offsetSeconds" : 28800
+                }
+              ]
+            },
+            {
+              "changed" : true,
+              "channelAlias" : 1,
+              "confirmed" : true,
+              "patternAlias" : 2,
+              "payloadBytes" : 2,
+              "recordIndex" : 49768,
+              "relativeSeconds" : 3.692000150680542,
+              "sourceAlias" : 1,
+              "windows" : [
+                {
+                  "captureState" : "unknown",
+                  "elapsedSeconds" : 160.39157891273499,
+                  "offsetSeconds" : 28800
+                }
+              ]
+            }
+          ],
+          "omittedHIDSamples" : 0,
+          "patternCount" : 5,
+          "sourceCount" : 1
+        },
+        "records" : 53620,
+        "sessionChecks" : [
+          {
+            "backgroundHID" : 0,
+            "boundarySamples" : false,
+            "candidateHID" : 0,
+            "confirmedHID" : 0,
+            "foregroundHID" : 0,
+            "listeningHID" : 0,
+            "offsetSeconds" : 0,
+            "pausedHID" : 0,
+            "records" : 0,
+            "unknownCoverageHID" : 0,
+            "unknownHID" : 0
+          },
+          {
+            "backgroundHID" : 0,
+            "boundarySamples" : false,
+            "candidateHID" : 0,
+            "confirmedHID" : 0,
+            "foregroundHID" : 0,
+            "listeningHID" : 0,
+            "offsetSeconds" : -28800,
+            "pausedHID" : 0,
+            "records" : 0,
+            "unknownCoverageHID" : 0,
+            "unknownHID" : 0
+          },
+          {
+            "backgroundHID" : 18,
+            "boundarySamples" : false,
+            "candidateHID" : 0,
+            "confirmedHID" : 18,
+            "foregroundHID" : 0,
+            "listeningHID" : 0,
+            "offsetSeconds" : 28800,
+            "pausedHID" : 0,
+            "records" : 31680,
+            "unknownCoverageHID" : 18,
+            "unknownHID" : 0
+          }
+        ]
+      }
+    ],
+    "unreadable" : 0
+  },
+  "archiveContainerMembers" : 3390,
+  "clockQualification" : "Offsets, including +28800 seconds, are hypotheses; overlap is not clock verification.",
+  "direct" : [
+    {
+      "attPackets" : 1939,
+      "hid" : {
+        "candidates" : 0,
+        "confirmed" : 18
+      },
+      "memberAlias" : 1,
+      "protocolEvidence" : {
+        "acl" : {
+          "complete" : 5934,
+          "continuations" : 1163,
+          "discarded" : 0,
+          "fragmentStarts" : 347,
+          "limitDrops" : 0,
+          "malformed" : 0,
+          "pending" : 0,
+          "reassembled" : 347
+        },
+        "channelCount" : 1,
+        "hidSamples" : [
+          {
+            "channelAlias" : 1,
+            "confirmed" : true,
+            "patternAlias" : 1,
+            "payloadBytes" : 2,
+            "recordIndex" : 49043,
+            "relativeSeconds" : 0,
+            "sourceAlias" : 1,
+            "windows" : [
+              {
+                "captureState" : "unknown",
+                "elapsedSeconds" : 156.69957876205444,
+                "offsetSeconds" : 28800
+              }
+            ]
+          },
+          {
+            "changed" : true,
+            "channelAlias" : 1,
+            "confirmed" : true,
+            "patternAlias" : 2,
+            "payloadBytes" : 2,
+            "recordIndex" : 49045,
+            "relativeSeconds" : 0.002000093460083008,
+            "sourceAlias" : 1,
+            "windows" : [
+              {
+                "captureState" : "unknown",
+                "elapsedSeconds" : 156.70157885551453,
+                "offsetSeconds" : 28800
+              }
+            ]
+          },
+          {
+            "changed" : true,
+            "channelAlias" : 1,
+            "confirmed" : true,
+            "patternAlias" : 3,
+            "payloadBytes" : 2,
+            "recordIndex" : 49141,
+            "relativeSeconds" : 0.5240001678466797,
+            "sourceAlias" : 1,
+            "windows" : [
+              {
+                "captureState" : "unknown",
+                "elapsedSeconds" : 157.22357892990112,
+                "offsetSeconds" : 28800
+              }
+            ]
+          },
+          {
+            "changed" : true,
+            "channelAlias" : 1,
+            "confirmed" : true,
+            "patternAlias" : 2,
+            "payloadBytes" : 2,
+            "recordIndex" : 49142,
+            "relativeSeconds" : 0.5250000953674316,
+            "sourceAlias" : 1,
+            "windows" : [
+              {
+                "captureState" : "unknown",
+                "elapsedSeconds" : 157.22457885742188,
+                "offsetSeconds" : 28800
+              }
+            ]
+          },
+          {
+            "changed" : true,
+            "channelAlias" : 1,
+            "confirmed" : true,
+            "patternAlias" : 1,
+            "payloadBytes" : 2,
+            "recordIndex" : 49193,
+            "relativeSeconds" : 0.8450000286102295,
+            "sourceAlias" : 1,
+            "windows" : [
+              {
+                "captureState" : "unknown",
+                "elapsedSeconds" : 157.54457879066467,
+                "offsetSeconds" : 28800
+              }
+            ]
+          },
+          {
+            "changed" : true,
+            "channelAlias" : 1,
+            "confirmed" : true,
+            "patternAlias" : 2,
+            "payloadBytes" : 2,
+            "recordIndex" : 49194,
+            "relativeSeconds" : 0.8460001945495605,
+            "sourceAlias" : 1,
+            "windows" : [
+              {
+                "captureState" : "unknown",
+                "elapsedSeconds" : 157.545578956604,
+                "offsetSeconds" : 28800
+              }
+            ]
+          },
+          {
+            "changed" : true,
+            "channelAlias" : 1,
+            "confirmed" : true,
+            "patternAlias" : 1,
+            "payloadBytes" : 2,
+            "recordIndex" : 49341,
+            "relativeSeconds" : 1.5199999809265137,
+            "sourceAlias" : 1,
+            "windows" : [
+              {
+                "captureState" : "unknown",
+                "elapsedSeconds" : 158.21957874298096,
+                "offsetSeconds" : 28800
+              }
+            ]
+          },
+          {
+            "changed" : true,
+            "channelAlias" : 1,
+            "confirmed" : true,
+            "patternAlias" : 2,
+            "payloadBytes" : 2,
+            "recordIndex" : 49342,
+            "relativeSeconds" : 1.5210001468658447,
+            "sourceAlias" : 1,
+            "windows" : [
+              {
+                "captureState" : "unknown",
+                "elapsedSeconds" : 158.2205789089203,
+                "offsetSeconds" : 28800
+              }
+            ]
+          },
+          {
+            "changed" : true,
+            "channelAlias" : 1,
+            "confirmed" : true,
+            "patternAlias" : 3,
+            "payloadBytes" : 2,
+            "recordIndex" : 49466,
+            "relativeSeconds" : 2.0240001678466797,
+            "sourceAlias" : 1,
+            "windows" : [
+              {
+                "captureState" : "unknown",
+                "elapsedSeconds" : 158.72357892990112,
+                "offsetSeconds" : 28800
+              }
+            ]
+          },
+          {
+            "changed" : true,
+            "channelAlias" : 1,
+            "confirmed" : true,
+            "patternAlias" : 2,
+            "payloadBytes" : 2,
+            "recordIndex" : 49467,
+            "relativeSeconds" : 2.0250000953674316,
+            "sourceAlias" : 1,
+            "windows" : [
+              {
+                "captureState" : "unknown",
+                "elapsedSeconds" : 158.72457885742188,
+                "offsetSeconds" : 28800
+              }
+            ]
+          },
+          {
+            "changed" : true,
+            "channelAlias" : 1,
+            "confirmed" : true,
+            "patternAlias" : 4,
+            "payloadBytes" : 2,
+            "recordIndex" : 49565,
+            "relativeSeconds" : 2.5340001583099365,
+            "sourceAlias" : 1,
+            "windows" : [
+              {
+                "captureState" : "unknown",
+                "elapsedSeconds" : 159.23357892036438,
+                "offsetSeconds" : 28800
+              }
+            ]
+          },
+          {
+            "changed" : true,
+            "channelAlias" : 1,
+            "confirmed" : true,
+            "patternAlias" : 2,
+            "payloadBytes" : 2,
+            "recordIndex" : 49566,
+            "relativeSeconds" : 2.5370001792907715,
+            "sourceAlias" : 1,
+            "windows" : [
+              {
+                "captureState" : "unknown",
+                "elapsedSeconds" : 159.23657894134521,
+                "offsetSeconds" : 28800
+              }
+            ]
+          },
+          {
+            "changed" : true,
+            "channelAlias" : 1,
+            "confirmed" : true,
+            "patternAlias" : 4,
+            "payloadBytes" : 2,
+            "recordIndex" : 49627,
+            "relativeSeconds" : 2.8949999809265137,
+            "sourceAlias" : 1,
+            "windows" : [
+              {
+                "captureState" : "unknown",
+                "elapsedSeconds" : 159.59457874298096,
+                "offsetSeconds" : 28800
+              }
+            ]
+          },
+          {
+            "changed" : true,
+            "channelAlias" : 1,
+            "confirmed" : true,
+            "patternAlias" : 2,
+            "payloadBytes" : 2,
+            "recordIndex" : 49628,
+            "relativeSeconds" : 2.8960001468658447,
+            "sourceAlias" : 1,
+            "windows" : [
+              {
+                "captureState" : "unknown",
+                "elapsedSeconds" : 159.5955789089203,
+                "offsetSeconds" : 28800
+              }
+            ]
+          },
+          {
+            "changed" : true,
+            "channelAlias" : 1,
+            "confirmed" : true,
+            "patternAlias" : 5,
+            "payloadBytes" : 2,
+            "recordIndex" : 49689,
+            "relativeSeconds" : 3.3450000286102295,
+            "sourceAlias" : 1,
+            "windows" : [
+              {
+                "captureState" : "unknown",
+                "elapsedSeconds" : 160.04457879066467,
+                "offsetSeconds" : 28800
+              }
+            ]
+          },
+          {
+            "changed" : true,
+            "channelAlias" : 1,
+            "confirmed" : true,
+            "patternAlias" : 2,
+            "payloadBytes" : 2,
+            "recordIndex" : 49690,
+            "relativeSeconds" : 3.3480000495910645,
+            "sourceAlias" : 1,
+            "windows" : [
+              {
+                "captureState" : "unknown",
+                "elapsedSeconds" : 160.0475788116455,
+                "offsetSeconds" : 28800
+              }
+            ]
+          },
+          {
+            "changed" : true,
+            "channelAlias" : 1,
+            "confirmed" : true,
+            "patternAlias" : 5,
+            "payloadBytes" : 2,
+            "recordIndex" : 49767,
+            "relativeSeconds" : 3.690999984741211,
+            "sourceAlias" : 1,
+            "windows" : [
+              {
+                "captureState" : "unknown",
+                "elapsedSeconds" : 160.39057874679565,
+                "offsetSeconds" : 28800
+              }
+            ]
+          },
+          {
+            "changed" : true,
+            "channelAlias" : 1,
+            "confirmed" : true,
+            "patternAlias" : 2,
+            "payloadBytes" : 2,
+            "recordIndex" : 49768,
+            "relativeSeconds" : 3.692000150680542,
+            "sourceAlias" : 1,
+            "windows" : [
+              {
+                "captureState" : "unknown",
+                "elapsedSeconds" : 160.39157891273499,
+                "offsetSeconds" : 28800
+              }
+            ]
+          }
+        ],
+        "omittedHIDSamples" : 0,
+        "patternCount" : 5,
+        "sourceCount" : 1
+      },
+      "records" : 53620,
+      "sessionChecks" : [
+        {
+          "backgroundHID" : 0,
+          "boundarySamples" : false,
+          "candidateHID" : 0,
+          "confirmedHID" : 0,
+          "foregroundHID" : 0,
+          "listeningHID" : 0,
+          "offsetSeconds" : 0,
+          "pausedHID" : 0,
+          "records" : 0,
+          "unknownCoverageHID" : 0,
+          "unknownHID" : 0
+        },
+        {
+          "backgroundHID" : 0,
+          "boundarySamples" : false,
+          "candidateHID" : 0,
+          "confirmedHID" : 0,
+          "foregroundHID" : 0,
+          "listeningHID" : 0,
+          "offsetSeconds" : -28800,
+          "pausedHID" : 0,
+          "records" : 0,
+          "unknownCoverageHID" : 0,
+          "unknownHID" : 0
+        },
+        {
+          "backgroundHID" : 18,
+          "boundarySamples" : false,
+          "candidateHID" : 0,
+          "confirmedHID" : 18,
+          "foregroundHID" : 0,
+          "listeningHID" : 0,
+          "offsetSeconds" : 28800,
+          "pausedHID" : 0,
+          "records" : 31680,
+          "unknownCoverageHID" : 18,
+          "unknownHID" : 0
+        }
+      ]
+    },
+    {
+      "attPackets" : 316,
+      "hid" : {
+        "candidates" : 0,
+        "confirmed" : 0
+      },
+      "memberAlias" : 2,
+      "protocolEvidence" : {
+        "acl" : {
+          "complete" : 621,
+          "continuations" : 0,
+          "discarded" : 0,
+          "fragmentStarts" : 0,
+          "limitDrops" : 0,
+          "malformed" : 0,
+          "pending" : 0,
+          "reassembled" : 0
+        },
+        "channelCount" : 0,
+        "hidSamples" : [
+
+        ],
+        "omittedHIDSamples" : 0,
+        "patternCount" : 0,
+        "sourceCount" : 0
+      },
+      "records" : 3805,
+      "sessionChecks" : [
+        {
+          "backgroundHID" : 0,
+          "boundarySamples" : false,
+          "candidateHID" : 0,
+          "confirmedHID" : 0,
+          "foregroundHID" : 0,
+          "listeningHID" : 0,
+          "offsetSeconds" : 0,
+          "pausedHID" : 0,
+          "records" : 0,
+          "unknownCoverageHID" : 0,
+          "unknownHID" : 0
+        },
+        {
+          "backgroundHID" : 0,
+          "boundarySamples" : false,
+          "candidateHID" : 0,
+          "confirmedHID" : 0,
+          "foregroundHID" : 0,
+          "listeningHID" : 0,
+          "offsetSeconds" : -28800,
+          "pausedHID" : 0,
+          "records" : 0,
+          "unknownCoverageHID" : 0,
+          "unknownHID" : 0
+        },
+        {
+          "backgroundHID" : 0,
+          "boundarySamples" : false,
+          "candidateHID" : 0,
+          "confirmedHID" : 0,
+          "foregroundHID" : 0,
+          "listeningHID" : 0,
+          "offsetSeconds" : 28800,
+          "pausedHID" : 0,
+          "records" : 2220,
+          "unknownCoverageHID" : 0,
+          "unknownHID" : 0
+        }
+      ]
+    }
+  ],
+  "directATTCountsExpected" : true,
+  "expectedHIDCounts" : true,
+  "expectedReassembly" : true,
+  "implementation" : "actual B49 Swift core and C archive reader",
+  "legacyListeningCoverageUnknown" : true,
+  "rawOriginalsIncluded" : false,
+  "sharedMemberMetadataEqual" : true
+}

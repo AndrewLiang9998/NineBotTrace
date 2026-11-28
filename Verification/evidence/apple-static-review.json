@@ -1,0 +1,90 @@
+{
+  "review": "static-only Apple build gate and source membership",
+  "appleSDKBuildExecuted": false,
+  "simulatorTestsExecuted": false,
+  "sourceMembership": {
+    "NineBotTraceLiveActivity": {
+      "count": 2,
+      "sources": [
+        "LiveActivity/CaptureActivityAttributes.swift",
+        "LiveActivity/CaptureActivityWidget.swift"
+      ]
+    },
+    "NineBotTraceUITests": {
+      "count": 1,
+      "sources": [
+        "UITests/GuidedFlowTests.swift"
+      ]
+    },
+    "NineBotTrace": {
+      "count": 19,
+      "sources": [
+        "Core/WizardMetadataBudget.swift",
+        "LiveActivity/CaptureActivityAttributes.swift",
+        "App/CaptureLiveActivityCoordinator.swift",
+        "App/UnifiedCaptureEngine.swift",
+        "App/UnifiedCaptureView.swift",
+        "App/AdvancedDiagnostics.swift",
+        "Core/WizardEvidence.swift",
+        "App/UploadCredentialSetupView.swift",
+        "Core/CaptureSession.swift",
+        "Core/LocalCaptureStore.swift",
+        "App/CaptureController.swift",
+        "App/CaptureGuide.swift",
+        "Core/TraceCore.swift",
+        "Core/PacketLogger.swift",
+        "App/TraceController.swift",
+        "App/GitHubUploader.swift",
+        "App/NineBotTraceApp.swift",
+        "Core/ArchiveImport.swift",
+        "ArchiveReader/ArchiveReader.c"
+      ]
+    }
+  },
+  "appSourcesMatchFiles": true,
+  "appHasNoExtensionDependencyOrEmbedPhase": true,
+  "sharedUITestScheme": true,
+  "bundleVersion": "0.9.21",
+  "bundleBuild": "49",
+  "minimumIOS": "17.0",
+  "scriptChecks": [
+    {
+      "argv": [
+        "bash",
+        "-n",
+        "Tools/verify_macos_release.sh"
+      ],
+      "exitCode": 0,
+      "output": ""
+    },
+    {
+      "argv": [
+        "bash",
+        "Tools/verify_macos_release.sh",
+        "--help"
+      ],
+      "exitCode": 0,
+      "output": "Usage: bash Tools/verify_macos_release.sh [new-output-directory]\n\nRun from any directory. DEVELOPER_DIR may select a full Xcode installation.\nRequires macOS, Python 3.12+, iPhoneOS/iOS Simulator 27 SDKs, and an available\niPhone simulator whose iOS 27 runtime minor version matches the simulator SDK.\nNo Apple account, provisioning profile, or signing certificate is required.\n"
+    },
+    {
+      "argv": [
+        "bash",
+        "Tools/verify_macos_release.sh"
+      ],
+      "exitCode": 2,
+      "output": "Apple verification requires macOS with full Xcode; no Apple build was run.\n"
+    }
+  ],
+  "embeddedPythonSyntaxBlocks": 5,
+  "scriptSHA256": "25cad6e3c31e7376f913868478ecd412af68c3b29f29acc69a09973d928ef209",
+  "primaryDocs": [
+    "https://developer.apple.com/documentation/gamecontroller/gcphysicalinputprofile.md",
+    "https://developer.apple.com/documentation/gamecontroller/gcphysicalinputprofile/mappedelementalias(forphysicalinputname:).md",
+    "https://developer.apple.com/documentation/gamecontroller/gckeycode.md",
+    "https://developer.apple.com/documentation/gamecontroller/gckeyboardinput/keychangedhandler.md",
+    "https://developer.apple.com/documentation/swiftui/keyequivalent.md",
+    "https://developer.apple.com/documentation/swiftui/view/onkeypress(keys:phases:action:).md",
+    "https://developer.apple.com/documentation/swift/mainactor/assumeisolated(_:file:line:).md"
+  ],
+  "finding": "No confirmed source membership, symbol spelling, or availability defect found in reviewed paths. Apple SDK typechecking/linking and actual simulator execution remain unverified."
+}

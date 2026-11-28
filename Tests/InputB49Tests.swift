@@ -2,6 +2,38 @@ import Foundation
 import XCTest
 @testable import TraceCore
 
+private final class InputDeliveryProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var queued = 0, maximumQueued = 0, scheduled = 0, received = 0, dropped = 0
+    private var elapsedValues = Set<Double>()
+    func scheduledDelivery() {
+        lock.lock(); defer { lock.unlock() }
+        queued += 1; scheduled += 1; maximumQueued = max(maximumQueued, queued)
+    }
+    func deliveryStarted() { lock.lock(); queued -= 1; lock.unlock() }
+    func receive(_ batch: WizardInputDeliveryBuffer.Batch) {
+        lock.lock(); defer { lock.unlock() }
+        received += batch.receipts.count; dropped += batch.dropped
+        elapsedValues.formUnion(batch.receipts.map(\.elapsed))
+    }
+    func snapshot() -> (queued: Int, maximumQueued: Int, scheduled: Int, received: Int, dropped: Int, distinct: Int) {
+        lock.lock(); defer { lock.unlock() }
+        return (queued, maximumQueued, scheduled, received, dropped, elapsedValues.count)
+    }
+}
+
+@MainActor
+private final class ObservationDeliveryFixture {
+    var sessionID = UUID(), operationID = UUID()
+    private(set) var stats = WizardBLEBroadcastStats()
+    var token: WizardObservationCallbackToken { .init(sessionID: sessionID, operationID: operationID) }
+    func receive(_ token: WizardObservationCallbackToken, rssi: Int) {
+        guard token.matches(sessionID: sessionID, operationID: operationID) else { return }
+        stats.record(rssi: rssi, connectable: true, hasLocalName: false, hasManufacturerData: false,
+                     hasServiceUUIDs: false, hasServiceData: false)
+    }
+}
+
 final class InputB49Tests: XCTestCase {
     func testFocusedSystemRepeatIsPreservedWithoutInventingExtraPresses() throws {
         var evidence = WizardOperationEvidence()
@@ -238,6 +270,98 @@ final class InputB49Tests: XCTestCase {
         XCTAssertEqual(buffer.drain().dropped, 0)
         buffer.disable(1)
         XCTAssertFalse(buffer.offer(.init(elapsed: 500, channel: .gameController, sourceID: 1, element: "button.x", phase: .up, value: 0)))
+    }
+
+    func testQueuedDeliverySurvivesSynchronousStopDrainAndResumeWithoutDuplicateWakeup() {
+        let buffer = WizardInputDeliveryBuffer()
+        buffer.enable(1)
+        let beforePause = WizardInputDeliveryBuffer.Receipt(elapsed: 1, channel: .gameController,
+            sourceID: 1, element: "button.x", phase: .down, value: 1)
+        XCTAssertTrue(buffer.offer(beforePause))
+        XCTAssertTrue(buffer.requestDelivery())
+        buffer.pauseAll()
+        XCTAssertEqual(buffer.drain().receipts.count, 1) // stop drains synchronously
+        XCTAssertFalse(buffer.offer(beforePause))
+        buffer.enable(2) // foreground resumes before the old queued wakeup runs
+        XCTAssertTrue(buffer.offer(.init(elapsed: 2, channel: .gameController, sourceID: 2,
+                                         element: "button.x", phase: .up, value: 0)))
+        XCTAssertFalse(buffer.requestDelivery()) // reuse that already queued consumer
+        let resumed = buffer.drain(completingScheduledDelivery: true)
+        XCTAssertEqual(resumed.receipts.map(\.sourceID), [2])
+        XCTAssertFalse(buffer.requestDelivery()) // an empty inbox needs no wakeup
+        XCTAssertTrue(buffer.offer(.init(elapsed: 3, channel: .gameController, sourceID: 2,
+                                         element: "button.x", phase: .down, value: 1)))
+        XCTAssertTrue(buffer.requestDelivery()) // a receipt after the take is never stranded
+        XCTAssertEqual(buffer.drain(completingScheduledDelivery: true).receipts.map(\.elapsed), [3])
+    }
+
+    func testConcurrentBurstQueuesOneConsumerAndStillReportsOverflow() {
+        let buffer = WizardInputDeliveryBuffer(), probe = InputDeliveryProbe()
+        buffer.enable(1)
+        DispatchQueue.concurrentPerform(iterations: 5000) { index in
+            if buffer.offer(.init(elapsed: Double(index) / 10, channel: .gameController,
+                                  sourceID: 1, element: "button.x", phase: .down, value: 1)),
+               buffer.requestDelivery() { probe.scheduledDelivery() }
+        }
+        XCTAssertEqual(probe.snapshot().scheduled, 1)
+        probe.deliveryStarted()
+        probe.receive(buffer.drain(completingScheduledDelivery: true))
+        let state = probe.snapshot()
+        XCTAssertEqual(state.maximumQueued, 1)
+        XCTAssertEqual(state.received, 4096)
+        XCTAssertEqual(state.dropped, 904)
+        XCTAssertFalse(buffer.requestDelivery())
+    }
+
+    func testConcurrentProducersAndConsumerDoNotLoseWakeups() {
+        let buffer = WizardInputDeliveryBuffer(), probe = InputDeliveryProbe()
+        let consumer = DispatchQueue(label: "ninebottrace.test.input.consumer"), deliveries = DispatchGroup()
+        buffer.enable(1); buffer.enable(2)
+        DispatchQueue.concurrentPerform(iterations: 4000) { index in
+            guard buffer.offer(.init(elapsed: Double(index) / 10, channel: .gameController,
+                    sourceID: index % 2 + 1, element: "button.x", phase: .down, value: 1)),
+                  buffer.requestDelivery() else { return }
+            probe.scheduledDelivery(); deliveries.enter()
+            consumer.async {
+                probe.deliveryStarted()
+                probe.receive(buffer.drain(completingScheduledDelivery: true))
+                deliveries.leave()
+            }
+        }
+        XCTAssertEqual(deliveries.wait(timeout: .now() + 10), .success)
+        let state = probe.snapshot()
+        XCTAssertEqual(state.maximumQueued, 1)
+        XCTAssertEqual(state.queued, 0)
+        XCTAssertGreaterThan(state.scheduled, 0)
+        XCTAssertEqual(state.received, 4000)
+        XCTAssertEqual(state.distinct, 4000)
+        XCTAssertEqual(state.dropped, 0)
+        XCTAssertTrue(buffer.drain().receipts.isEmpty)
+    }
+
+    @MainActor
+    func testQueuedBLEAggregateCannotCrossCancelledOperationOrSession() async {
+        let owner = ObservationDeliveryFixture(), cancelledToken = owner.token
+        let cancelledDelivery = Task { @MainActor in owner.receive(cancelledToken, rssi: -100) }
+        owner.operationID = UUID() // cancellation replaces the operation before delivery
+        await cancelledDelivery.value
+        XCTAssertEqual(owner.stats.totalCallbacks, 0)
+
+        let currentToken = owner.token
+        let validDelivery = Task { @MainActor in owner.receive(currentToken, rssi: -60) }
+        await validDelivery.value
+        XCTAssertEqual(owner.stats.totalCallbacks, 1)
+        XCTAssertEqual(owner.stats.rssiMin, -60)
+
+        let previousSessionToken = owner.token
+        let previousSessionDelivery = Task { @MainActor in owner.receive(previousSessionToken, rssi: -120) }
+        owner.sessionID = UUID() // even a reused operation number cannot cross sessions
+        await previousSessionDelivery.value
+        XCTAssertEqual(owner.stats.totalCallbacks, 1)
+        XCTAssertEqual(owner.stats.rssiMin, -60)
+        owner.receive(owner.token, rssi: -50)
+        XCTAssertEqual(owner.stats.totalCallbacks, 2)
+        XCTAssertEqual(owner.stats.rssiMax, -50)
     }
 
     func testCheckpointCopyLeavesLiveListenerOpenAndRelaunchGapUnknown() throws {
