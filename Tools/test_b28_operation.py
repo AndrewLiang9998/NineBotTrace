@@ -35,7 +35,7 @@ class OperationB28Tests(unittest.TestCase):
         self.assertIn('WizardMetadataBudget.report(for: self)', (ROOT/'Core/WizardEvidence.swift').read_text())
         self.assertIn('operationEvidence:draft.operationEvidence', (ROOT/'Core/WizardMetadataBudget.swift').read_text())
         self.assertIn('bluetooth-central',(ROOT/'App/Info.plist').read_text())
-        self.assertNotIn('MPRemoteCommandCenter',app)
+        self.assertNotIn('MPRemoteCommandCenter',(ROOT/'App/UnifiedCaptureEngine.swift').read_text(encoding='utf-8'))
     def test_cancelled_scanner_is_drained_before_restart(self):
         app=app_source()
         self.assertIn('await oldTask.value',app)

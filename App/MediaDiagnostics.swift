@@ -20,6 +20,8 @@ final class B50MediaProbe {
     private var notifications: [NSObjectProtocol] = []
     private var player: AVAudioPlayer?
     private var deadline: Timer?
+    private var deadlineAt: Double?
+    private var expectsPlayback = false
     private var targets: [(MPRemoteCommand, Any, Bool)] = []
     private var testID: UUID?
     private var lease: B50CommandLease?
@@ -127,6 +129,7 @@ final class B50MediaProbe {
         let audio=AVAudioSession.sharedInstance()
         guard !audio.isOtherAudioPlaying else { note(.testBlocked);return }
         let id=UUID(), time=clock, ticket=B50CommandLease();testID=id;lease=ticket
+        let expires=time()+60;deadlineAt=expires
         oldCategory=audio.category;oldMode=audio.mode;oldOptions=audio.categoryOptions
         oldInfo=MPNowPlayingInfoCenter.default().nowPlayingInfo
         do {
@@ -138,8 +141,8 @@ final class B50MediaProbe {
             for (command,kind) in pairs {
                 let enabled=command.isEnabled;command.isEnabled=true
                 let handler=command.addTarget { [weak self] _ in
-                    guard ticket.isOpen() else { return .commandFailed }
                     let timestamp=time()
+                    guard ticket.isOpen(), timestamp < expires else { return .commandFailed }
                     DispatchQueue.main.async { [weak self] in
                         guard let self,self.testID == id,ticket.isOpen() else { return }
                         self.receive(kind,at:timestamp)
@@ -149,16 +152,19 @@ final class B50MediaProbe {
                 targets.append((command,handler,enabled))
             }
             guard player?.play() == true else { throw NSError(domain:"B50MediaProbe",code:1) }
-            note(.testStarted);publishPlayback()
-            deadline=Timer.scheduledTimer(withTimeInterval:60,repeats:false) { [weak self] _ in
+            expectsPlayback=true;note(.testStarted);publishPlayback()
+            let timer=Timer(timeInterval:0.25,repeats:true) { [weak self] _ in
                 DispatchQueue.main.async { [weak self] in
-                    guard let self,self.testID == id else { return };self.endTest()
+                    guard let self,self.testID == id else { return }
+                    if self.clock() >= expires || UIApplication.shared.applicationState != .active || (self.expectsPlayback && self.player?.isPlaying != true) { self.endTest() }
                 }
             }
+            deadline=timer;RunLoop.main.add(timer,forMode:.common)
         } catch { note(.testFailed);endTest() }
     }
     private func receive(_ kind:B50MediaKind,at timestamp:Double) {
-        guard testActive,UIApplication.shared.applicationState == .active,let player else { return }
+        guard testActive,UIApplication.shared.applicationState == .active,let player,let deadlineAt else { return }
+        guard timestamp < deadlineAt, clock() < deadlineAt else { endTest();return }
         emit(kind,timestamp,nil,nil,nil)
         do {
             switch kind {
@@ -173,12 +179,12 @@ final class B50MediaProbe {
             case .stop: endTest();return
             default: return
             }
-            publishPlayback()
+            expectsPlayback=self.player?.isPlaying == true;publishPlayback()
         } catch { note(.testFailed);endTest() }
     }
     func endTest() {
         guard testID != nil else { return }
-        lease?.close();lease=nil;testID=nil
+        lease?.close();lease=nil;testID=nil;deadlineAt=nil;expectsPlayback=false
         deadline?.invalidate();deadline=nil;player?.stop();player=nil
         for (command,handler,enabled) in targets { command.removeTarget(handler);command.isEnabled=enabled }
         targets.removeAll()

@@ -88,8 +88,10 @@ class B49ParserTests(unittest.TestCase):
         observer.observe(2,acl(1,bytes.fromhex('0609040041004200')))
         self.assertEqual(observer.observe(3,sample),'confirmed')
         setup(observer,0x17)
-        self.assertEqual(observer.observe(3,sample),'candidate')
-        self.assertEqual([x['channelAlias'] for x in observer.evidence['hidSamples']],[1,2])
+        # Known AVCTP is not an unknown HID candidate even if bytes resemble HID.
+        self.assertIsNone(observer.observe(3,sample))
+        self.assertEqual([x['channelAlias'] for x in observer.evidence['hidSamples']],[1])
+        self.assertEqual(observer.media_wire['counts']['in.other'],1)
 
     def test_rotated_file_does_not_inherit_channel_identity(self):
         previous=align.ClassicHIDObserver();setup(previous)

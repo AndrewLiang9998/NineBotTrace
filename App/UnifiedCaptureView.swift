@@ -450,6 +450,9 @@ struct OneButtonWizardView: View {
                                 if let hid = check.classicHID {
                                     Text("离线经典 HID 输入：已确认通道 \(hid.confirmed)；未确认候选 \(hid.candidates)（全文件，非实时回调）").font(.caption2)
                                 }
+                                if let wire = check.protocolEvidence?.mediaWire {
+                                    Text("离线 AVRCP：已协商通道 \(wire.total) 条；传入按下/释放 \((wire.counts["in.passPress"] ?? 0))/\((wire.counts["in.passRelease"] ?? 0))；查询、应答不计作按键。").font(.caption2)
+                                }
                                 if let checks = check.sessionChecks {
                                     ForEach(Array(checks.enumerated()), id: \.offset) { _, c in Text(c.display).font(.caption2) }
                                     Text("以上是未确认的时钟假设，不证明日志完整或设备归属。").font(.caption2)
@@ -460,6 +463,9 @@ struct OneButtonWizardView: View {
                                         Text("离线 PKLG：\(hid.members.count) 份已解析，\(hid.unreadable) 份不可解析；归档成员可能重复。").font(.caption2)
                                         ForEach(Array(hid.members.enumerated()), id: \.offset) { n, item in
                                             Text("成员 \(n+1)：\(item.records) 条记录，确认 HID \(item.hid.confirmed)，候选 \(item.hid.candidates)").font(.caption2)
+                                            if let wire = item.protocolEvidence?.mediaWire {
+                                                Text("AVRCP：\(wire.total) 条；传入按下/释放 \((wire.counts["in.passPress"] ?? 0))/\((wire.counts["in.passRelease"] ?? 0))；省略关联样本 \(wire.omitted)。").font(.caption2)
+                                            }
                                             if let checks = item.sessionChecks {
                                                 ForEach(Array(checks.enumerated()), id: \.offset) { _, c in Text(c.display).font(.caption2) }
                                                 Text("时钟假设须另行核验；边界附近有日志不等于连续覆盖。").font(.caption2)

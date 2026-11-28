@@ -74,8 +74,10 @@ final class ParserB49Tests: XCTestCase {
         var observer=ClassicHIDObserver();setup(&observer)
         XCTAssertEqual(observer.observe(type:3,data:acl(0x40,[0xA1,1,0x20])),1)
         setup(&observer,psm:0x17)
-        XCTAssertEqual(observer.observe(type:3,data:acl(0x40,[0xA1,1,0x20])),2)
-        XCTAssertEqual(observer.protocolEvidence.hidSamples.map(\.channelAlias),[1,2])
+        // Known AVCTP is not an unknown HID candidate even if bytes resemble HID.
+        XCTAssertEqual(observer.observe(type:3,data:acl(0x40,[0xA1,1,0x20])),0)
+        XCTAssertEqual(observer.protocolEvidence.hidSamples.map(\.channelAlias),[1])
+        XCTAssertEqual(observer.protocolEvidence.mediaWire?.counts["in.other"],1)
     }
     func testMismatchedDisconnectCannotEraseAnotherChannel() {
         var observer=ClassicHIDObserver();setup(&observer)

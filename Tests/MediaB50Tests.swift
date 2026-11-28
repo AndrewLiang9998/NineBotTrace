@@ -36,6 +36,24 @@ final class MediaB50Tests: XCTestCase {
         XCTAssertEqual(B50AVRCP.classify(vendor(2,15,0x31,[13,64])).kind,.notificationOther)
         for i in 0...255 { for j in 0...64 { _=B50AVRCP.classify(Array(repeating:UInt8(i),count:j)) } }
     }
+    func testNegotiatedMediaChannelAndReset() {
+        func le(_ n:Int)->[UInt8]{[UInt8(n&255),UInt8((n>>8)&255)]}
+        func acl(_ cid:Int,_ b:[UInt8])->[UInt8]{le(0x2040)+le(b.count+4)+le(b.count)+le(cid)+b}
+        var o=ClassicHIDObserver()
+        let press:[UInt8]=[0,0x11,0x0e,0,0x48,0x7c,0x44,0]
+        _=o.observe(type:3,data:acl(0x40,press))
+        XCTAssertEqual(o.protocolEvidence.mediaWire?.total,0)
+        _=o.observe(type:2,data:acl(1,[2,1,4,0,0x17,0,0x40,0]))
+        _=o.observe(type:3,data:acl(1,[3,1,8,0,0x41,0,0x40,0,0,0,0,0]))
+        _=o.observe(type:3,data:acl(0x40,press))
+        _=o.observe(type:3,data:acl(0x40,[0xa1,0x01]))
+        XCTAssertEqual(o.protocolEvidence.mediaWire?.counts["in.passPress"],1)
+        XCTAssertEqual(o.summary.candidates,0)
+        _=o.observe(type:0,data:[3,12,0])
+        _=o.observe(type:1,data:[14,4,1,3,12,0])
+        _=o.observe(type:3,data:acl(0x40,press))
+        XCTAssertEqual(o.protocolEvidence.mediaWire?.total,2)
+    }
     func testWireDetailsRemainBounded() {
         var w=B50WireSummary()
         for i in 1...100 { w.observe(.init(kind:.passPress,operation:68),record:i,incoming:true,positions:[.init(offsetSeconds:0,elapsedSeconds:1)]) }

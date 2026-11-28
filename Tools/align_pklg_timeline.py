@@ -638,7 +638,9 @@ def align_report_with_pklg(
     live=None;media_error=None
     raw=(report.get("operationEvidence") or {}) if isinstance(report.get("operationEvidence"),dict) else {}
     if "mediaCapture" in raw:
-        try:live=sanitize_media_capture(raw["mediaCapture"])
+        try:
+            if raw.get("simulated") is True:raise ValueError("simulated")
+            live=sanitize_media_capture(raw["mediaCapture"])
         except ValueError:media_error="invalid_media_metadata"
     media_associations=None
     if spec and spec["eligible"] and hid_alignment["alignment_valid"] and protocol and not media_error and _finite_number(clock_offset) and int(clock_offset)==clock_offset and -50400<=clock_offset<=50400:

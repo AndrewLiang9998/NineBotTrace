@@ -35,6 +35,6 @@ class B30UnifiedCircleTests(unittest.TestCase):
         for marker in ['engine.startStep1()', 'engine.startStep2(visible: visible)', 'engine.observeFocusedKey(element, phase: press.phase == .up ? .up : press.phase == .repeat ? .repeated : .down)', 'engine.retainedFilesForLocalTransfer()', 'engine.attachLocal(urls)', 'UnifiedAdvancedTools', 'engine.sceneChanged(value)']:
             self.assertIn(marker,self.view)
         self.assertIn('WizardPrimaryAction',self.view)
-        self.assertNotIn('MPRemoteCommandCenter',self.app)
+        self.assertNotIn('MPRemoteCommandCenter',(ROOT/'App/UnifiedCaptureEngine.swift').read_text(encoding='utf-8'))
         self.assertIn('guard engine.step == .done',self.view)
 if __name__=='__main__':unittest.main()

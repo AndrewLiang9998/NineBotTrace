@@ -7,7 +7,7 @@ media=(root/"App/MediaDiagnostics.swift").read_text(encoding="utf-8")
 nonmedia="\n".join(p.read_text(encoding="utf-8") for folder in ("App","Core","LiveActivity") for p in (root/folder).glob("*.swift") if p != root/"App/MediaDiagnostics.swift")
 for token in ("MPRemoteCommandCenter", ".setActive(", ".setCategory("):
     assert token not in nonmedia, "Media API outside explicit probe: "+token
-assert "isOtherAudioPlaying" in media and "numberOfLoops = 0" in media and "withTimeInterval:60" in media and "removeTarget(handler)" in media
+assert "isOtherAudioPlaying" in media and "numberOfLoops = 0" in media and "time()+60" in media and "timestamp < expires" in media and "removeTarget(handler)" in media
 for token in (".connect(", ".writeValue(", ".setNotifyValue(", ".readValue(", ".discoverServices(", "NEHotspotConfigurationManager", "NETunnelProvider", "startUpdatingLocation", "requestAlwaysAuthorization", "startWirelessControllerDiscovery", ".cancelPeripheralConnection("):
     if token in s: raise SystemExit("Forbidden active operation: "+token)
 p=plistlib.loads((root/"App/Info.plist").read_bytes())

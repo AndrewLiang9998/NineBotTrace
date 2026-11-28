@@ -629,9 +629,9 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
         inputInbox.pauseAll()
         // Deinitialization may occur outside the actor. Release resources on
         // their owning queue, without checkpointing or capturing self.
-        let timer = checkpointTimer, path = pathMonitor, radio = central, observers = controllerObservers
+        let timer = checkpointTimer, path = pathMonitor, radio = central, observers = controllerObservers, probe = mediaProbe
         DispatchQueue.main.async {
-            timer?.invalidate(); path?.cancel()
+            probe?.suspend();timer?.invalidate(); path?.cancel()
             for observer in observers { NotificationCenter.default.removeObserver(observer) }
             radio?.stopScan(); radio?.delegate = nil
             // An unexpected deinit has no proof that a later feature has not
