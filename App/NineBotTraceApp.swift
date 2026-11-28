@@ -2,77 +2,98 @@ import SwiftUI
 import UniformTypeIdentifiers
 import UIKit
 import Combine
+import Network
+import CoreBluetooth
+import NetworkExtension
+import Darwin
+import GameController
 
 @main struct NineBotTraceApp: App {
     var body:some Scene { WindowGroup { TraceHome() } }
 }
-struct TraceHome:View {
-    var body:some View {
+private struct TraceFeatureRow: View {
+    let title: String
+    let subtitle: String
+    let icon: String
+    let tint: Color
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(tint.opacity(0.16))
+                    .frame(width: 40, height: 40)
+                Image(systemName: icon)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(tint)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.headline)
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+}
+
+struct TraceHome: View {
+    var body: some View {
+        NavigationStack { OneButtonWizardView() }
+    }
+}
+
+// The main screen is the only normal collection entry. Existing specialist tools
+// remain available from its settings sheet when the unified session is idle.
+struct UnifiedAdvancedTools: View {
+    let openHistory: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
         NavigationStack {
             List {
-                Section {
-                    Text("车辆通信诊断").font(.largeTitle.bold())
-                    Text("研究独立投屏请选择 MMAX2 三步采集；原有投屏与按键测试仍可使用。").foregroundStyle(.secondary)
-                }
-                Section("选择任务") {
-                    NavigationLink { CaptureGuide() } label: {
-                        Label("MMAX2 认证、启动与保活采集",systemImage:"waveform.path.ecg")
-                    }.accessibilityIdentifier("home.capture")
-                    NavigationLink { DiagnosticPage(purpose:.projection,method:.systemWindow,guided:true) } label: {
-                        VStack(alignment:.leading,spacing:6) {
-                            Label("测试投屏",systemImage:"display").font(.title3.weight(.semibold))
-                            Text("正常在九号出行开一次投屏，观察仪表是否出画。").font(.caption).foregroundStyle(.secondary)
-                        }.padding(.vertical,12)
-                    }.accessibilityIdentifier("home.projection")
+                Section("采集记录与高级工具") {
+                    Button(action: openHistory) { Label("历史报告", systemImage: "clock.arrow.circlepath") }
+                        .accessibilityIdentifier("wizard.history")
                     NavigationLink { DiagnosticPage(purpose:.buttons,method:.systemWindow,guided:true) } label: {
-                        VStack(alignment:.leading,spacing:6) {
-                            Label("测试车上按键",systemImage:"gamecontroller").font(.title3.weight(.semibold))
-                            Text("按提示短按方向键、确认键或音乐键。").font(.caption).foregroundStyle(.secondary)
-                        }.padding(.vertical,12)
+                        TraceFeatureRow(title: "车把按键采集", subtitle: "手动标记与官方日志对照（非实时 HID）", icon: "gamecontroller", tint: .indigo)
                     }.accessibilityIdentifier("home.buttons")
+                    NavigationLink { CaptureGuide() } label: {
+                        TraceFeatureRow(
+                            title: "MMAX2 分步系统诊断",
+                            subtitle: "保存本机原件与操作时间线",
+                            icon: "waveform.path.ecg",
+                            tint: .orange
+                        )
+                    }.accessibilityIdentifier("home.capture")
+
+                    NavigationLink { DiagnosticPage(purpose:.projection,method:.systemWindow,guided:true) } label: {
+                        TraceFeatureRow(
+                            title: "测试投屏（系统日志时间线）",
+                            subtitle: "配合 Apple 蓝牙日志记录出画节点",
+                            icon: "display",
+                            tint: .teal
+                        )
+                    }.accessibilityIdentifier("home.projection")
+
+                    NavigationLink { PKLGQuickFilterView() } label: {
+                        TraceFeatureRow(title: "蓝牙日志快速筛选", subtitle: "离线查看记录长度、方向和帧统计", icon: "line.3.horizontal.decrease.circle", tint: .green)
+                    }.accessibilityIdentifier("home.pklgFilter")
+                    NavigationLink { DashboardLANProbeView() } label: {
+                        TraceFeatureRow(title: "实验性主动网络探测", subtitle: "手动确认单一端点的 TCP 连通性", icon: "network", tint: .blue)
+                    }.accessibilityIdentifier("home.lanProbe")
+
+                    NavigationLink("投屏实时观察与技术报告"){DiagnosticPage(purpose:.projection,method:.live)}
+                    NavigationLink("按键实时观察与技术报告"){DiagnosticPage(purpose:.buttons,method:.live)}
+                    NavigationLink("旧版报告管理（不采集）") { DiagnosticPage(purpose:.legacy,method:.live) }
+                    Text("高级工具仅在主采集空闲时使用；主动网络检查另需明确确认。")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                Section("安全和报告") {
-                    Text("必须停车。只使用自己的车辆，不碰启动、锁车、油门、制动或动力控制。不会主动连接车辆、写入GATT、改变Wi-Fi或抢占音乐控制。扫描仍可能增加无线负载，异常即停止。").font(.callout)
-                    Text("原有诊断只上传你确认的脱敏JSON。MMAX2 三步采集按次保留原件与时间线，仅本机保存和手动导出到 Mac。").font(.caption)
-                    DisclosureGroup("高级工具（一般不用）") {
-                        NavigationLink("投屏实时观察与技术报告"){PurposePage(purpose:.projection)}
-                        NavigationLink("按键实时观察与技术报告"){PurposePage(purpose:.buttons)}
-                    }
-                    NavigationLink("查看旧版报告（如有）") { DiagnosticPage(purpose:.legacy,method:.live) }
-                }
-            }.navigationTitle("NineBotTrace")
+            }
+            .navigationTitle("记录与工具")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() }.accessibilityIdentifier("advanced.close") } }
         }
     }
 }
-struct PurposePage:View {
-    let purpose:TracePurpose
-    var body:some View {
-        List {
-            Section("推荐选择") {
-                NavigationLink {
-                    DiagnosticPage(purpose:purpose,method:.systemWindow,guided:true)
-                } label: {
-                    VStack(alignment:.leading,spacing:6) {
-                        Label("系统蓝牙日志 · 推荐",systemImage:"doc.text.magnifyingglass").font(.headline)
-                        Text(purpose == .projection ? "要研究官方投屏开启瞬间，必须先启用系统日志，再标记时间并切换九号出行。" : "专有蓝牙按键若未交付给本App，使用系统日志对照按键时间。").font(.caption).foregroundStyle(.secondary)
-                    }.padding(.vertical,6)
-                }
-                NavigationLink {
-                    DiagnosticPage(purpose:purpose,method:.live)
-                } label: {
-                    VStack(alignment:.leading,spacing:6) {
-                        Label("实时只读观察 · 补充",systemImage:"waveform.path").font(.headline)
-                        Text(purpose == .projection ? "观察投屏已经开启后的 BLE 广播、Wi-Fi 状态，不捕获其他App数据包。" : "观察目标设备广播及本App收到的标准键盘/控制器输入，不抓其他App的专有按键。").font(.caption).foregroundStyle(.secondary)
-                    }.padding(.vertical,6)
-                }
-            }
-            Section("为什么分开？") {
-                Text("普通 iOS App 无法直接读取其他 App 的蓝牙数据流。系统日志也可能不含完整通信；没有观察到事件不等于车辆没有发送。").font(.callout)
-                Link("Apple 官方诊断说明",destination:URL(string:"https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios")!)
-            }
-        }.navigationTitle(purpose.title)
-    }
-}
+
 struct DiagnosticPage:View {
     @StateObject private var trace:TraceController
     @Environment(\.scenePhase) private var phase
@@ -124,9 +145,20 @@ struct GuidedTrace:View {
             } else {
             List {
             Section {
-                Text(projection ? "测试投屏":"测试车上按键").font(.largeTitle.bold())
-                Text(trace.systemReferenceOpen ? "2 / 3  ·  操作" : (trace.report == nil ? "1 / 3  ·  准备" : "3 / 3  ·  完成")).font(.caption.bold()).foregroundStyle(.secondary)
-                Text(trace.status).font(.callout).foregroundStyle(.secondary)
+                let currentStep = trace.systemReferenceOpen ? 2 : (trace.report == nil ? 1 : 3)
+                HStack(spacing: 8) {
+                    ForEach(GuidedStepBadge.all) { stepItem in
+                        HStack(spacing: 4) {
+                            Text("\(stepItem.id)").font(.caption2.bold())
+                            Text(stepItem.name).font(.caption.weight(.semibold))
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(currentStep == stepItem.id ? Color.accentColor : Color.secondary.opacity(0.14))
+                        .foregroundStyle(currentStep == stepItem.id ? .white : .secondary)
+                        .clipShape(Capsule())
+                    }
+                }
+                Text(trace.status).font(.footnote).foregroundStyle(.secondary)
                 if trace.saveFailed {
                     Text("报告还没保存好，请先重新保存。").foregroundStyle(.orange)
                     Button(trace.report==nil ? "重新读取":"重新保存"){trace.retrySave()}.buttonStyle(.borderedProminent)
@@ -166,9 +198,9 @@ struct GuidedTrace:View {
         } message:{Text("只有已经独立确认设备身份时才可加入详细脱敏元数据。时序吻合不能证明身份；不确定请取消。")}
     }
     @ViewBuilder private var preparation:some View {
-        Section("1 · 准备一下") {
-            Text(projection ? "停车，正常连好九号车辆蓝牙，但先不要开启导航投屏。":"停车，正常连接车辆，保持显示和音乐功能处于你平常使用的状态。")
-            Text("第一次测试需先启用 Apple 蓝牙日志；开发者模式不能替代这个设置。")
+        Section("第 1 步 · 准备") {
+            Text(projection ? "停车并连好车辆蓝牙，先不要开导航投屏。" : "停车并保持车辆蓝牙正常连接。")
+                .font(.subheadline)
             setupHelp
             Button {
                 ready.toggle()
@@ -310,7 +342,8 @@ struct GuidedTrace:View {
                 Button(trace.currentUploaded ? "已发送（可重新发送）":"发送脱敏报告"){upload=true}
                     .buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier("guided.send").disabled(trace.importing || trace.saveFailed || trace.exportURL==nil)
                 Text("支持手机流量或普通 Wi-Fi。若车机 Wi-Fi 无法联网，停车结束测试后可暂时断开该热点，再点发送。不会丢失本机报告。").font(.caption).foregroundStyle(.secondary)
-                if let url=trace.exportURL {ShareLink(item:url){Label("另存报告",systemImage:"square.and.arrow.up")}}
+                if let txtURL=trace.exportTextURL {ShareLink(item:txtURL){Label("分享报告（支持微信 · .txt）",systemImage:"square.and.arrow.up")}}
+                    if let url=trace.exportURL {ShareLink(item:url){Label("另存 JSON 报告",systemImage:"doc.badge.arrow.up")}}
                 Button("重新测试"){confirmation = .restart;showingConfirmation=true}.disabled(trace.importing || trace.saveFailed)
             }
         }
@@ -362,14 +395,14 @@ struct TraceView:View {
         }
         if projection {
             return ["停车，正常在九号出行开启导航投屏并连好Wi-Fi。此方式仅观察已开启后的状态，切到其他App即停止。",
-                    "可选授权Wi-Fi读取，发现并选择自己的车辆。找不到广播也可继续，仅记录系统网络状态。",
+                    "发现并选择自己的车辆。找不到广播也可继续，仅记录系统网络状态。",
                     "开始观察，静止10秒。根据仪表真实表现标记已出画/未出画；不要切到官方App测试启动。停留30秒左右后停止并保存。",
-                    "导出或上传JSON。如果需要开启投屏瞬间的证据，返回上一页使用系统蓝牙日志。"]
+                    "导出或上传JSON。如果需要开启投屏瞬间的证据，返回记录与工具，选择系统日志时间线。"]
         }
         return ["停车，保持原车正常连接。发现并选择自己的车辆，可选启用已确认属于车辆的唯一标准控制器。",
                 "开始观察，先静止5—10秒。点一个按键标记，然后5秒内只短按一次原车对应的显示/媒体按钮。",
                 "每隔至少5秒重复同一键3次，再测下一键。标准键只统计按下，不重复计数长按自动重复。未观察到标准键不代表车辆没有发信号。",
-                "停止并保存，预览JSON。如果标准键与广播没有变化，返回上一页用系统日志补充专有蓝牙事件。"]
+                "停止并保存，预览JSON。如果标准键与广播没有变化，返回记录与工具，选择系统日志时间线。"]
     }
     var body:some View {
         List {
@@ -463,7 +496,11 @@ struct TraceView:View {
     @ViewBuilder private var liveSection:some View {
         if !trace.recording {
             Section("选择车辆与开始") {
-                Button("授权 Wi-Fi 身份读取（可选）"){trace.authorizeWiFi()}.disabled(!parked || trace.discovering)
+                if WiFiIdentityCapability.enabled {
+                    Button("授权 Wi-Fi 身份读取（可选）"){trace.authorizeWiFi()}.disabled(!parked || trace.discovering)
+                } else {
+                    Text("个人自签版仅观察网络路径，Wi-Fi 名称不可读；无需额外授权位置。").font(.caption).foregroundStyle(.secondary)
+                }
                 Button(trace.discovering ? "停止发现":"发现附近及部分已连接设备"){
                     if trace.discovering{trace.stopDiscovery()}else{trace.discover()}
                 }.disabled(!parked)
@@ -562,7 +599,8 @@ struct TraceView:View {
             if report.events.compactMap(\.advertisement).isEmpty && !system {Text("没有观察到目标广播。").font(.caption)}
             if !projection && !system && !report.events.contains(where:{$0.key != nil}) {Text("没有观察到标准按键，不等于车辆没有发送信号。").font(.caption)}
             ForEach(Array(report.windows.enumerated()),id:\.offset){_,w in windowRow(w,hasATT:report.hci != nil)}
-            if let url=trace.exportURL {ShareLink(item:url){Label("导出脱敏JSON",systemImage:"square.and.arrow.up")}}
+            if let txtURL=trace.exportTextURL {ShareLink(item:txtURL){Label("分享脱敏报告（支持微信 · .txt）",systemImage:"square.and.arrow.up")}}
+                    if let url=trace.exportURL {ShareLink(item:url){Label("导出脱敏JSON",systemImage:"doc.badge.arrow.up")}}
             Button("预览并上传私有GitHub"){uploadSheet=true}.disabled(trace.importing || trace.discovering || trace.saveFailed)
             Text("GitHub：仅NineBotTrace私有仓库。自动使用本机钥匙串上传凭据，需互联网；车机热点无互联网时，结束诊断后再正常联网上传。").font(.caption).foregroundStyle(.secondary)
             Button("删除此入口本机报告",role:.destructive){eraseConfirm=true}.disabled(trace.importing)
@@ -585,7 +623,7 @@ struct UploadView:View {
                     Text(report.effectivePurpose.title+" · "+report.source.title).font(.subheadline)
                     Text("仅发送下方脱敏报告。上传前再次验证仓库ID及私有状态。不同诊断和修订采用独立路径，不覆盖之前报告。不会上传原始日志或设备名称。GitHub提交会保留历史。").font(.caption)
                     Link("创建仅此仓库 Contents 读写的细粒度令牌",destination:URL(string:"https://github.com/settings/personal-access-tokens/new")!)
-                    Text("自动使用已保存的本机钥匙串凭据。首次可在原始日志上传页导入配置；若凭据失效，可在下方临时替换。").font(.caption)
+                    Text("自动使用已保存的本机钥匙串凭据。可在专业采集页的「可选：设置脱敏摘要上传」导入配置；若凭据失效，可在下方临时替换。").font(.caption)
                     SecureField("github_pat_…（临时替换）",text:$token).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(busy).accessibilityIdentifier("upload.token")
                     Button {agreed.toggle()} label:{
                         Label(agreed ? "已同意发送这份脱敏报告":"确认同意发送这份脱敏报告",systemImage:agreed ? "checkmark.circle.fill":"circle")
@@ -628,3 +666,16 @@ struct UploadView:View {
         }
     }
 }
+
+
+
+private struct GuidedStepBadge: Identifiable {
+    let id: Int
+    let name: String
+    static let all: [GuidedStepBadge] = [
+        .init(id: 1, name: "准备"),
+        .init(id: 2, name: "操作"),
+        .init(id: 3, name: "完成")
+    ]
+}
+

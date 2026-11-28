@@ -55,7 +55,7 @@ struct CaptureContext:Codable,Equatable {
     var system=""
     var officialAppVersion="未填写"
 }
-struct RawCaptureReceipt:Codable,Equatable {
+struct RawCaptureReceipt:Codable,Equatable,Sendable {
     let filename:String
     let bytes:Int64
     let sha256:String
@@ -82,46 +82,106 @@ struct CaptureSession:Codable,Identifiable,Equatable {
         rawFiles=[];ended=false;clockValid=true;revision=UUID()
         classification="LOCAL_ONLY_RAW_CAPTURE; manual observations are not protocol verification"
     }
+    // Validate only local metadata; the checks do not interpret log contents or
+    // certify vehicle ownership, communication coverage, or protocol results.
+    static let maximumReceipts = 100
+    static func validWall(_ value: Double) -> Bool {
+        value.isFinite && (-62_135_596_800...253_402_300_799).contains(value)
+    }
+    // Historical local metadata must follow the same manual action graph as the UI.
+    // Clock-invalid terminal events deliberately keep their prior elapsed time.
+    private var validActionSequence: Bool {
+        guard var previous = marks.first else { return false }
+        for mark in marks.dropFirst() {
+            let seconds = Double(mark.elapsedMs) / 1000
+            switch mark.action {
+            case .timedOut:
+                guard seconds == kind.limit, mark.unixSeconds == startedUnix + kind.limit else { return false }
+            case .clockChanged:
+                guard mark.elapsedMs == previous.elapsedMs else { return false }
+            case .interrupted:
+                guard seconds < kind.limit else { return false }
+            default:
+                guard Self.allowedAfter(kind: kind, previous: previous, elapsedMs: mark.elapsedMs).contains(mark.action) else { return false }
+            }
+            if mark.action != .clockChanged {
+                // Millisecond truncation in record() adds at most one millisecond.
+                guard abs((mark.unixSeconds - startedUnix) - seconds) <= 3.002 else { return false }
+            }
+            previous = mark
+        }
+        return true
+    }
+    var validLocalRecord: Bool {
+        guard schemaVersion == 1, Self.validWall(startedUnix), startedUptime.isFinite, startedUptime >= 0,
+              let first = marks.first, let last = marks.last,
+              first.action == .baseline, first.elapsedMs == 0, first.unixSeconds == startedUnix,
+              marks.count < 100, rawFiles.count <= Self.maximumReceipts,
+              Set(rawFiles.map { $0.filename.lowercased() }).count == rawFiles.count,
+              rawFiles.allSatisfy({ WizardLocalFiles.isOriginalName($0.filename) && WizardLocalFiles.isSHA256($0.sha256) && $0.bytes > 0 && $0.bytes <= 2 * 1024 * 1024 * 1024 }) else { return false }
+        guard marks.allSatisfy({ Self.validWall($0.unixSeconds) && (0...Int(kind.limit * 1000)).contains($0.elapsedMs) }),
+              zip(marks, marks.dropFirst()).allSatisfy({ $0.0.elapsedMs <= $0.1.elapsedMs }) else { return false }
+        let terminal: Set<CaptureAction> = [.completed, .interrupted, .timedOut, .clockChanged]
+        guard ended == terminal.contains(last.action),
+              !marks.dropLast().contains(where: { terminal.contains($0.action) }),
+              !marks.dropFirst().contains(where: { $0.action == .baseline }),
+              clockValid == (last.action != .clockChanged) else { return false }
+        return validActionSequence
+    }
     func elapsed(wall:Double,uptime:Double)->Double? {
         let delta=uptime-startedUptime
-        guard wall.isFinite,uptime.isFinite,delta>=0,abs((wall-startedUnix)-delta)<=3 else{return nil}
+        guard Self.validWall(startedUnix),Self.validWall(wall),uptime.isFinite,delta.isFinite,delta>=0,abs((wall-startedUnix)-delta)<=3 else{return nil}
         return delta
     }
     func allowed(at seconds:Double)->[CaptureAction] {
-        guard !ended,seconds>=0,seconds<kind.limit else{return []}
-        let last=marks.last!.action
-        if last == .baseline {
-            if kind == .authentication && seconds<10 {return [.alreadyConnected]}
-            guard seconds>=10 else{return []}
+        guard !ended,seconds.isFinite,seconds>=0,seconds<kind.limit,let lastMark=marks.last else{return []}
+        return Self.allowedAfter(kind: kind, previous: lastMark, elapsedMs: Int(seconds * 1000))
+    }
+    private static func allowedAfter(kind: CaptureKind, previous: CaptureMark, elapsedMs: Int) -> [CaptureAction] {
+        guard previous.elapsedMs >= 0, elapsedMs >= previous.elapsedMs, elapsedMs < Int(kind.limit * 1000) else { return [] }
+        if previous.action == .baseline {
+            if kind == .authentication && elapsedMs < 10_000 { return [.alreadyConnected] }
+            guard elapsedMs >= 10_000 else { return [] }
             switch kind {
-            case .authentication:return [.connectRequested,.alreadyConnected]
-            case .startup:return [.startRequested]
-            case .keepalive:return [.holdStarted]
+            case .authentication: return [.connectRequested, .alreadyConnected]
+            case .startup: return [.startRequested]
+            case .keepalive: return [.holdStarted]
             }
         }
-        switch last {
-        case .connectRequested:return [.connected,.connectionFailed]
-        case .startRequested:return [.pictureVisible,.pictureMissing]
-        case .pictureVisible:return [.stopRequested,.completed]
-        case .holdStarted:
-            return seconds-Double(marks.last!.elapsedMs)/1000>=300 ? [.holdCompleted,.pictureLost]:[.pictureLost]
-        case .holdCompleted,.pictureLost:return [.stopRequested,.completed]
-        case .stopRequested:return [.stopped,.stopFailed]
-        case .connected,.connectionFailed,.alreadyConnected,.pictureMissing,.stopped,.stopFailed:return [.completed]
-        default:return []
+        switch previous.action {
+        case .connectRequested: return [.connected, .connectionFailed]
+        case .startRequested: return [.pictureVisible, .pictureMissing]
+        case .pictureVisible: return [.stopRequested, .completed]
+        case .holdStarted: return elapsedMs - previous.elapsedMs >= 300_000 ? [.holdCompleted, .pictureLost] : [.pictureLost]
+        case .holdCompleted, .pictureLost: return [.stopRequested, .completed]
+        case .stopRequested: return [.stopped, .stopFailed]
+        case .connected, .connectionFailed, .alreadyConnected, .pictureMissing, .stopped, .stopFailed: return [.completed]
+        default: return []
         }
     }
     @discardableResult mutating func record(_ action:CaptureAction,wall:Double,uptime:Double)->Bool {
-        guard !ended else{return false}
+        guard !ended,let previous=marks.last else{return false}
         guard let seconds=elapsed(wall:wall,uptime:uptime) else {
             clockValid=false;ended=true;revision=UUID()
-            marks.append(CaptureMark(action:.clockChanged,elapsedMs:marks.last!.elapsedMs,unixSeconds:wall));return false
+            // Non-finite input cannot be serialized. Keep the previous valid
+            // timestamp with the explicit clockChanged/invalid-clock marker.
+            marks.append(CaptureMark(action:.clockChanged,elapsedMs:previous.elapsedMs,unixSeconds:Self.validWall(wall) ? wall : previous.unixSeconds));return false
         }
-        guard Int(seconds*1000)>=marks.last!.elapsedMs else{return false}
         if seconds>=kind.limit {
             revision=UUID()
-            marks.append(CaptureMark(action:.timedOut,elapsedMs:Int(kind.limit*1000),unixSeconds:startedUnix+kind.limit))
+            if Self.validWall(startedUnix + kind.limit) {
+                marks.append(CaptureMark(action:.timedOut,elapsedMs:Int(kind.limit*1000),unixSeconds:startedUnix+kind.limit))
+            } else {
+                clockValid=false
+                marks.append(CaptureMark(action:.clockChanged,elapsedMs:previous.elapsedMs,unixSeconds:previous.unixSeconds))
+            }
             ended=true;return false
+        }
+        // Convert to Int only after the duration bound. A monotonic rollback
+        // must stop rather than leave the time window active indefinitely.
+        if Int(seconds*1000)<previous.elapsedMs {
+            clockValid=false;ended=true;revision=UUID()
+            marks.append(CaptureMark(action:.clockChanged,elapsedMs:previous.elapsedMs,unixSeconds:wall));return false
         }
         guard action == .interrupted || allowed(at:seconds).contains(action) else{return false}
         revision=UUID()
@@ -131,7 +191,7 @@ struct CaptureSession:Codable,Identifiable,Equatable {
     }
     @discardableResult mutating func reconcile(wall:Double,uptime:Double)->Bool {
         guard !ended else{return false}
-        if let seconds=elapsed(wall:wall,uptime:uptime),seconds<kind.limit {return false}
+        if let seconds=elapsed(wall:wall,uptime:uptime),seconds<kind.limit,let previous=marks.last,Int(seconds*1000)>=previous.elapsedMs {return false}
         _=record(.interrupted,wall:wall,uptime:uptime);return true
     }
 }
@@ -148,7 +208,7 @@ struct CaptureUploadSummary:Codable {
 }
 extension CaptureSession {
     func uploadReport()->Report? {
-        guard ended else{return nil}
+        guard ended, validLocalRecord else{return nil}
         let summary=CaptureUploadSummary(kind:kind,
             marks:marks.map{.init(action:$0.action,elapsedMs:$0.elapsedMs)},clockValid:clockValid,
             retainedOriginalCount:rawFiles.count,retainedOriginalBytes:rawFiles.reduce(0){$0+$1.bytes},

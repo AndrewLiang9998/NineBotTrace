@@ -1,17 +1,45 @@
 name: NineBotTrace iPhone build and core tests
 on:
   push:
-    branches: [main, 'trace/**', 'codex/**']
-    paths: ['App/**','Core/**','ArchiveReader/**','Tests/**','UITests/**','Tools/**','Package.swift','NineBotTrace.xcodeproj/**','.github/workflows/**']
+    branches: [codex/b49-stability]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  verify:
-    runs-on: macos-latest
-    timeout-minutes: 20
+  desktop-compatibility:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check diagnostic core with synthetic inputs
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          python Tools/verify_scope.py
+          python -m unittest discover -s Tools -p 'test_*.py'
+  verify:
+    needs: desktop-compatibility
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Xcode SDK
+        run: |
+          set -euo pipefail
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          xcodebuild -showsdks
+          xcrun --sdk iphoneos --show-sdk-version | grep -E '^27\.'
+          xcrun --sdk iphonesimulator --show-sdk-version | grep -E '^27\.'
       - name: Test actual report and parser core
         run: |
           set -euo pipefail
@@ -29,11 +57,20 @@ jobs:
           test -f "$APP/NineBotTrace"
           /usr/bin/lipo -archs "$APP/NineBotTrace" | grep -qw arm64
           /usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$APP/Info.plist" | grep -qx iPhoneOS
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist" | grep -qx 0.9.21
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist" | grep -qx 49
+          # actool may emit compiled catalog assets and/or standalone icon PNGs.
+          if [ ! -f "$APP/Assets.car" ]; then
+            test -n "$(find "$APP" -maxdepth 1 -name 'AppIcon*.png' -print -quit)"
+          fi
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName' "$APP/Info.plist" | grep -qx AppIcon
+          # SingleSlot mode: verify no LiveActivity extension is embedded so personal free signing uses only 1 App ID slot.
+          test ! -d "$APP/PlugIns/NineBotTraceLiveActivity.appex"
           mkdir -p build/Payload
           cp -R "$APP" build/Payload/
-          (cd build && /usr/bin/zip -qry NineBotTrace-0.6.0-B12-unsigned.ipa Payload)
-          unzip -t build/NineBotTrace-0.6.0-B12-unsigned.ipa
-          shasum -a 256 build/NineBotTrace-0.6.0-B12-unsigned.ipa > build/ipa-sha256.txt
+          (cd build && /usr/bin/zip -qry NineBotTrace-0.9.21-B49-unsigned.ipa Payload)
+          unzip -t build/NineBotTrace-0.9.21-B49-unsigned.ipa
+          shasum -a 256 build/NineBotTrace-0.9.21-B49-unsigned.ipa > build/ipa-sha256.txt
       - name: Build iOS Simulator target (compile check)
         run: |
           set -euo pipefail
@@ -41,7 +78,8 @@ jobs:
       - name: Run guided flows on an iPhone Simulator
         run: |
           set -euo pipefail
-          ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; a=[x["udid"] for k,v in sorted(d.items(),reverse=True) if "iOS" in k for x in v if x["name"].startswith("iPhone") and x.get("isAvailable",True)]; print(a[0] if a else "")')
+          SDK_VERSION=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          ID=$(xcrun simctl list devices available -j | python3 Tools/select_ios27_simulator.py "$SDK_VERSION")
           test -n "$ID"
           xcrun simctl shutdown "$ID" 2>/dev/null || true
           xcrun simctl erase "$ID"
@@ -49,8 +87,8 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: NineBotTrace-0.6.0-B12-unsigned-iPhoneOS
-          path: build/NineBotTrace-0.6.0-B12-unsigned.ipa
+          name: NineBotTrace-0.9.21-B49-unsigned-iPhoneOS
+          path: build/NineBotTrace-0.9.21-B49-unsigned.ipa
           if-no-files-found: error
       - name: Upload evidence
         if: always()

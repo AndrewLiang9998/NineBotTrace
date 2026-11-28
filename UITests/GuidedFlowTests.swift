@@ -14,8 +14,12 @@ final class GuidedFlowTests:XCTestCase {
         }
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:p,object:e)],timeout:timeout),.completed,"Not enabled: \(e.debugDescription)")
     }
+    private func openTools(_ app: XCUIApplication) {
+        let tools=app.buttons["home.tools"];visible(tools,in:app);enabled(tools);tools.tap()
+    }
     private func begin(_ id:String)->XCUIApplication {
-        let app=XCUIApplication();app.launchArguments=["--ui-testing"];app.launch()
+        let app=XCUIApplication();app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString];app.launch()
+        openTools(app)
         let entry=app.descendants(matching:.any)[id].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout:15));entry.tap()
         let ready=app.buttons["guided.ready"];visible(ready,in:app)
@@ -26,8 +30,97 @@ final class GuidedFlowTests:XCTestCase {
         visible(start,in:app);enabled(start);start.tap()
         return app
     }
+    func testAdvancedDiagnosticsVisibleAndInactiveByDefault() {
+        let app=XCUIApplication();app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString];app.launch()
+        openTools(app)
+        let filter=app.descendants(matching:.any)["home.pklgFilter"].firstMatch
+        visible(filter,in:app);filter.tap()
+        let choose=app.buttons["pklg.choose"]
+        XCTAssertTrue(choose.waitForExistence(timeout:5));XCTAssertTrue(choose.isEnabled)
+        let back=app.navigationBars.buttons["记录与工具"].firstMatch
+        if back.exists { back.tap() } else { app.navigationBars.buttons.firstMatch.tap() }
+        let lan=app.descendants(matching:.any)["home.lanProbe"].firstMatch
+        visible(lan,in:app);lan.tap()
+        XCTAssertTrue(app.staticTexts["lan.status"].waitForExistence(timeout:5))
+        XCTAssertFalse(app.buttons["lan.before"].isEnabled)
+        XCTAssertFalse(app.buttons["lan.after"].isEnabled)
+    }
+    func testWizardResumeAndNoLogReport() {
+        let app=XCUIApplication();app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString];app.launch()
+        XCTAssertFalse(app.buttons["home.wizard"].exists,"No intermediate collection menu")
+        let start=app.buttons["wizard.begin"];visible(start,in:app)
+        XCTAssertTrue(start.label.contains("已停车")); enabled(start); start.tap()
+        let end=app.buttons["wizard.end"];XCTAssertTrue(end.waitForExistence(timeout:10))
+        XCTAssertTrue(app.staticTexts["wizard.operationStatus"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.staticTexts["wizard.operationStatus"].label.contains("模拟"))
+        XCTAssertFalse(app.buttons["home.tools"].isEnabled)
+        XCTAssertFalse(app.buttons["wizard.missing"].exists,"Outcome choices stay off the main page")
+        app.terminate();app.launch()
+        XCTAssertTrue(end.waitForExistence(timeout:15));end.tap()
+        let failed=app.buttons["wizard.missing"];XCTAssertTrue(failed.waitForExistence(timeout:5));failed.tap()
+        let status=app.staticTexts["wizard.logStatus"];XCTAssertTrue(status.waitForExistence(timeout:10))
+        XCTAssertTrue(status.label.contains("未导入"))
+        XCTAssertTrue(app.staticTexts["wizard.outcome"].label.contains("未出画"))
+        let primary=app.buttons["wizard.primaryExport"];visible(primary,in:app);XCTAssertTrue(primary.isEnabled)
+        XCTAssertFalse(app.buttons["wizard.import"].exists,"Single export action on main page")
+        primary.tap()
+        let export=app.buttons["wizard.export"];XCTAssertTrue(export.waitForExistence(timeout:5));XCTAssertTrue(export.isEnabled)
+        let importAndExport=app.buttons["wizard.import"];XCTAssertTrue(importAndExport.exists)
+        XCTAssertTrue(importAndExport.label.contains("导入日志并导出"))
+        app.buttons["取消"].tap()
+        XCTAssertTrue(primary.waitForExistence(timeout:5));enabled(primary)
+        // The file picker destination and real vehicle data remain device acceptance steps.
+    }
+    // Apple SDK simulator gate: three complete primary-button journeys. This mode
+    // creates no radio data, never calls the official app, and does not upload.
+    func testThreeUnifiedButtonJourneys() {
+        let app=XCUIApplication(); app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString]; app.launch()
+        for iteration in 0..<3 {
+            let start=app.buttons["wizard.begin"]; visible(start,in:app); enabled(start); start.tap()
+            let end=app.buttons["wizard.end"]; XCTAssertTrue(end.waitForExistence(timeout:15))
+            let observation = app.staticTexts["wizard.operationStatus"]
+            XCTAssertTrue(observation.waitForExistence(timeout:5))
+            XCTAssertTrue(observation.label.contains("非实机"))
+            let activity = app.staticTexts["wizard.activityStatus"]
+            visible(activity, in: app)
+            XCTAssertFalse(activity.label.contains("实时活动有效"), "Simulator fixture must not claim a real activity")
+            if iteration == 1 { app.terminate(); app.launch(); XCTAssertTrue(end.waitForExistence(timeout:15)) }
+            visible(end,in:app); enabled(end); end.tap()
+            let outcome=app.buttons[iteration == 1 ? "wizard.missing" : "wizard.visible"]
+            XCTAssertTrue(outcome.waitForExistence(timeout:8)); outcome.tap()
+            XCTAssertTrue(app.staticTexts["wizard.logStatus"].waitForExistence(timeout:15))
+            XCTAssertTrue(app.staticTexts["wizard.logStatus"].label.contains("未导入"))
+            let finalObservation=app.staticTexts["wizard.operationResult"]
+            visible(finalObservation,in:app)
+            XCTAssertTrue(finalObservation.label.contains("非实机"))
+            if iteration == 2 {
+                app.terminate(); app.launch()
+                XCTAssertTrue(app.buttons["wizard.primaryExport"].waitForExistence(timeout:15))
+                visible(finalObservation,in:app); XCTAssertTrue(finalObservation.label.contains("非实机"))
+            }
+            let export=app.buttons["wizard.primaryExport"]; visible(export,in:app); enabled(export); export.tap()
+            let cancel=app.buttons["取消"]; XCTAssertTrue(cancel.waitForExistence(timeout:8)); cancel.tap()
+            enabled(export); visible(export,in:app); export.tap()
+            let reset=app.buttons["wizard.reset"]; XCTAssertTrue(reset.waitForExistence(timeout:8)); reset.tap()
+            XCTAssertTrue(start.waitForExistence(timeout:15)); enabled(start)
+        }
+    }
+    func testHistorySheetHandoffAndCancellation() {
+        let app=XCUIApplication(); app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString]; app.launch()
+        for _ in 0..<3 {
+            openTools(app)
+            let history=app.buttons["wizard.history"]
+            XCTAssertTrue(history.waitForExistence(timeout:5)); visible(history,in:app); history.tap()
+            let bar=app.navigationBars["本机记录"]
+            XCTAssertTrue(bar.waitForExistence(timeout:8), app.debugDescription)
+            let close=bar.buttons["关闭"]
+            XCTAssertTrue(close.waitForExistence(timeout:5)); close.tap()
+            enabled(app.buttons["wizard.begin"])
+        }
+    }
     func testCaptureAuthenticationRecoveryAndLocalExport() {
-        let app=XCUIApplication();app.launchArguments=["--ui-testing"];app.launch()
+        let app=XCUIApplication();app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString];app.launch()
+        openTools(app)
         let entry=app.buttons["home.capture"]
         XCTAssertTrue(entry.waitForExistence(timeout:15));entry.tap()
         let ready=app.buttons["capture.ready"],begin=app.buttons["capture.begin"]
@@ -36,17 +129,18 @@ final class GuidedFlowTests:XCTestCase {
         let connect=app.buttons["capture.connectRequested"]
         XCTAssertTrue(connect.waitForExistence(timeout:15));visible(connect,in:app);connect.tap()
         app.terminate();app.launch()
+        openTools(app)
         XCTAssertTrue(entry.waitForExistence(timeout:15));entry.tap()
         let connected=app.buttons["capture.connected"]
         XCTAssertTrue(connected.waitForExistence(timeout:10));visible(connected,in:app);connected.tap()
         let done=app.buttons["capture.completed"];visible(done,in:app);done.tap()
         let count=app.staticTexts["capture.rawCount"];visible(count,in:app)
         XCTAssertTrue(count.label.contains("0"),"No system log has been imported")
-        let rawUpload=app.buttons["capture.rawUpload"];visible(rawUpload,in:app)
-        XCTAssertFalse(rawUpload.isEnabled,"No original logs means no raw upload")
+        let localOnly=app.staticTexts["capture.localOnly"];visible(localOnly,in:app)
         let more=app.buttons["capture.more"];visible(more,in:app);more.tap()
         XCTAssertEqual(more.value as? String,"expanded")
-        let export=app.buttons["capture.export"];visible(export,in:app);XCTAssertTrue(export.isEnabled)
+        let raw=app.buttons["capture.rawUpload"];visible(raw,in:app);XCTAssertTrue(raw.isEnabled,"A timeline-only session can be exported")
+        XCTAssertTrue(raw.label.contains("时间线")); XCTAssertFalse(app.buttons["capture.export"].exists)
         let upload=app.buttons["capture.upload"];visible(upload,in:app);upload.tap()
         let send=app.buttons["upload.send"];visible(send,in:app)
         XCTAssertFalse(send.isEnabled,"Missing token/consent must prevent an actual network upload")

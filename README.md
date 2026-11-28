@@ -1,44 +1,62 @@
-# NineBotTrace 0.6.0 / Build 12 — 个人专用版
+# NineBotTrace 0.9.21 / Build 49
 
-MMAX2 的 BLE 认证、仪表启动和保活分步采集工具。此版支持在 iPhone 上从 sysdiagnose 提取完整蓝牙日志，通过蜂窝网络或普通 Wi-Fi 直接上传到私有 AndrewLiang9998/NineBotTrace，同时保留本机原件。原有投屏与按键诊断继续可用。最低 iOS 17。
+原生 iPhone 本机诊断工具，最低 iOS 17。当前版本以用户提供的 B48 源码为基线，修复输入事件、离线蓝牙解析、查询文件保留和桌面导出中的证据缺口。使用公开系统接口，不需要 Root、越狱或额外 entitlement。
 
-## 个人上传凭据
+## 本版修复
 
-首次在完整日志上传页导入本机上传配置文件，凭据进入 iPhone 钥匙串（WhenUnlockedThisDeviceOnly，不同步），以后自动使用，无需反复粘贴。凭据不进入源码、安装包或诊断日志。配置文件只留本人设备，不提交仓库或转发；凭据失效时重新导入。UI 自动化测试显式使用 --ui-testing 禁用已保存凭据，不访问真实上传接口。
+| 部分 | B49 的行为 |
+|---|---|
+| 输入事件 | 分开记录按下与释放、公开元素、匿名来源、回调进入时间和处理时间；保留旧七类按下计数用于兼容，不据此认定车把物理键义 |
+| 控制器 | 分别观察系统已经交付的多个控制器；逐元素避开已占用回调，记录系统重映射情况；主采集和高级工具互斥 |
+| 键盘 | GCKeyboard 与聚焦视图两条路径互斥，仅允许公开非文字控制键；不记录键入文本 |
+| 监听状态 | 记录实际监听、非活动、后台、离开页面、到期及停止等区间；离线 HID 的前后台阶段与实际监听状态分开统计 |
+| 详情上限 | 最多 2,048 条新输入详情、64 个来源、128 个监听区间；明确报告遗漏计数；最后一条输入单独更新，不会卡在最早保留的事件 |
+| PKLG | 计入有效短 ATT；有界重组 ACL/L2CAP；HCI Reset、连接世代变化、CID 被其他服务复用会撤销旧 HID 通道身份 |
+| 压缩包 | 对 TAR、GZIP 和普通 ZIP 内受支持的 PKLG 流式检查；ZIP 检查 CRC、目录一致性及成员边界，单个成员分列，不将轮转日志简单相加 |
+| 离线关联 | 匿名 HID 来源、通道和模式编号，手动标记附近 ±2 秒关联；时钟偏移仍为假设，邻近事件不构成按键映射证明 |
+| 查询文件 | .nbtsdk / .json 需有有效识别字段，拒绝非法值和矛盾别名；异步保留原件并关联 SHA-256，来源明确标为未经认证 |
+| 桌面导出 | 保留手机新增字段；分别报告源文件完整性、元数据合并范围、采集退出状态，后端中断不能被显示为完整采集 |
 
-## 手机上怎么用
+## 日常使用
 
-1. 通过自己的签名方式安装 Actions 生成的 unsigned iPhoneOS IPA。
-2. 先按 [Apple Bluetooth 日志说明](https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios)准备系统日志。
-3. 首页「MMAX2 认证、启动与保活采集」，选目标，填写车型/版本，跟随操作。
-4. 每轮结束生成对应 sysdiagnose，存入「我的 iPhone」，回本轮页面「第1步：选择这次系统日志」。
-5. 点「第2步：上传这次完整日志」，App 会自动整理。第一次点「先设置上传（只需一次）」选择本人配置文件；以后无需再导入。点「上传到我的私有仓库 / 继续上传」。
-6. 显示完整上传成功后，将成功页的目录链接交给分析者。通常不再需要用 Mac 解包或转发。
+停车通电后点蓝色圆圈开始，等待冷车观察完成。先在本页使用已知标准键盘或手柄做正向对照，检查按下和释放。再测试车把；按物理键前可点相应手动标记，标记和实际输入分开计数。
 
-[完整中文采集说明](MMAX2_手机采集与Mac分析.md)
+正常使用官方 App 投屏，返回本页再次测试。结束后导入同次 Apple 系统日志，或先导出观察报告。主向导和高级工具的状态互斥，避免争用系统输入回调。高级工具中的单端点网络测试仍需手动确认，不自动发送应用业务数据。
 
-## 原始数据与传输
+前台 App 回调、离线系统日志、手动标记和仪表显示是不同来源的证据。系统可能不给普通 App 交付车把 HID 事件；增加 BLE 广播次数不会自动获得这些输入。日志确认的 HID 通道也不能单独证明车辆身份或物理键含义。
 
-- 上传原始 .pklg 的全部字节，含未知记录、收发数据、时间戳和应用层密文；没有根据解析器或操作窗口裁剪。
-- 只从 sysdiagnose 提取 regular .pklg 成员，不上传其他系统诊断文件，不按归档路径写文件。支持 USTAR、PAX path/size、GNU long name；不把符号链接作为日志。
-- 原件复制上限单文件 2 GiB；手机解包展开上限 4 GiB，单个 .pklg 上限 256 MiB，每个归档至多64份。ZIP/logarchive 可本机保留，当前不能直接提取上传；请选择 Apple 的 .tar.gz/.tar 或 .pklg。超限、损坏、不支持时明确失败并保留原件。
-- 每 512 KiB 原始字节编码成一个 .b64 文件，完整可逆，不是摘要。每块及整份原始日志均有 SHA-256；manifest 包含操作时间、时钟有效性和填写的车型/版本。编码与 API 请求封装增加流量。
-- 固定私有仓库 ID，拒绝重定向；串行请求并按 [GitHub 官方建议](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)间隔写入。限流后保留进度并等待，手动继续。
-- raw-captures/<session UUID>/<manifest SHA-256>/ 存储分块，manifest.json 最后提交。没有 manifest 表示未完成；完成前必须验证回读。
-- 重试核对已有同名文件，内容相同则跳过，不同则停止且不覆盖。写入回应丢失会读回确认。退出、切后台或网络中断可稍后重新打开本轮继续。
-- 本机原件、准备包、成功回执均保留。没有自动清理；卸载 App 会丢失本机文件。系统完整原件排除备份，建议确认上传成功后自行保管。
+## 文件与导出
 
-## 分析与验证
+同轮最多保留 16 份原件，其中查询文件最多 8 份，每份不超过 1 MiB。查询原件与日志一样采用匿名文件名，进入本机原件清单并参与导出校验。内容哈希只证明字节一致性，不认证厂商来源；速度和里程不自动换算单位。
 
-分析者取得该私有目录后：
+原件保持在本机，不自动上传。可以单独导出脱敏摘要，或经文件选择器将报告、清单及原件转存到用户选择的位置。支持直接分享报告文本及复制到剪贴板。将同次导出的文件放在单独目录后运行：
 
 ```sh
-python3 Tools/restore_raw_capture.py raw-captures/SESSION/DIGEST restored-new
-python3 Tools/analyze_raw_ble.py restored-new/bluetooth-000.pklg att-new.jsonl
+python3 Tools/verify_export_manifest.py <导出目录>
 ```
 
-还原工具先校验全部分块与整文件，再写入新目录，拒绝覆盖。分析工具保存完整固定 ATT 通道载荷，重组 ACL 分片，输出未知/缺失记录覆盖统计与重复载荷的间隔候选；结合 manifest 中 UTC 操作时间分析认证、启动、保活。输出含原始数据，同样仅限私下保管。EATT/其他通道明确计数，不冒充解析成功；应用层密文不会自动变成明文。
+退出码 0 表示当前文件与清单一致，不表示无线通信完整或云盘同步完成。专业分步历史目录使用 Tools/inspect_capture.py。损坏记录、孤立副本和部分副本不会被自动当作完整证据；不自动清理历史原件。
 
-App 不能跨进程直接截获九号出行 BLE，依赖 Apple 系统日志导出。系统可能省略载荷；原始日志内是否包含完整认证、目标车辆身份与保活含义必须根据实车证据核对。本工具不发车辆指令、不连接 GATT、不解绑、不改车辆配置。此版解决采集和传输，不宣称独立启动仪表协议已完成。
+## 时间线与资源限制
 
-Actions 执行共享 Swift Core 测试、Python 回归、iPhoneOS arm64 Release 编译、Simulator 编译及引导流程 UI 测试；构建成功后生成未签名 IPA。真实车辆、实际 iPhone 上传与系统日志覆盖度仍需实测。源码检查只检查已知主动操作入口，不证明无线零干扰。
+Tools/align_pklg_timeline.py --report diagnostic-summary.json --pklg selected.pklg 分析同次时间线。需要明确核对时钟偏移；历史样本曾出现 +28,800 秒的匹配假设，该值不是通用校准。模拟报告、过长或不一致时间线、截断日志不能产生有效整轮对齐结论。
+
+离线解析有文件、成员数、分片流数和详情条数上限。碰到上限会报告受限或遗漏，完整原件仍按本机保留状态处理。分片缺少起始片可以来自轮转边界，记作上下文不足，不误报为报文损坏。未知动态通道和加密/ZIP64/嵌套归档不自动推断为可解码输入。
+
+## 构建和验证
+
+```sh
+python3 Tools/verify_scope.py
+python3 -m unittest discover -s Tools -p 'test_*.py'
+swift test
+```
+
+Mac 使用系统 CryptoKit；Linux 使用锁定版本的 Apple Swift Crypto，运行相同的核心、原件保留和哈希测试，需 Swift 6.2 或更高。bash Tools/run_linux_core_tests.sh 现在运行完整 SwiftPM 测试，新增测试会自动纳入。
+
+Xcode 打开 NineBotTrace.xcodeproj，选择个人 Team。主包不嵌入 Live Activity 扩展，保留单个应用标识的侧载结构；页面中的实时状态条是 App 内显示。需要独立的设备签名和实机验收。车型选择只是报告信息，不代表已验证所有九号车型兼容。
+
+GitHub Actions 支持手动执行，并在本次隔离修复分支 codex/b49-stability 更新时运行。依次执行三平台 Python 检查、Apple SwiftPM、iPhoneOS 构建、模拟器构建和 UI 测试；构建产物为未签名 IPA。主分支及已有报告保留。实际执行结果见 Verification/验收报告.md。
+
+本项目不实现受保护密钥提取、车辆私有协议认证或独立 CarPlay 投屏启动。代码和离线回放通过不等于车把实机已经采集成功；实机交付状态以同版本、同一轮的报告与原件为准。
+
+官方说明：[GameController](https://developer.apple.com/documentation/gamecontroller) · [Core Bluetooth](https://developer.apple.com/documentation/corebluetooth) · [Apple 诊断日志](https://developer.apple.com/feedback-assistant/profiles-and-logs/)。

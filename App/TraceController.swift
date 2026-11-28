@@ -41,6 +41,7 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
     @Published private(set) var keyCount=0
     @Published private(set) var report:Report?
     @Published private(set) var exportURL:URL?
+    @Published private(set) var exportTextURL:URL?
     @Published private(set) var wifiStatus="尚未读取"
     @Published private(set) var links:[PacketLogger.Link]=[]
     @Published private(set) var importing=false
@@ -75,7 +76,7 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
     private var controllerButtons:[GCControllerButtonInput]=[]
     private var now:Double { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW))/1_000_000_000 }
     private var directory:URL {
-        let root=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("NineBotTrace",isDirectory:true)
+        let root=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent(CommandLine.arguments.contains("--ui-testing") ? "NineBotTrace-UITest" : "NineBotTrace",isDirectory:true)
         return purpose == .legacy ? root:root.appendingPathComponent(slot.storageComponent,isDirectory:true)
     }
     private var savedURL:URL { directory.appendingPathComponent("local-session.json") }
@@ -153,7 +154,7 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
     var canImport:Bool { method == .systemWindow && report != nil && report?.stop != .clockChanged && !busy && purpose != .legacy }
 
     func authorizeWiFi() {
-        guard purpose != .legacy, method == .live, !recording,!discovering else { return }
+        guard WiFiIdentityCapability.enabled, purpose != .legacy, method == .live, !recording,!discovering else { return }
         if location==nil { location=CLLocationManager(); location?.delegate=self }
         location?.requestWhenInUseAuthorization()
         // Location coordinates are never requested, read or stored.
@@ -234,7 +235,7 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
         target=candidates.contains(where:{$0.id==selected}) ? selected:nil
         ticket=UUID(); wallStart=Date().timeIntervalSince1970
         recorder=Recorder(start:now,selectedBLE:target != nil,purpose:purpose)
-        recording=true;report=nil;receipt=nil;exportURL=nil;links=[];archiveStatus="尚未导入系统日志"
+        recording=true;report=nil;receipt=nil;exportURL=nil;exportTextURL=nil;links=[];archiveStatus="尚未导入系统日志"
         seconds=0; count=0; advCount=0; keyCount=0
         reports=0; changes=0; pending=nil; fingerprint=nil
         sampled=false; identity=nil; path = .unavailable; wifi = .unavailable
@@ -289,6 +290,11 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
             wifiStatus="读取超时"; recordNetwork(false); nextRead=t+3
         }
         guard recording,readID==nil,t>=nextRead else { return }
+        // The default personal-signing build does not have this entitlement.
+        guard WiFiIdentityCapability.enabled else {
+            nextRead=t+2; wifi = .unavailable
+            wifiStatus="未启用 Wi-Fi 身份权限"; recordNetwork(false); return
+        }
         let read=UUID(), session=ticket
         readID=read; readStart=t; nextRead=t+2
         NEHotspotNetwork.fetchCurrent { [weak self] n in
@@ -370,7 +376,7 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
     func systemWindow() {
         guard purpose != .legacy,method == .systemWindow,!busy,!saveFailed else { return }
         stopDiscovery(); candidates=[];selected=nil;links=[];archiveStatus="尚未导入系统日志"
-        systemReferenceOpen=true;systemSeconds=0;exportURL=nil;receipt=nil
+        systemReferenceOpen=true;systemSeconds=0;exportURL=nil;exportTextURL=nil;receipt=nil
         wallStart=Date().timeIntervalSince1970;uptimeStart=now
         report=Report(schemaVersion:2,sessionID:UUID(),source:.systemWindow,durationMs:180000,
             selectedBLE:false,stop:.systemWindow,events:[Event(ms:0,kind:.marker,marker:.baseline)],purpose:purpose,buttonTrials:purpose == .buttons ? []:nil)
@@ -479,12 +485,12 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
                 if FileManager.default.fileExists(atPath:old.path) {try FileManager.default.removeItem(at:old)}
             }
         } catch { status="删除未完全成功，请重试";return }
-        report=nil;receipt=nil;exportURL=nil;links=[];wallStart=0;uptimeStart=nil;systemReferenceOpen=false
+        report=nil;receipt=nil;exportURL=nil;exportTextURL=nil;links=[];wallStart=0;uptimeStart=nil;systemReferenceOpen=false
         candidates=[];selected=nil;archiveStatus="尚未导入系统日志";status="当前诊断槽本机报告已清除"
     }
     private func persist() {
         guard let report else { return }
-        exportURL=nil;saveFailed=false
+        exportURL=nil;exportTextURL=nil;saveFailed=false
         guard UIApplication.shared.isProtectedDataAvailable else {saveFailed=true;status="手机已锁定，解锁后重新保存";return}
         do {
             try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
@@ -496,13 +502,17 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
         } catch {saveFailed=true;status="本机保存失败，请先结束测试或点击重新保存；退出前请确认保存成功。"}
     }
     private func refreshExport() {
-        exportURL=nil
+        exportURL=nil; exportTextURL=nil
         guard let report,!systemReferenceOpen else { return }
         do {
             try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+            let data = try report.json()
             let url=directory.appendingPathComponent("NineBotTrace-\(slot.storageComponent)-sanitized.json")
-            try report.json().write(to:url,options:[.atomic,.completeFileProtection])
+            try data.write(to:url,options:[.atomic,.completeFileProtection])
             exportURL=url
-        } catch {exportURL=nil;saveFailed=true;status="报告导出文件保存失败，请重新保存。"}
+            let txtURL=directory.appendingPathComponent("NineBotTrace-\(slot.storageComponent)-sanitized.txt")
+            try data.write(to:txtURL,options:[.atomic,.completeFileProtection])
+            exportTextURL=txtURL
+        } catch {exportURL=nil;exportTextURL=nil;saveFailed=true;status="报告导出文件保存失败，请重新保存。"}
     }
 }
