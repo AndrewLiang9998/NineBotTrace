@@ -1,4 +1,8 @@
-# NineBotTrace · 车把与仪表通信诊断
+<p align="center">
+  <img src="App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png" alt="NineBotTrace App 图标" width="112" height="112" />
+</p>
+
+<h1 align="center">NineBotTrace · 车把与仪表通信诊断</h1>
 
 **NoRoot v0.9.37 / Build 65 — 2026-11-28 实车验证基线**
 
