@@ -9,23 +9,46 @@ struct CaptureGuide:View {
     @State private var context=CaptureContext()
     @State private var ready=false
     @State private var importing=false
-    @State private var exporting=false
-    @State private var uploading=false
-    @State private var rawUploading=false
-    @State private var uploadSettings=false
+    @State private var rawTransferConsent=false
+    private enum ActiveSheet: Identifiable {
+        case rawTransfer([URL])
+        case uploading(Report)
+        case uploadSettings
+        var id: String {
+            switch self {
+            case .rawTransfer: return "rawTransfer"
+            case .uploading: return "uploading"
+            case .uploadSettings: return "uploadSettings"
+            }
+        }
+    }
+    @State private var activeSheet: ActiveSheet?
+    @State private var transferTask: Task<Void, Never>?
+    @State private var transferSelection: CaptureSession?
+    private var isRawTransferActive: Bool {
+        if case .rawTransfer = activeSheet { return true }
+        return false
+    }
+    private var transferBusy: Bool { transferTask != nil || isRawTransferActive }
+    @State private var exportFeedback = "" 
     @State private var showMore=false
     @State private var stopConfirm=false
     var body:some View {
         List {
             Section {
                 Text("MMAX2 三步采集").font(.title2.bold())
-                Text("① 第一次先准备系统日志和上传配置\n② 选认证、启动或保活，跟着按钮操作\n③ 选择这次系统日志，点上传")
-                Button("设置上传（只需一次）"){uploadSettings=true}.disabled(capture.running || capture.copying)
+                Text("① 第一次按 Apple 说明准备系统日志\n② 选诊断目标，跟着按钮操作\n③ 选择本机日志，查看或分享脱敏摘要")
+                Button("可选：设置脱敏摘要上传"){activeSheet = .uploadSettings}.disabled(capture.running || capture.copying || transferBusy)
                     .accessibilityIdentifier("capture.settings")
                 Link("第一次：打开 Apple 蓝牙日志设置说明",destination:URL(string:"https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios")!)
                 Text(capture.status).accessibilityIdentifier("capture.status")
+                if capture.unreadableHistoryCount > 0 {
+                    Text("有 \(capture.unreadableHistoryCount) 轮历史暂不可读，文件已保留；可继续使用有效记录。")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+                if !exportFeedback.isEmpty { Text(exportFeedback).font(.caption).accessibilityIdentifier("capture.exportStatus") }
                 if capture.failed{Button("重试保存 / 读取"){capture.retry()}}
-                Text("本页记录操作时间；真正的蓝牙日志由 Apple 系统记录。导入后可直接用手机上传完整蓝牙日志到你的私有 GitHub，本机保留原件。")
+                Text("本页记录操作时间；真正的蓝牙日志由 Apple 系统记录。原件默认保留本机；脱敏摘要可直接分享，原始文件可在明确确认后通过系统文件选择器转存。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if capture.running,let session=capture.session {running(session)}
@@ -37,7 +60,7 @@ struct CaptureGuide:View {
                         ForEach(capture.history){item in
                             Button {capture.select(item)} label:{
                                 VStack(alignment:.leading){Text(item.kind.title);Text(Date(timeIntervalSince1970:item.startedUnix),style:.date);Text("原件 \(item.rawFiles.count) 份 · \(item.id.uuidString.prefix(8))").font(.caption)}
-                            }.disabled(capture.copying || capture.failed)
+                            }.disabled(capture.copying || capture.failed || transferBusy)
                         }
                     }
                 }
@@ -45,20 +68,39 @@ struct CaptureGuide:View {
             help
         }
         .navigationTitle("认证 / 启动 / 保活")
-        .navigationBarBackButtonHidden(capture.running || capture.copying || capture.failed)
+        .navigationBarBackButtonHidden(capture.running || capture.copying)
+        .onDisappear { transferTask?.cancel(); transferSelection = nil }
         .onChange(of:phase){_,value in if value == .active{capture.activate()}}
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.protectedDataDidBecomeAvailableNotification)){_ in if capture.failed{capture.retry()}}
         .fileImporter(isPresented:$importing,allowedContentTypes:[.data]){result in
-            switch result {case .success(let url):capture.attach(url);case .failure:break}
+            switch result {case .success(let url):capture.attach(url);case .failure: exportFeedback = "未选择日志或读取失败；已有本机记录不受影响。"}
         }
-        .sheet(isPresented:$exporting){if let folder=capture.folder{CaptureFolderExport(folder:folder)}}
-        .sheet(isPresented:$uploading){
-            if let report=capture.session?.uploadReport(){UploadView(report:report,onSuccess:{capture.uploaded(report)})}
+        .confirmationDialog("原始日志可能包含敏感信息。确认仅转存到本人有权管理的私有位置？",isPresented:$rawTransferConsent,titleVisibility:.visible) {
+            Button("选择私有存储位置") {
+                guard transferTask == nil, let expected = transferSelection else { return }
+                transferSelection = nil
+                transferTask = Task { @MainActor in
+                    defer { transferTask = nil }
+                    // Let the confirmation dialog dismiss before preparing the next sheet.
+                    do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+                    guard !Task.isCancelled, let files = await capture.prepareExport(expected: expected), !Task.isCancelled, UIApplication.shared.applicationState == .active, capture.session == expected else { return }
+                    activeSheet = .rawTransfer(files)
+                }
+            }
+            Button("取消",role:.cancel){ transferSelection = nil }
+        } message: {
+            Text("建议优先分享脱敏摘要。不要公开上传含账号、认证信息或其他设备通信的原始日志。仅转存已登记并通过本机核验的文件，未完成副本不会被包含。")
         }
-        .sheet(isPresented:$rawUploading){
-            if let session=capture.session,let folder=capture.folder{RawUploadView(session:session,folder:folder)}
+        .sheet(item:$activeSheet){ sheet in
+            switch sheet {
+            case .rawTransfer(let files):
+                CaptureFolderExport(files:files,onResult:{ exportFeedback = $0; activeSheet = nil })
+            case .uploading(let report):
+                UploadView(report:report,onSuccess:{capture.uploaded(report)})
+            case .uploadSettings:
+                UploadCredentialSetupView()
+            }
         }
-        .sheet(isPresented:$uploadSettings){UploadCredentialSetupView()}
         .confirmationDialog("提前结束并保留已有操作时间？",isPresented:$stopConfirm,titleVisibility:.visible){
             Button("结束并保留记录",role:.destructive){capture.mark(.interrupted)}
             Button("继续采集",role:.cancel){}
@@ -68,7 +110,7 @@ struct CaptureGuide:View {
         Section("新建一轮采集") {
             Picker("采集目标",selection:$kind){ForEach(CaptureKind.allCases){Text($0.title).tag($0)}}.accessibilityIdentifier("capture.kind")
             Text(kind.preparation)
-            DisclosureGroup("车型与版本（完整数据上传时一同发送）") {
+            DisclosureGroup("车型与版本（本机采集记录）") {
                 TextField("车型",text:$context.vehicle)
                 TextField("彩屏固件",text:$context.displayFirmware)
                 TextField("中控固件",text:$context.centralFirmware)
@@ -81,9 +123,9 @@ struct CaptureGuide:View {
             Button("开始这一轮"){
                 if context.system.isEmpty{context.system=UIDevice.current.systemVersion}
                 capture.start(kind,context:context);ready=false
-            }.buttonStyle(.borderedProminent).disabled(!ready || capture.failed || capture.copying)
+            }.buttonStyle(.borderedProminent).disabled(!ready || capture.failed || capture.copying || transferBusy)
                 .accessibilityIdentifier("capture.begin")
-        }.disabled(capture.copying)
+        }.disabled(capture.copying || transferBusy)
     }
     @ViewBuilder private func running(_ session:CaptureSession)->some View {
         Section(session.kind.title) {
@@ -113,28 +155,29 @@ struct CaptureGuide:View {
         }
     }
     @ViewBuilder private func finished(_ s:CaptureSession)->some View {
-        Section("本轮已保存 · "+s.kind.title) {
+        Section((capture.failed ? "本轮记录待保存 · " : "本轮已保存 · ")+s.kind.title) {
             Text(s.marks.last!.action.title).accessibilityIdentifier("capture.result")
             if !s.clockValid{Text("手机时间变化或重启使时间关联失效；原始文件仍可保留，但需重新采集用于精确对照。").foregroundStyle(.orange)}
-            Text("接下来：生成这次系统日志 → 保存到「文件」→ 选择它 → 上传。下面有详细找文件步骤。")
+            Text("接下来：按 Apple 说明保存系统日志 → 选择本机文件 → 保存。下面有找文件步骤。")
             Button(capture.copying ? "正在保存，请稍等…":"第1步：选择这次系统日志"){importing=true}
-                .disabled(capture.copying || capture.failed).accessibilityIdentifier("capture.import")
-            Text("已保留完整原件 \(s.rawFiles.count) 份").accessibilityIdentifier("capture.rawCount")
-            Button("第2步：上传这次完整日志"){rawUploading=true}
-                .disabled(capture.copying || capture.failed || s.rawFiles.isEmpty)
-                .accessibilityIdentifier("capture.rawUpload")
+                .disabled(capture.copying || capture.failed || transferBusy).accessibilityIdentifier("capture.import")
+            Text("本轮登记原件 \(s.rawFiles.count) 份（转存后需重新核验）").accessibilityIdentifier("capture.rawCount")
+            Text("原件默认留在本机；高级原始日志转存由你自行确认目的地。")
+                .font(.caption).accessibilityIdentifier("capture.localOnly")
             Button(showMore ? "收起其他方式":"其他方式（平时不用）"){showMore.toggle()}
                 .accessibilityIdentifier("capture.more").accessibilityValue(showMore ? "expanded":"collapsed")
             if showMore {
-            Button("导出本次文件夹供 Mac 分析"){exporting=true}
-                .disabled(capture.copying || capture.failed).accessibilityIdentifier("capture.export")
+            Button(s.rawFiles.isEmpty ? "导出本次时间线" : "原始日志与时间线转存（私有位置）"){transferSelection = s; rawTransferConsent=true}
+                .disabled(capture.copying || capture.failed || transferBusy)
+                .accessibilityIdentifier("capture.rawUpload")
+            Text("通过系统文件选择器选择自己的本地或已连接的私有存储；不会由 App 自动上传 GitHub。") .font(.caption)
             if s.rawFiles.isEmpty{Text("目前只有操作时间线；没有原始通信。可先导出时间线，在 Mac 上与原始日志放在一起。").font(.caption)}
-            Text("手机上传会提取 sysdiagnose 里的完整 .pklg，无需先转 Mac。导出文件夹是可选的额外备份；摘要上传仍只发送摘要。")
+            Text("登记文件转存是可选的本机备份；摘要上传只发送摘要。原始文件可能含其他设备通信与敏感信息。")
                 .font(.caption)
-            Button("用手机网络上传采集摘要"){uploading=true}
-                .disabled(capture.copying || capture.failed).accessibilityIdentifier("capture.upload")
+            Button("用手机网络上传采集摘要"){if let report=capture.session?.uploadReport(){activeSheet = .uploading(report)}}
+                .disabled(capture.copying || capture.failed || transferBusy).accessibilityIdentifier("capture.upload")
             if let report=s.uploadReport(),s.uploadReceipt?.matches(report)==true {Text("这份摘要已上传成功").foregroundStyle(.green)}
-            Text("完整日志和摘要都支持蜂窝数据、普通 Wi-Fi。采集结束后若车机热点不能上网，先断开该热点；在系统设置允许 NineBotTrace 使用蜂窝数据。需要分析协议时请选择上方完整日志上传。")
+            Text("脱敏摘要可使用蜂窝数据或普通 Wi-Fi。原件需另外确认并选择存储位置。")
                 .font(.caption)
             }
             DisclosureGroup("查看操作时间与原件摘要") {
@@ -149,8 +192,7 @@ struct CaptureGuide:View {
             Text("第一次：打开上面的 Apple 页面，找到「Bluetooth for iOS/iPadOS」。下载 Profile（日志配置文件），到 iPhone「设置」按提示安装。是否需要重启、如何开始记录，以旁边 Instructions 为准。")
             Text("每轮做完：同时短按音量加、音量减、侧边键，然后松开，触发系统日志。Apple 的说明为约0.25秒；不要持续长按，若出现关机或紧急呼叫界面就松开取消。成功时通常会短震一次。以当前 Bluetooth Instructions 为准。")
             Text("等约10分钟，再打开「设置」→「隐私与安全性」→「分析与改进」→「分析数据」，找刚才时间、名字以 sysdiagnose 开头的文件。没有就再等几分钟；不要选其他日期的旧文件。")
-            Link("查看 Apple 的系统日志按键说明",destination:URL(string:"https://podcasters.apple.com/assets/iOS-sysdiagnose-logging-instructions.pdf")!)
-            Text("打开那个文件 → 点分享 →「存储到文件」→ 选「我的 iPhone」。回到这里，点「第1步：选择这次系统日志」，选刚才保存的文件。保存完成后点「第2步：上传这次完整日志」。")
+            Text("打开那个文件 → 点分享 →「存储到文件」→ 选「我的 iPhone」。回到这里，点「第1步：选择这次系统日志」，选刚才保存的文件。保存完成后可查看本机记录或选择脱敏摘要。")
             Text("每轮单独导出，建议认证、启动各重复2次，保活连续5分钟。认证轮不解绑、不删配对；保活轮不划掉九号出行。操作全程停车。")
             Text("保存的是完整原件副本，不会因解析器暂不支持而丢弃字节。系统可能省略通信或仍含应用层密文；采集成功不等于已经解出认证或保活指令。")
             Text("原件保存在 App 本机空间并排除系统备份；卸载 App 会丢失。导出副本需自行保管。超大文件可直接留 Mac，只导出本轮时间线。")
@@ -158,9 +200,28 @@ struct CaptureGuide:View {
     }
 }
 struct CaptureFolderExport:UIViewControllerRepresentable {
-    let folder:URL
+    let files: [URL]
+    let onResult: (String) -> Void
+    init(files: [URL], onResult: @escaping (String) -> Void) { self.files = files; self.onResult = onResult }
+    @MainActor final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onResult: (String) -> Void
+        let expectedNames: [String]
+        private var finished = false
+        init(expectedNames: [String], _ onResult: @escaping (String) -> Void) { self.expectedNames = expectedNames; self.onResult = onResult }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            guard !finished else { return }; finished = true
+            onResult(WizardExportReturn.matches(expectedNames: expectedNames, returned: urls) ? "系统已返回全部预期文件；目标文件的完整性及同步状态仍需核对。" : "返回的文件数量、名称或目录与预期不一致；请核对目标位置，原件仍保存在本机。")
+        }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            guard !finished else { return }; finished = true
+            onResult("已取消转存，原件仍保存在本机。")
+        }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(expectedNames: files.map(\.lastPathComponent), onResult) }
     func makeUIViewController(context:Context)->UIDocumentPickerViewController {
-        UIDocumentPickerViewController(forExporting:[folder],asCopy:true)
+        let picker = UIDocumentPickerViewController(forExporting:files,asCopy:true)
+        picker.delegate = context.coordinator
+        return picker
     }
     func updateUIViewController(_ controller:UIDocumentPickerViewController,context:Context){}
 }

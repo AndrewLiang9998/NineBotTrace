@@ -1,44 +1,83 @@
-# NineBotTrace 0.6.0 / Build 12 — 个人专用版
+# NineBotTrace · 车把与仪表通信诊断
 
-MMAX2 的 BLE 认证、仪表启动和保活分步采集工具。此版支持在 iPhone 上从 sysdiagnose 提取完整蓝牙日志，通过蜂窝网络或普通 Wi-Fi 直接上传到私有 AndrewLiang9998/NineBotTrace，同时保留本机原件。原有投屏与按键诊断继续可用。最低 iOS 17。
+**NoRoot v0.9.37 / Build 65 — 2026-11-28 实车验证基线**
 
-## 个人上传凭据
+NineBotTrace 是面向九号电动车（Segway-Ninebot）车把输入、蓝牙通信及仪表投屏研究的原生 iPhone 诊断工具。它用于在本人授权的车辆上记录可公开观察的输入事件、保存诊断原件、对齐操作时间与系统蓝牙日志，为 NineBotPlay 等独立投屏/车把控制研究提供可复核的证据。它不是九号官方 App，不是 CarPlay 播放器，也不直接控制车辆。
 
-首次在完整日志上传页导入本机上传配置文件，凭据进入 iPhone 钥匙串（WhenUnlockedThisDeviceOnly，不同步），以后自动使用，无需反复粘贴。凭据不进入源码、安装包或诊断日志。配置文件只留本人设备，不提交仓库或转发；凭据失效时重新导入。UI 自动化测试显式使用 --ui-testing 禁用已保存凭据，不访问真实上传接口。
+本仓库 main 保留实际完成五键采集的 B65 源码，而不是尚未实车验收的后续返回键实验版本。最低 iOS 17；普通签名安装，无需 Root、越狱或私有 entitlement。
 
-## 手机上怎么用
+## 实车结果（2026-11-28，B65）
 
-1. 通过自己的签名方式安装 Actions 生成的 unsigned iPhoneOS IPA。
-2. 先按 [Apple Bluetooth 日志说明](https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios)准备系统日志。
-3. 首页「MMAX2 认证、启动与保活采集」，选目标，填写车型/版本，跟随操作。
-4. 每轮结束生成对应 sysdiagnose，存入「我的 iPhone」，回本轮页面「第1步：选择这次系统日志」。
-5. 点「第2步：上传这次完整日志」，App 会自动整理。第一次点「先设置上传（只需一次）」选择本人配置文件；以后无需再导入。点「上传到我的私有仓库 / 继续上传」。
-6. 显示完整上传成功后，将成功页的目录链接交给分析者。通常不再需要用 Mac 解包或转发。
+测试车：MMAX 系列，5 英寸仪表。采集报告 `captureBuild=0.9.37-B65`。在车把逐键对照和系统诊断日志回放中，五个物理键的经典蓝牙 HID Consumer Control 输入得到了相互印证。
 
-[完整中文采集说明](MMAX2_手机采集与Mac分析.md)
+| 物理按键 | 经典 HID 按下报告（HEX） | iOS 公开事件 | 状态 |
+|---|---|---|---|
+| 上 | `A1 01 20` | 音量增加 | 实车已观察 |
+| 下 | `A1 01 10` | 音量降低 | 实车已观察 |
+| 左 | `A1 01 08` | 上一曲 | 实车已观察 |
+| 右 | `A1 01 04` | 下一曲 | 实车已观察 |
+| 确认 | `A1 01 01` | 播放/暂停切换 | 实车已观察 |
+| 返回 | `A1 01 80`（描述符推导） | AC Back（Consumer Page 0x0C, Usage 0x0224） | **尚未实车抓到** |
+| 松开 | `A1 01 00` | HID 释放报告 | 已在上述五键中观察 |
 
-## 原始数据与传输
+- 手机引导报告显示：在有效的对应测试组，上/下各三次音量变化，左/右/确认各三次媒体回调；两组返回各三次，没有对应公开回调。音量变化和媒体回调本身并非全局 HID 原件，音量也可能受其他来源影响。
+- 同次 sysdiagnose 两份 PacketLogger：170 条有独立通道上下文的 HID 报告、26 条日志轮转续接候选，合计 196 条与系统 HID 统计吻合（98 条非零按下、98 条释放）。轮转候选不得与独立确认报文混为一谈。实际 HID Report Descriptor 声明 AC Back；本轮未观察到 `0x80` 置位报告。
+- 另一次 GATT 专项成功订阅三项通知特征值，但全程零通知，不能据此确认 GATT 按键协议。本轮也未验证投屏时的返回键发送条件、全车型兼容或仪表独立启动。
+- 此处仅发布脱敏研究结论，不提交个人实车诊断原件、手机标识、车辆地址、凭据或私有日志。原始资料由车主本地保管。
 
-- 上传原始 .pklg 的全部字节，含未知记录、收发数据、时间戳和应用层密文；没有根据解析器或操作窗口裁剪。
-- 只从 sysdiagnose 提取 regular .pklg 成员，不上传其他系统诊断文件，不按归档路径写文件。支持 USTAR、PAX path/size、GNU long name；不把符号链接作为日志。
-- 原件复制上限单文件 2 GiB；手机解包展开上限 4 GiB，单个 .pklg 上限 256 MiB，每个归档至多64份。ZIP/logarchive 可本机保留，当前不能直接提取上传；请选择 Apple 的 .tar.gz/.tar 或 .pklg。超限、损坏、不支持时明确失败并保留原件。
-- 每 512 KiB 原始字节编码成一个 .b64 文件，完整可逆，不是摘要。每块及整份原始日志均有 SHA-256；manifest 包含操作时间、时钟有效性和填写的车型/版本。编码与 API 请求封装增加流量。
-- 固定私有仓库 ID，拒绝重定向；串行请求并按 [GitHub 官方建议](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)间隔写入。限流后保留进度并等待，手动继续。
-- raw-captures/<session UUID>/<manifest SHA-256>/ 存储分块，manifest.json 最后提交。没有 manifest 表示未完成；完成前必须验证回读。
-- 重试核对已有同名文件，内容相同则跳过，不同则停止且不覆盖。写入回应丢失会读回确认。退出、切后台或网络中断可稍后重新打开本轮继续。
-- 本机原件、准备包、成功回执均保留。没有自动清理；卸载 App 会丢失本机文件。系统完整原件排除备份，建议确认上传成功后自行保管。
+## 项目能力
 
-## 分析与验证
+| 模块 | 作用 |
+|---|---|
+| 一键采集与逐键引导 | 记录静置、操作、结束三个阶段；三次独立时间窗、完成/取消状态、车型/仪表及用户观察标记 |
+| 蓝牙广播观察 | 使用 CoreBluetooth 观察公开 BLE 广播与服务线索；车把专项在操作阶段暂停 BLE 扫描以降低干扰 |
+| GATT 直连诊断 | 用户主动选择本人设备、发现服务及允许订阅的特征值，接收 Notification/Indication 的实际原始字节、UUID/实例及时间戳；不发送车辆应用层控制指令 |
+| 标准输入 | 系统交付给本 App 的键盘、游戏手柄、鼠标按键、辅助键及滚轮；记录匿名来源、按下/松开与监听覆盖 |
+| 媒体与音量 | 10 类公开媒体遥控命令、有限本地测试音、音量及音频路由观察；需系统实际授予命令和用户主动启动测试 |
+| 投屏诊断 | 记录用户可见的出画情况、网络与生命周期线索；高级单端点检查需用户确认，不代表独立启动协议完成 |
+| 原件保留与导出 | 本地保留 JSON/JSONL、GATT SHA-256 校验文件、导入的日志原件及导出清单，支持分享与离线分析；记录遗漏、中断及保存失败 |
+| 系统蓝牙日志离线分析 | 从受支持的 PKLG/TAR/GZIP/ZIP 文件解析 HCI、ACL/L2CAP、ATT、经典 HID/AVCTP/AVRCP 等已支持的结构；未知通道、轮转和不完整记录明确标记 |
+| 桌面证据关联 | 将引导时间窗、媒体/标准输入、GATT、PKLG 信息对照，保留原件和校验状态；时间偏移仍须独立核验，候选关联不自动等于物理键映射 |
 
-分析者取得该私有目录后：
+## 手机使用（停车操作）
+
+1. 停车通电，保持本人车辆正常蓝牙连接。打开 B65，确认首页显示 0.9.37 / B65。
+2. 开启车把专项，点击首页蓝色圆圈开始采集。等待准备提示，在逐键引导中选择车把按键，每次绿色提示时按一下并松开，三次结束后确认。手工标记不计作实际回调。
+3. 音量键可先不播放测试音；左、右、确认按键按需手动开启短音频媒体测试，再分别重复三次。不要让测试音到期或在一组测试中切换监听路径。
+4. 结束采集，导出完整报告。必要时按 Apple 的蓝牙日志说明取得同轮 sysdiagnose / PacketLogger，另存原件，交由桌面工具对齐分析。
+5. 只在需要补充研究时使用高级 GATT 直连或网络检查。直连可能影响官方 App 的连接，独立测试并结束后确认原车辆功能正常。
+
+返回键专项的下一步是对比仪表主页、音乐页、二级菜单与实际导航出画状态，先后用已知键对照，检查设备是否真的发送 AC Back；如果底层报告没有返回位，继续增加 App 内回调无法保证解决。后续实验版本不属于本实车验证基线。
+
+详细操作：[手机采集与 Mac 分析](MMAX2_手机采集与Mac分析.md) · [B65 原始开发说明](Verification/B65-original-README.md) · [历史验收报告](Verification/验收报告.md)。
+
+## 桌面分析
 
 ```sh
-python3 Tools/restore_raw_capture.py raw-captures/SESSION/DIGEST restored-new
-python3 Tools/analyze_raw_ble.py restored-new/bluetooth-000.pklg att-new.jsonl
+python3 Tools/verify_export_manifest.py <导出目录>
+python3 Tools/align_pklg_timeline.py --report diagnostic-summary.json --pklg selected.pklg
+python3 Tools/analyze_gatt_observation.py ninebot-gatt-session.jsonl
+python3 Tools/desktop_diagnostics_companion.py --help
 ```
 
-还原工具先校验全部分块与整文件，再写入新目录，拒绝覆盖。分析工具保存完整固定 ATT 通道载荷，重组 ACL 分片，输出未知/缺失记录覆盖统计与重复载荷的间隔候选；结合 manifest 中 UTC 操作时间分析认证、启动、保活。输出含原始数据，同样仅限私下保管。EATT/其他通道明确计数，不冒充解析成功；应用层密文不会自动变成明文。
+GATT JSONL 和对应 `.sha256.json` 同时保留，缺失或损坏校验件不得视作已完整验证。注意系统日志可能省略载荷，日志轮转、缓存、时钟偏移和不同设备都可能影响判断。原件与报告的 SHA-256 只能验证文件字节一致性，并不保证无线通信无遗漏。
 
-App 不能跨进程直接截获九号出行 BLE，依赖 Apple 系统日志导出。系统可能省略载荷；原始日志内是否包含完整认证、目标车辆身份与保活含义必须根据实车证据核对。本工具不发车辆指令、不连接 GATT、不解绑、不改车辆配置。此版解决采集和传输，不宣称独立启动仪表协议已完成。
+## 源码结构
 
-Actions 执行共享 Swift Core 测试、Python 回归、iPhoneOS arm64 Release 编译、Simulator 编译及引导流程 UI 测试；构建成功后生成未签名 IPA。真实车辆、实际 iPhone 上传与系统日志覆盖度仍需实测。源码检查只检查已知主动操作入口，不证明无线零干扰。
+- `App/`：SwiftUI、采集协调、GATT、媒体、输入、导出和本地资源。
+- `Core/`、`ArchiveReader/`：采集模型、证据约束、日志及归档解析、存储。
+- `Tools/`：桌面分析、构建与验证脚本、Python 回归。
+- `Tests/`、`UITests/`：Swift Core 与界面回归。
+- `Verification/`：历史验证记录；`SOURCE_SHA256SUMS.txt` 为当前源码快照清单。
+
+## 构建与发布
+
+本次仅同步源码与文档，不触发 GitHub Actions、不生成 IPA。B65 的 App、Core、工具脚本及资源保持原始版本，历史构建配置也按原样保留。需要编译时再独立检查 Xcode、签名、runner 与版本校验配置；历史工作流/完整 Mac 校验中有旧 Build 63 的版本检查，不将其宣称为已修复或已通过。
+
+Mac 快速无签名构建入口：`bash Tools/build_iphoneos.sh`。完整验收入口：`bash Tools/verify_macos_release.sh`。实际签名安装和本次远端构建均未执行。相关历史本地验证以包内报告为准，不代表本次重新测试。
+
+## 范围、隐私与限制
+
+工具使用公开 iOS 接口和用户主动提供的系统日志，不能跨 App 实时截获全局蓝牙 HCI，也不会绕过配对/认证、提取保护密钥、写入车辆业务指令、改配置或代替官方仪表启动。仅在本人授权设备、停车状态下用于诊断。原始日志默认本机保留，不自动上传；分享由用户主动确认。仓库保持现有私有权限。
+
+官方参考：[Apple CoreBluetooth](https://developer.apple.com/documentation/corebluetooth) · [GameController](https://developer.apple.com/documentation/gamecontroller) · [Apple 诊断日志](https://developer.apple.com/feedback-assistant/profiles-and-logs/) · [USB HID Usage Tables](https://usb.org/document-library/hid-usage-tables-15)。

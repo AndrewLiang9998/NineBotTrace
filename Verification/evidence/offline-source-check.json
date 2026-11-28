@@ -1,0 +1,14 @@
+{
+  "Core": {
+    "files": 9,
+    "identicalToTestedCopy": 9
+  },
+  "Tests": {
+    "files": 17,
+    "identicalToTestedCopy": 17
+  },
+  "ArchiveReader": {
+    "files": 2,
+    "identicalToTestedCopy": 2
+  }
+}

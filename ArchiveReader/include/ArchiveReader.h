@@ -15,6 +15,23 @@ int nbt_visit_pklg(const char *path, nbt_pklg_callback callback, void *context);
  * Supports USTAR, POSIX local PAX path/size, GNU long names. */
 typedef int (*nbt_stream_callback)(int phase, const uint8_t *bytes, size_t count, void *context);
 int nbt_stream_pklg(const char *path, nbt_stream_callback callback, void *context);
+/* B49: direct regular .pklg members in non-ZIP64 stored/deflate ZIP archives.
+ * Validates CRCs, directory/local-header agreement and non-overlap; no extraction.
+ * Discard provisional callbacks if result != 0. Encrypted/ZIP64/nested contents
+ * are unsupported; symlink members are not passed to the callback. */
+int nbt_stream_zip_pklg(const char *path, nbt_stream_callback callback, void *context);
+/* B33: container integrity only. No member contents or names are returned.
+ * format: 1 TAR, 2 GZIP/TAR, 3 ZIP (non-ZIP64, stored/deflate).
+ * 0 = structurally checked; -1 IO, -2 corrupt, -3 resource/format limit,
+ * -4 cancelled. ZIP CRC verified for supported members; TAR has no body CRC.
+ */
+typedef int (*nbt_cancel_callback)(void *context);
+int nbt_stream_pklg_cancel(const char *path, nbt_stream_callback callback, void *context,
+                          nbt_cancel_callback cancelled, void *cancel_context);
+int nbt_stream_zip_pklg_cancel(const char *path, nbt_stream_callback callback, void *context,
+                              nbt_cancel_callback cancelled, void *cancel_context);
+int nbt_validate_container(const char *path, int format, uint32_t *members,
+                           nbt_cancel_callback cancelled, void *context);
 #ifdef __cplusplus
 }
 #endif
