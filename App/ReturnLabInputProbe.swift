@@ -43,6 +43,17 @@ final class ReturnLabInputProbe {
     private var lastAvailability: String?
 
     var isRunning: Bool { running }
+    // Read current binding ownership, not stale historic availability records.
+    // Neither a detected public device nor a binding proves the vehicle link.
+    var liveAvailability: [String: String] {
+        guard running else { return [:] }
+        let owned = controllers.values.reduce(0) { $0 + $1.owned.count } +
+            mice.values.reduce(0) { $0 + $1.owned.count } + (keyboard?.owned == true ? 1 : 0)
+        let blocked = controllers.values.reduce(0) { $0 + $1.occupied.count } +
+            mice.values.reduce(0) { $0 + $1.occupied.count } + (keyboard?.owned == false ? 1 : 0)
+        return ["controllers": String(controllers.count), "keyboards": keyboard == nil ? "0" : "1",
+                "mice": String(mice.count), "boundButtons": String(owned), "blockedButtons": String(blocked)]
+    }
 
     private func makeSource() -> Int? {
         guard sourceOrdinal < 1_000_000 else { return nil }
@@ -119,11 +130,11 @@ final class ReturnLabInputProbe {
         refreshControllers()
         refreshKeyboard()
         refreshMice()
-        let availability = "\(controllers.count):\(keyboard == nil ? 0 : 1):\(mice.count)"
+        let details = liveAvailability
+        let availability = details.keys.sorted().map { "\($0)=\(details[$0] ?? "")" }.joined(separator: ":")
         if availability != lastAvailability {
             lastAvailability = availability
-            context("inputProbe.availability", details: ["controllers": String(controllers.count),
-                "keyboards": keyboard == nil ? "0" : "1", "mice": String(mice.count)])
+            context("inputProbe.availability", details: details)
         }
     }
 
