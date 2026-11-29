@@ -668,6 +668,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         writer.append([
             "type": "session_start",
             "tool": "NineBotTrace-GATT-0.9.38-B66",
+            "candidateRevision": "LiveFeedback-r2",
             "epochSeconds": Date().timeIntervalSince1970,
             "deviceName": device.name,
             "rssi": device.rssi,
@@ -1200,6 +1201,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         writer.append([
             "type": "session_start",
             "tool": "NineBotTrace-GATT-0.9.38-B66",
+            "candidateRevision": "LiveFeedback-r2",
             "epochSeconds": Date().timeIntervalSince1970,
             "deviceName": deviceName,
             "restored": true,
