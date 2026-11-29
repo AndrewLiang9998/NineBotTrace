@@ -1,0 +1,33 @@
+{
+  "schema": "B72BaselinePreservation-v1",
+  "base": "B71",
+  "checks": [
+    {
+      "file": "App/GATTObservationProbe.swift",
+      "byteIdenticalToB71": true,
+      "sha256": "2b98a50f52ff5f5779131616d4c5adfd2ba29ea906be5ffdb756637dfed2b610"
+    },
+    {
+      "file": "Core/LocalCaptureStore.swift",
+      "byteIdenticalToB71": true,
+      "sha256": "24b58f0c79d19a47af84f6a5bd2b94840c785780c3c4a78c4ced1cd6bcf4bb58"
+    },
+    {
+      "file": "Core/MediaDiagnostics.swift",
+      "byteIdenticalToB71": true,
+      "sha256": "3208549cdb3e268f7b58a177d20b1f4dbc100ed58934c03c10362826fb3ee087"
+    },
+    {
+      "file": "App/ReturnLabInputProbe.swift",
+      "byteIdenticalToB71": true,
+      "sha256": "05bcb9a73d0c04cae44d7537369f8f131375d3d6f1a4bcd241e41ee1d5d32b5d"
+    },
+    {
+      "file": "App/Resources/ReturnKeyLab.html",
+      "byteIdenticalToB71": true,
+      "sha256": "30b5393884a63f836bdb26a625bd2f441fbfc1efa859354ec4e7f79f55b6bcc1"
+    }
+  ],
+  "mediaProbe": "Retained command table; B72 adds synchronous reentrancy guards.",
+  "gattAnalyzer": "Only strict-input/legacy-scope behavior enhanced; GATT writer remains byte-identical."
+}

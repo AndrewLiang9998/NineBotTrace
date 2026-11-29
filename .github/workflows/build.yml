@@ -1,7 +1,7 @@
 name: NineBotTrace iPhone build and core tests
 on:
   push:
-    branches: [codex/noroot-b65]
+    branches: ['codex/noroot-*']
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,6 +18,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Check diagnostic core with synthetic inputs
         env:
           PYTHONUTF8: '1'
@@ -25,83 +28,38 @@ jobs:
           python Tools/verify_xcode_project.py
           python Tools/verify_scope.py
           python -m unittest discover -s Tools -p 'test_*.py'
+          node Tools/test_return_web.js
   verify:
     needs: desktop-compatibility
-    runs-on: xcode-27
-    timeout-minutes: 30
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    runs-on: macos-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Verify Xcode SDK
-        run: |
-          set -euo pipefail
-          test -d "$DEVELOPER_DIR"
-          xcodebuild -version
-          xcodebuild -showsdks
-          xcrun --sdk iphoneos --show-sdk-version | grep -E '^27\.'
-          xcrun --sdk iphonesimulator --show-sdk-version | grep -E '^27\.'
-      - name: Test actual report and parser core
-        run: |
-          set -euo pipefail
-          mkdir -p build
-          python3 Tools/verify_xcode_project.py
-          python3 Tools/verify_scope.py
-          python3 -m py_compile Tools/*.py
-          python3 -m unittest discover -s Tools -p 'test_*.py'
-          NBT_FIXTURE_DIRECTORY="$PWD/build/swift-report-fixture" swift test 2>&1 | tee build/core-tests.log
-          python3 Tools/verify_b49_roundtrip.py build/swift-report-fixture | tee build/swift-desktop-roundtrip.log
-      - name: Build iPhoneOS arm64 unsigned
-        run: |
-          set -euo pipefail
-          mkdir -p build
-          xcodebuild -project NineBotTrace.xcodeproj -scheme NineBotTrace -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO ARCHS=arm64 build 2>&1 | tee build/xcodebuild.log
-          APP=build/DerivedData/Build/Products/Release-iphoneos/NineBotTrace.app
-          test -f "$APP/NineBotTrace"
-          /usr/bin/lipo -archs "$APP/NineBotTrace" | grep -qw arm64
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$APP/Info.plist" | grep -qx iPhoneOS
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist" | grep -qx 0.9.37
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist" | grep -qx 63
-          # actool may emit compiled catalog assets and/or standalone icon PNGs.
-          if [ ! -f "$APP/Assets.car" ]; then
-            test -n "$(find "$APP" -maxdepth 1 -name 'AppIcon*.png' -print -quit)"
-          fi
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName' "$APP/Info.plist" | grep -qx AppIcon
-          # SingleSlot mode: verify no LiveActivity extension is embedded so personal free signing uses only 1 App ID slot.
-          test ! -d "$APP/PlugIns/NineBotTraceLiveActivity.appex"
-          test -f "$APP/DiagnosticTone0.wav"
-          test -f "$APP/DiagnosticTone1.wav"
-          mkdir -p build/Payload
-          cp -R "$APP" build/Payload/
-          (cd build && /usr/bin/zip -qry NineBotTrace-0.9.37-B65-unsigned.ipa Payload)
-          unzip -t build/NineBotTrace-0.9.37-B65-unsigned.ipa
-          shasum -a 256 build/NineBotTrace-0.9.37-B65-unsigned.ipa > build/ipa-sha256.txt
-      - name: Build iOS Simulator target (compile check)
-        run: |
-          set -euo pipefail
-          xcodebuild -project NineBotTrace.xcodeproj -scheme NineBotTrace -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/SimDerived CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build/simulator-build.log
-      - name: Run guided flows on an iPhone Simulator
-        run: |
-          set -euo pipefail
-          SDK_VERSION=$(xcrun --sdk iphonesimulator --show-sdk-version)
-          ID=$(xcrun simctl list devices available -j | python3 Tools/select_ios27_simulator.py "$SDK_VERSION")
-          test -n "$ID"
-          xcrun simctl shutdown "$ID" 2>/dev/null || true
-          xcrun simctl erase "$ID"
-          xcodebuild -project NineBotTrace.xcodeproj -scheme NineBotTrace -configuration Debug -destination "platform=iOS Simulator,id=$ID" -derivedDataPath build/SimDerived -resultBundlePath build/GuidedTests.xcresult -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test 2>&1 | tee build/guided-ui-tests.log
-      - name: Upload IPA
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # The local and CI Apple gates intentionally share one implementation.
+      # It uses xcode-select's full Xcode (SDK >= 17), checks SDK/runtime
+      # major/minor compatibility, and creates/deletes its own simulator.
+      - name: Run Apple release verification
+        run: bash Tools/verify_macos_release.sh build/apple-verification
+      - name: Upload unsigned iPhoneOS package
         uses: actions/upload-artifact@v4
         with:
-          name: NineBotTrace-0.9.37-B65-unsigned-iPhoneOS
-          path: build/NineBotTrace-0.9.37-B65-unsigned.ipa
+          name: NineBotTrace-unsigned-iPhoneOS
+          path: build/apple-verification/NineBotTrace-*-unsigned.ipa
           if-no-files-found: error
-      - name: Upload evidence
+      - name: Upload verification evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: NineBotTrace-build-evidence
           path: |
-            build/*.log
-            build/*sha256.txt
-            build/GuidedTests.xcresult
+            build/apple-verification/*.log
+            build/apple-verification/*.json
+            build/apple-verification/*sha256.txt
+            build/apple-verification/GuidedTests.xcresult
           if-no-files-found: warn

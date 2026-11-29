@@ -635,7 +635,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
 
         writer.append([
             "type": "session_start",
-            "tool": "NineBotTrace-GATT-0.9.37-B65",
+            "tool": "NineBotTrace-GATT-0.9.38-B66",
             "epochSeconds": Date().timeIntervalSince1970,
             "deviceName": device.name,
             "rssi": device.rssi,
@@ -1057,7 +1057,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
             }
         }
         let payload: [String: Any] = [
-            "tool": "NineBotTrace-GATT-0.9.37-B65",
+            "tool": "NineBotTrace-GATT-0.9.38-B66",
             "note": "手机摘要仅供快速预览，最终按键映射请以导出的完整 JSONL 原件和 .sha256.json 校验文件为准。",
             "device": connectedDeviceName,
             "subscribedCount": subscribedChars.count,
@@ -1149,7 +1149,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         }
         writer.append([
             "type": "session_start",
-            "tool": "NineBotTrace-GATT-0.9.37-B65",
+            "tool": "NineBotTrace-GATT-0.9.38-B66",
             "epochSeconds": Date().timeIntervalSince1970,
             "deviceName": deviceName,
             "restored": true,

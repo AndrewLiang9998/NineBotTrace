@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
+<title>返回事件实验</title>
+<style>
+:root { color-scheme: light dark; font: 17px -apple-system, sans-serif; }
+body { margin: 0; padding: 20px; min-height: 180px; background: Canvas; color: CanvasText; outline: none; }
+h2 { font-size: 21px; margin: 0 0 12px; }
+p { line-height: 1.55; margin: 10px 0; }
+#position { font-weight: 600; color: #087da0; }
+small { opacity: .7; }
+</style>
+</head>
+<body tabindex="0">
+<h2>补充按键观察</h2>
+<p id="position">正在准备本地历史…</p>
+<p>如提示未就绪，请轻点这里。准备完成后，按上方提示操作车把。</p>
+<small>仅本地页面；网页历史变化只表示导航发生，不证明来自车把。</small>
+<script>
+'use strict';
+(() => {
+  const token = String(window.__returnLabToken || '');
+  const allowedKeys = new Set(['Escape', 'BrowserBack', 'BrowserForward', 'GoBack', 'ArrowUp', 'ArrowDown',
+    'ArrowLeft', 'ArrowRight', 'Enter', 'Backspace', 'Delete', 'Home', 'End', 'PageUp', 'PageDown', 'ContextMenu', 'Cancel', 'Tab', 'Insert', 'Select', 'Execute', 'Help', 'Stop', 'Undo', 'Find']);
+  let selfTest = false;
+  let historyReady = false;
+  let lastMove = -Infinity;
+  let selfTestTimer = null;
+  function send(kind, details = {}, event = null) {
+    const stamp = event && Number.isFinite(event.timeStamp) ? event.timeStamp : performance.now();
+    const eventEpoch = stamp > 1e12 ? stamp : performance.timeOrigin + stamp;
+    const payload = {token, kind, epochMilliseconds: Date.now(), performanceMilliseconds: performance.now(),
+      eventEpochMilliseconds: eventEpoch,
+      source: selfTest ? 'softwareSelfTest' : (event && event.isTrusted === false ? 'synthetic' : 'observedInput'),
+      trusted: !!(event && event.isTrusted), details};
+    const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.returnLab;
+    if (handler) handler.postMessage(payload);
+  }
+  function state() {
+    const value = history.state;
+    return value && value.returnLab === token && Number.isInteger(value.step) ? value.step : -1;
+  }
+  function display() {
+    const step = state();
+    document.getElementById('position').textContent = step >= 0 ? `可回退 ${step} 步（每组重新准备）` : '历史位置未知';
+  }
+  function focus() {
+    document.body.focus({preventScroll: true});
+    send('focus', {focused: document.hasFocus(), visible: !document.hidden});
+  }
+  for (const kind of ['keydown', 'keyup']) {
+    window.addEventListener(kind, event => {
+      const bracket = event.key === '[' && event.metaKey;
+      if (!allowedKeys.has(event.key) && !bracket) return;
+      send(kind, {key: bracket ? 'CommandBracketLeft' : event.key, repeat: !!event.repeat,
+        alt: !!event.altKey, ctrl: !!event.ctrlKey, meta: !!event.metaKey, shift: !!event.shiftKey}, event);
+    }, true);
+  }
+  for (const kind of ['mousedown', 'mouseup', 'auxclick', 'pointerdown', 'pointerup', 'pointercancel']) {
+    window.addEventListener(kind, event => {
+      // Touch-generated clicks are retained only as context by native validation.
+      send(kind, {button: event.button, buttons: event.buttons,
+        pointerType: event.pointerType || 'unknown', detail: event.detail || 0}, event);
+      if (kind === 'pointerdown' || kind === 'mousedown') focus();
+    }, true);
+  }
+  window.addEventListener('pointermove', event => {
+    if (event.pointerType !== 'mouse' || performance.now() - lastMove < 50) return;
+    lastMove = performance.now();
+    send('pointermove', {buttons: event.buttons, pointerType: event.pointerType}, event);
+  }, true);
+  window.addEventListener('popstate', event => {
+    display(); send('popstate', {step: state(), historyLength: history.length}, event);
+    if (selfTestTimer !== null) clearTimeout(selfTestTimer);
+    selfTestTimer = null;
+    if (state() <= 0) send('historyExhausted', {step: state()});
+    // A software test stays isolated until a new document is loaded. Even a
+    // delayed popstate/hashchange can never become a hardware-test observation.
+  });
+  window.addEventListener('hashchange', event => send('hashchange', {step: state()}, event));
+  window.addEventListener('focus', () => send('focus', {focused: document.hasFocus(), visible: !document.hidden}));
+  window.addEventListener('blur', () => send('blur', {focused: false, visible: !document.hidden}));
+  document.addEventListener('visibilitychange', () => send('visibility', {focused: document.hasFocus(), visible: !document.hidden}));
+  window.returnLab = Object.freeze({
+    focus,
+    softwareBack() {
+      if (selfTest || !historyReady || state() <= 0) { send('selfTestUnavailable'); return false; }
+      selfTest = true; send('selfTestStarted');
+      selfTestTimer = setTimeout(() => { send('selfTestTimeout'); selfTestTimer = null; }, 2000);
+      history.back(); return true;
+    }
+  });
+  try {
+    // Fragment-only history is valid for the bundled file document; no network.
+    history.replaceState({returnLab: token, step: 0}, '', '#return-lab-0');
+    for (let step = 1; step <= 16; step++) history.pushState({returnLab: token, step}, '', '#return-lab-' + step);
+    historyReady = state() === 16;
+    display();
+    send('ready', {historyReady, focused: document.hasFocus(), visible: !document.hidden,
+      auxiliaryEventAPI: 'onauxclick' in document.documentElement, pointerEventAPI: 'PointerEvent' in window,
+      step: state(), historyLength: history.length});
+  } catch (_) {
+    send('historyUnavailable', {historyReady: false});
+    document.getElementById('position').textContent = '本系统未能准备网页历史，仍可观察键盘与鼠标事件。';
+  }
+})();
+</script>
+</body>
+</html>

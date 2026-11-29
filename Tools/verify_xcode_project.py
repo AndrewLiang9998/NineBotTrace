@@ -15,6 +15,11 @@ ROOT=Path(__file__).resolve().parents[1]
 
 def verify(root=ROOT):
     root=Path(root)
+    app_plist=plistlib.loads((root/'App/Info.plist').read_bytes())
+    app_version=app_plist.get('CFBundleShortVersionString')
+    app_build=app_plist.get('CFBundleVersion')
+    if not isinstance(app_version,str) or not re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,2}',app_version) or not isinstance(app_build,str) or not re.fullmatch(r'[1-9][0-9]*',app_build):
+        raise ValueError('App version/build must be concrete numeric strings')
     project=root/'NineBotTrace.xcodeproj/project.pbxproj'
     text=project.read_text(encoding='utf-8')
     pairs=re.findall(r'(?m)^([A-F0-9]{24})\s*=\s*\{([^\n]+)\};\s*$',text)
@@ -33,7 +38,9 @@ def verify(root=ROOT):
         a=[x.strip() for x in m.group(1).split(',') if x.strip()]
         if any(not re.fullmatch(r'[A-F0-9]{24}',x) for x in a) or len(a)!=len(set(a)): raise ValueError(f'invalid or duplicate {k}')
         return a
-    targets={field(s,'name'):(key,s) for key,s in objects.items() if 'isa = PBXNativeTarget;' in s}
+    target_objects=[(key,s) for key,s in objects.items() if 'isa = PBXNativeTarget;' in s]
+    targets={field(s,'name'):(key,s) for key,s in target_objects}
+    if len(targets)!=len(target_objects):raise ValueError('duplicate native target names')
     if 'NineBotTrace' not in targets: raise ValueError('missing app target')
     result={}
     for name,(target_id,target) in targets.items():
@@ -59,14 +66,38 @@ def verify(root=ROOT):
             expected={p.relative_to(root).as_posix() for d in ('App','Core') for p in (root/d).rglob('*.swift')}
             actual=set(sources)
             if not expected.issubset(actual):raise ValueError(f'uncompiled App/Core sources: {sorted(expected-actual)}')
+            required_sources=expected|{'ArchiveReader/ArchiveReader.c','LiveActivity/CaptureActivityAttributes.swift'}
+            if actual!=required_sources:raise ValueError(f'unexpected or missing app source membership: {sorted(actual^required_sources)}')
             if any('PBXCopyFilesBuildPhase'==p for p in phase_types) or ids(target,'dependencies'):raise ValueError('single-slot app target unexpectedly embeds or depends on another target')
-            required={'App/Assets.xcassets','App/PrivacyInfo.xcprivacy','App/Resources/DiagnosticTone0.wav','App/Resources/DiagnosticTone1.wav'}
+            required={'App/Assets.xcassets','App/PrivacyInfo.xcprivacy','App/Resources/DiagnosticTone0.wav','App/Resources/DiagnosticTone1.wav','App/Resources/ReturnKeyLab.html'}
             if not required.issubset(resources):raise ValueError(f'missing resource membership: {sorted(required-set(resources))}')
             for cfg_id in ids(obj(field(target,'buildConfigurationList')),'buildConfigurations'):
                 cfg=obj(cfg_id)
                 if not (root/field(cfg,'SWIFT_OBJC_BRIDGING_HEADER').replace('$(SRCROOT)/','')).is_file():raise ValueError('bridging header is missing')
+                if field(cfg,'PRODUCT_BUNDLE_IDENTIFIER')!='$(NBT_BUNDLE_ID)' or field(cfg,'CODE_SIGN_STYLE')!='Automatic':
+                    raise ValueError('App bundle identity or signing configuration drifted')
+                if not (root/field(cfg,'CODE_SIGN_ENTITLEMENTS')).is_file():
+                    raise ValueError('App entitlements file missing')
                 plist=plistlib.loads((root/field(cfg,'INFOPLIST_FILE')).read_bytes())
                 if field(cfg,'MARKETING_VERSION')!=plist['CFBundleShortVersionString'] or field(cfg,'CURRENT_PROJECT_VERSION')!=plist['CFBundleVersion']:raise ValueError('App version differs from Xcode configuration')
+        for cfg_id in ids(obj(field(target,'buildConfigurationList')),'buildConfigurations'):
+            cfg=obj(cfg_id)
+            if field(cfg,'IPHONEOS_DEPLOYMENT_TARGET')!='17.0' or field(cfg,'TARGETED_DEVICE_FAMILY')!='1':
+                raise ValueError(f'{name}: unexpected iPhone minimum OS or device family')
+            if field(cfg,'SWIFT_VERSION')!='5.0':raise ValueError(f'{name}: Swift language mode drifted')
+            if name=='NineBotTraceLiveActivity':
+                if field(cfg,'MARKETING_VERSION')!=app_version or field(cfg,'CURRENT_PROJECT_VERSION')!=app_build:
+                    raise ValueError('Live Activity version differs from app')
+                if field(cfg,'PRODUCT_BUNDLE_IDENTIFIER')!='$(NBT_BUNDLE_ID).liveactivity' or field(cfg,'APPLICATION_EXTENSION_API_ONLY')!='YES':
+                    raise ValueError('Live Activity identity or extension-only setting drifted')
+                plist=plistlib.loads((root/field(cfg,'INFOPLIST_FILE')).read_bytes())
+                if plist.get('CFBundleShortVersionString') not in (app_version,'$(MARKETING_VERSION)') or plist.get('CFBundleVersion') not in (app_build,'$(CURRENT_PROJECT_VERSION)'):
+                    raise ValueError('Live Activity plist version differs from app')
+                if plist.get('NSExtension',{}).get('NSExtensionPointIdentifier')!='com.apple.widgetkit-extension':
+                    raise ValueError('Live Activity extension point drifted')
+            elif name=='NineBotTraceUITests':
+                if field(cfg,'PRODUCT_BUNDLE_IDENTIFIER')!='$(NBT_BUNDLE_ID).uitests' or field(cfg,'TEST_TARGET_NAME')!='NineBotTrace':
+                    raise ValueError('UI test host or identity drifted')
         result[name]={'sources':len(sources),'resources':len(resources)}
     scheme=ET.parse(root/'NineBotTrace.xcodeproj/xcshareddata/xcschemes/NineBotTrace.xcscheme')
     expected=targets['NineBotTrace'][0]

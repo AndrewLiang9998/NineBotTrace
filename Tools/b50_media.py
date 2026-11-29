@@ -2,7 +2,7 @@
 import math
 from collections import Counter
 
-LIVE_KINDS=frozenset('observing suspended volume route testStarted testStopped testBlocked testFailed interruption play pause toggle next previous stop skipForward skipBackward seekForward seekBackward'.split())
+LIVE_KINDS=frozenset('observing suspended volume route testStarted testStopped testBlocked testFailed interruption interruptionEnded secondaryAudioSilenced secondaryAudioResumed play pause toggle next previous stop skipForward skipBackward seekForward seekBackward like dislike bookmark changeRepeatMode changeShuffleMode changePlaybackRate changePlaybackPosition'.split())
 ROUTES=frozenset('speaker receiver bluetoothA2DP bluetoothHFP bluetoothLE headphones carAudio airPlay usb other'.split())
 WIRE_KINDS=frozenset('passPress passRelease passResponse volumeSet volumeResponse volumeChanged volumeRegistration playStatusQuery playStatusResponse notificationOther other unparsed'.split())
 SAMPLE_KINDS=frozenset('passPress passRelease volumeSet volumeChanged'.split())
@@ -158,7 +158,7 @@ def correlate_marks(marks,media,wire,offset):
         t=m['elapsedSeconds']
         source=media or {}
         unique={e['sequence']:e for e in source.get('events',[])+source.get('recentEvents',[])+([source['last']] if 'last' in source else [])}
-        live=[{'sequence':e['sequence'],'kind':e['kind'],'deltaSeconds':e['elapsedSeconds']-t,**({'seekPhase':e['seekPhase']} if 'seekPhase' in e else {}),**({'skipSeconds':e['skipSeconds']} if 'skipSeconds' in e else {})} for e in sorted(unique.values(),key=lambda e:e['sequence']) if e['kind'] in ('volume','play','pause','toggle','next','previous','stop','skipForward','skipBackward','seekForward','seekBackward') and abs(e['elapsedSeconds']-t)<=2]
+        live=[{'sequence':e['sequence'],'kind':e['kind'],'deltaSeconds':e['elapsedSeconds']-t,**({'seekPhase':e['seekPhase']} if 'seekPhase' in e else {}),**({'skipSeconds':e['skipSeconds']} if 'skipSeconds' in e else {})} for e in sorted(unique.values(),key=lambda e:e['sequence']) if e['kind'] in ('volume','play','pause','toggle','next','previous','stop','skipForward','skipBackward','seekForward','seekBackward','like','dislike','bookmark','changeRepeatMode','changeShuffleMode','changePlaybackRate','changePlaybackPosition','interruption','interruptionEnded','secondaryAudioSilenced','secondaryAudioResumed','route') and abs(e['elapsedSeconds']-t)<=2]
         offline=[{'recordIndex':s['recordIndex'],'kind':s['kind'],'incoming':s['incoming'],'deltaSeconds':p['elapsedSeconds']-t} for s in (wire or {}).get('samples',[]) for p in s.get('positions',[]) if p['offsetSeconds']==offset and abs(p['elapsedSeconds']-t)<=2]
         result.append({'markIndex':i,'expected':m['expected'],'nearbyLive':live,'nearbyWire':offline})
     source=media or {}

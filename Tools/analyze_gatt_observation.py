@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Analyze exported NineBotTrace B65 GATT JSONL files with multi-baseline and strict adversarial evidence verification."""
-import argparse, base64, collections, hashlib, json
+"""Analyze exported NineBotTrace B66 GATT JSONL files with multi-baseline and strict adversarial evidence verification."""
+import argparse, base64, collections, hashlib, json, math, os, stat
 from pathlib import Path
 
 
@@ -9,7 +9,70 @@ def _is_int(v) -> bool:
 
 
 def _is_num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return False
+    try:
+        return math.isfinite(v)
+    except (OverflowError, ValueError):
+        return False
+
+
+MAX_FILE_BYTES = 128 * 1024 * 1024
+MAX_RECORDS = 100_000
+MAX_LINE_BYTES = 1024 * 1024
+
+
+def _unique_pairs(pairs):
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError("duplicate JSON key")
+        value[key] = item
+    return value
+
+
+def _finite_json_float(token):
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("non-finite JSON number")
+    return value
+
+
+def _strict_json(raw):
+    def reject_constant(_):
+        raise ValueError("non-standard JSON number")
+    result = json.loads(raw, object_pairs_hook=_unique_pairs,
+                        parse_constant=reject_constant, parse_float=_finite_json_float)
+    visited = 0
+    def bounded(value, depth=0):
+        nonlocal visited
+        visited += 1
+        if depth > 64 or visited > 8192:
+            raise ValueError("JSON record structure limit")
+        if isinstance(value, dict):
+            for item in value.values():
+                bounded(item, depth + 1)
+        elif isinstance(value, list):
+            for item in value:
+                bounded(item, depth + 1)
+    bounded(result)
+    return result
+
+
+def _snapshot(value):
+    return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
+
+
+def _open_regular(path, max_bytes):
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
+            raise ValueError("input must be a bounded regular file")
+        return os.fdopen(descriptor, "rb"), info
+    except BaseException:
+        os.close(descriptor)
+        raise
 
 
 def _extract_instance_id(obj: dict):
@@ -47,38 +110,63 @@ def _validate_payload(obj: dict) -> tuple:
 
 
 def analyze_gatt_jsonl(path: Path, max_timeline_events: int = 5000) -> dict:
+    path = Path(path)
+    if not _is_int(max_timeline_events) or not 0 <= max_timeline_events <= 100_000:
+        raise ValueError("invalid timeline limit")
     is_temp_file = path.name.endswith(".tmp")
-    raw_bytes = path.read_bytes()
-    actual_sha256 = hashlib.sha256(raw_bytes).hexdigest()
-    raw_lines = raw_bytes.decode("utf-8", errors="replace").splitlines()
     records = []
     corrupted_lines = 0
-    for line in raw_lines:
-        s = line.strip()
-        if not s:
-            continue
-        try:
-            obj = json.loads(s)
-        except json.JSONDecodeError:
-            corrupted_lines += 1
-            continue
-        if not isinstance(obj, dict):
-            corrupted_lines += 1
-            continue
-        records.append(obj)
+    digest = hashlib.sha256()
+    stream, initial = _open_regular(path, MAX_FILE_BYTES)
+    with stream:
+        consumed = 0
+        physical_lines = 0
+        while True:
+            line = stream.readline(MAX_LINE_BYTES + 1)
+            if not line:
+                break
+            consumed += len(line)
+            physical_lines += 1
+            if len(line) > MAX_LINE_BYTES or consumed > MAX_FILE_BYTES or physical_lines > MAX_RECORDS:
+                raise ValueError("GATT input parsing limit exceeded")
+            digest.update(line)
+            if not line.strip():
+                continue
+            try:
+                obj = _strict_json(line.decode("utf-8", errors="strict"))
+            except (ValueError, UnicodeError, RecursionError):
+                corrupted_lines += 1
+                continue
+            if not isinstance(obj, dict):
+                corrupted_lines += 1
+                continue
+            records.append(obj)
+        if consumed != initial.st_size or _snapshot(os.fstat(stream.fileno())) != _snapshot(initial):
+            raise ValueError("GATT source changed while reading")
+    if _snapshot(path.lstat()) != _snapshot(initial):
+        raise ValueError("GATT source was replaced while reading")
+    actual_sha256 = digest.hexdigest()
 
     sidecar_path = Path(str(path) + ".sha256.json")
     sha256_verified = False
     sidecar_present = sidecar_path.is_file()
     if sidecar_present:
         try:
-            sc = json.loads(sidecar_path.read_text(encoding="utf-8"))
+            sidecar, initial_sc = _open_regular(sidecar_path, MAX_LINE_BYTES)
+            with sidecar:
+                raw_sc = sidecar.read(MAX_LINE_BYTES + 1)
+                if len(raw_sc) != initial_sc.st_size or _snapshot(os.fstat(sidecar.fileno())) != _snapshot(initial_sc):
+                    raise ValueError("sidecar changed while reading")
+                sc = _strict_json(raw_sc.decode("utf-8", errors="strict"))
             sha256_verified = (
                 isinstance(sc, dict)
                 and sc.get("verifiedAfterSync") is True
                 and sc.get("expectedSHA256") == actual_sha256
+                and _is_int(sc.get("expectedLines"))
                 and sc.get("expectedLines") == len(records)
+                and _is_int(sc.get("writeErrors"))
                 and sc.get("writeErrors") == 0
+                and _snapshot(sidecar_path.lstat()) == _snapshot(initial_sc)
             )
         except Exception:
             sha256_verified = False
@@ -109,6 +197,8 @@ def analyze_gatt_jsonl(path: Path, max_timeline_events: int = 5000) -> dict:
             session_start_count += 1
             session_start_indices.append(idx)
             session_meta = obj
+            if "epochSeconds" in obj and (not _is_num(obj["epochSeconds"]) or obj["epochSeconds"] < 0):
+                type_anomalies += 1
         elif etype == "session_end":
             session_end = obj
             session_end_indices.append(idx)
@@ -512,7 +602,7 @@ def analyze_gatt_jsonl(path: Path, max_timeline_events: int = 5000) -> dict:
         repeatable[tag] = items[:10]
 
     return {
-        "tool": "NineBotTrace-GATTAnalyzer-0.9.37-B65",
+        "tool": "NineBotTrace-GATTAnalyzer-0.9.38-B66",
         "device": session_meta.get("deviceName", "unknown") if isinstance(session_meta, dict) else "unknown",
         "isTempFile": is_temp_file,
         "sessionStartCount": session_start_count,
@@ -547,10 +637,14 @@ def analyze_gatt_jsonl(path: Path, max_timeline_events: int = 5000) -> dict:
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Analyze NineBotTrace B65 GATT JSONL capture")
+    ap = argparse.ArgumentParser(description="Analyze NineBotTrace B66 GATT JSONL capture")
     ap.add_argument("jsonl", type=Path, help="Path to exported ninebot-gatt-*.jsonl")
     args = ap.parse_args()
-    print(json.dumps(analyze_gatt_jsonl(args.jsonl), ensure_ascii=False, indent=2))
+    try:
+        result = analyze_gatt_jsonl(args.jsonl)
+    except (OSError, ValueError) as error:
+        ap.error(str(error))
+    print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
 
 
 if __name__ == "__main__":

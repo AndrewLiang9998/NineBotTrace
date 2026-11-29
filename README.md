@@ -1,87 +1,129 @@
-<p align="center">
-  <img src="App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png" alt="NineBotTrace App 图标" width="112" height="112" />
-</p>
+<div align="center">
+  <img src="Documentation/images/00-cover.jpg" width="100%" alt="NineBotTrace：电动车车把、仪表、蓝牙与 iPhone 诊断数据的概念插画（非真机截图）">
 
-<h1 align="center">NineBotTrace · 车把与仪表通信诊断</h1>
+  # NineBotTrace · DataStudio
+  **不越狱的 iPhone 车辆输入与蓝牙诊断研究工具**
 
-**NoRoot v0.9.37 / Build 65 — 2026-11-28 实车验证基线**
+  `NoRoot` · `iOS 17+` · `v0.9.44 / Build 72` · `SwiftUI` · `按来源保留原件`
 
-NineBotTrace 是面向九号电动车（Segway-Ninebot）车把输入、蓝牙通信及仪表投屏研究的原生 iPhone 诊断工具。它用于在本人授权的车辆上记录可公开观察的输入事件、保存诊断原件、对齐操作时间与系统蓝牙日志，为 NineBotPlay 等独立投屏/车把控制研究提供可复核的证据。它不是九号官方 App，不是 CarPlay 播放器，也不直接控制车辆。
+  [📖 图文使用指南](Documentation/图文使用指南.md) · [🧩 详细功能介绍](Documentation/功能全览.md) · [🧬 架构与证据链](Documentation/架构与数据能力.md) · [📎 引用与署名](ATTRIBUTION.md)
+</div>
 
-本仓库 main 保留实际完成五键采集的 B65 源码，而不是尚未实车验收的后续返回键实验版本。最低 iOS 17；普通签名安装，无需 Root、越狱或私有 entitlement。
+> **项目定位**：面向车主与研究者，尽可能收集 iOS 公开接口交付的车把输入、媒体遥控、蓝牙广播、可访问的 GATT 通知、投屏状态和用户提供的系统诊断原件，再统一整理为可核验的数据包。并不是九号官方软件，也不是在手机上抓取全部无线空口报文的工具。
+>
+> **实车验证与功能实现必须区分**：2026-11-28，**B65** 在测试车辆上已获得五个车把键的经典蓝牙 HID 报告与相应媒体／音量观察；实体**返回键尚未捕获**。本仓库当前的 **B72** 是功能整合及源码测试版，**尚未通过 Xcode 完整编译、iPhone 安装或 B72 的实车验收**。不得将后续实验入口视为已经破解了返回键。
 
-## 实车结果（2026-11-28，B65）
+## 🧭 看图快速了解
 
-测试车：MMAX 系列，5 英寸仪表。采集报告 `captureBuild=0.9.37-B65`。在车把逐键对照和系统诊断日志回放中，五个物理键的经典蓝牙 HID Consumer Control 输入得到了相互印证。
+![三大页面设计示意：采集台、数据中心、操作指南](Documentation/images/01-navigation.svg)
 
-| 物理按键 | 经典 HID 按下报告（HEX） | iOS 公开事件 | 状态 |
+只保留三个清楚的主页面：**采集台**负责开始任务，**数据中心**负责核对、导入与导出，**操作指南**负责告诉你应该按什么顺序做。专业字段在详情中，普通操作不需要懂 HID、GATT 或 PacketLogger。
+
+### 六类采集任务
+
+![六大采集板块示意图](Documentation/images/02-capture-modules.svg)
+
+| 板块 | 核心用途 | 典型输出／范围 |
+|---|---|---|
+| **综合采集** | 一次性建立连接前后、车把操作、媒体及投屏上下文 | 引导测试、操作窗口、会话及诊断报告 |
+| **按键与媒体** | 记录系统真正交付的键盘、手柄、鼠标与媒体输入 | 公共输入事件、17 类媒体命令、音量与音频路由 |
+| **返回键实验** | 以已知有效键作对照，检查特殊键、WebKit 与前后台条件 | 按键窗口、UI 事件、软件自检与覆盖缺口（不冒充实车成功） |
+| **蓝牙数据** | 选目标后采集 BLE 广播字段；独立进行公开 GATT 通知实验 | 广播字段的 Hex／Base64、通知 JSONL／校验文件 |
+| **投屏与网络** | 记录手机公开的网络／屏幕／音频／前后台状态 | 状态时间线与人工确认的仪表画面 |
+| **系统日志** | 保存并导入本人取得的系统诊断或网络捕获原件 | `.pklg`、`sysdiagnose`、`.pcap`、`.pcapng` 等文件 |
+
+> **重要边界**：蓝牙广播回调不等于全部无线报文；GATT 成功订阅不保证有通知；WebKit 历史回退、App 自检、屏幕捕获状态及手动标记，均不能单独证明物理返回键成功。
+
+## 🚀 六步完成第一次采集
+
+![第一次采集的六步流程示意](Documentation/images/03-first-capture.svg)
+
+1. **停车通电**：在安全环境下测试，保持本人车辆的正常连接状态。升级前先导出旧版记录，尽量使用相同的签名 Team 和 Bundle ID。
+2. **选择任务**：打开 **采集台** → **综合采集**（第一次推荐），按页面提示确认车型、仪表状态。
+3. **照提示按键**：先按已知有效键，再按返回键；每次按下后松开，三次独立操作后再确认。缺失信号也正常保存，不为了“有数据”重复点确认。
+4. **补充同轮系统日志**：如果要研究普通 App 看不到的经典蓝牙通道，在 **系统日志** 导入同一次取得的 PKLG 或 sysdiagnose；系统文件由车主自行合法获取。
+5. **到数据中心核对**：查看来源、时间、大小、是否完成、是否发生数据裁剪；未知数量不当成零。
+6. **统一导出 ZIP**：保留原始文件、`manifest`、各文件长度及 SHA-256 校验；把文件包交给研究者，而不是只发送截图或一句“采到了”。
+
+完整操作截图式流程图、各模块操作顺序和常见错误，请看 **[《图文使用指南》](Documentation/图文使用指南.md)**。
+
+## 🔍 返回键：当前最需要解决的问题
+
+![已知有效键与返回键的对照实验示意](Documentation/images/05-return-lab.svg)
+
+**已得到实车证据的 B65 按键映射（不是 B72 实测结果）：**
+
+| 车把物理键 | 真实观察到的经典 HID 报告（按下） | iOS 侧相关表现 | 证据等级 |
 |---|---|---|---|
-| 上 | `A1 01 20` | 音量增加 | 实车已观察 |
-| 下 | `A1 01 10` | 音量降低 | 实车已观察 |
-| 左 | `A1 01 08` | 上一曲 | 实车已观察 |
-| 右 | `A1 01 04` | 下一曲 | 实车已观察 |
-| 确认 | `A1 01 01` | 播放/暂停切换 | 实车已观察 |
-| 返回 | `A1 01 80`（描述符推导） | AC Back（Consumer Page 0x0C, Usage 0x0224） | **尚未实车抓到** |
-| 松开 | `A1 01 00` | HID 释放报告 | 已在上述五键中观察 |
+| 上 | `A1 01 20` | 音量增加 | 实车观测 |
+| 下 | `A1 01 10` | 音量降低 | 实车观测 |
+| 左 | `A1 01 08` | 上一曲 | 实车观测 |
+| 右 | `A1 01 04` | 下一曲 | 实车观测 |
+| 确认 | `A1 01 01` | 播放／暂停 | 实车观测 |
+| 松开 | `A1 01 00` | HID 输入释放 | 实车观测 |
+| **返回** | **`A1 01 80`（根据设备描述符推导）** | AC Back / Consumer 0x0224 | **尚未出现实体返回的实测报告** |
 
-- 手机引导报告显示：在有效的对应测试组，上/下各三次音量变化，左/右/确认各三次媒体回调；两组返回各三次，没有对应公开回调。音量变化和媒体回调本身并非全局 HID 原件，音量也可能受其他来源影响。
-- 同次 sysdiagnose 两份 PacketLogger：170 条有独立通道上下文的 HID 报告、26 条日志轮转续接候选，合计 196 条与系统 HID 统计吻合（98 条非零按下、98 条释放）。轮转候选不得与独立确认报文混为一谈。实际 HID Report Descriptor 声明 AC Back；本轮未观察到 `0x80` 置位报告。
-- 另一次 GATT 专项成功订阅三项通知特征值，但全程零通知，不能据此确认 GATT 按键协议。本轮也未验证投屏时的返回键发送条件、全车型兼容或仪表独立启动。
-- 此处仅发布脱敏研究结论，不提交个人实车诊断原件、手机标识、车辆地址、凭据或私有日志。原始资料由车主本地保管。
+这个研究结果来自同轮车把操作记录和系统 PacketLogger／HID 证据对照：不同事件来源之间仍有身份、时间和覆盖度约束。**不应使用 B65 的实车成绩给 B72 的新增返回实验背书。** 在 B65 的另一组 GATT 探测中，三个特征值成功订阅，但通知数为零；因此也不能宣称车把键已由 GATT 解码。
 
-## 项目能力
+## 🧬 数据如何保留并核验
 
-| 模块 | 作用 |
-|---|---|
-| 一键采集与逐键引导 | 记录静置、操作、结束三个阶段；三次独立时间窗、完成/取消状态、车型/仪表及用户观察标记 |
-| 蓝牙广播观察 | 使用 CoreBluetooth 观察公开 BLE 广播与服务线索；车把专项在操作阶段暂停 BLE 扫描以降低干扰 |
-| GATT 直连诊断 | 用户主动选择本人设备、发现服务及允许订阅的特征值，接收 Notification/Indication 的实际原始字节、UUID/实例及时间戳；不发送车辆应用层控制指令 |
-| 标准输入 | 系统交付给本 App 的键盘、游戏手柄、鼠标按键、辅助键及滚轮；记录匿名来源、按下/松开与监听覆盖 |
-| 媒体与音量 | 10 类公开媒体遥控命令、有限本地测试音、音量及音频路由观察；需系统实际授予命令和用户主动启动测试 |
-| 投屏诊断 | 记录用户可见的出画情况、网络与生命周期线索；高级单端点检查需用户确认，不代表独立启动协议完成 |
-| 原件保留与导出 | 本地保留 JSON/JSONL、GATT SHA-256 校验文件、导入的日志原件及导出清单，支持分享与离线分析；记录遗漏、中断及保存失败 |
-| 系统蓝牙日志离线分析 | 从受支持的 PKLG/TAR/GZIP/ZIP 文件解析 HCI、ACL/L2CAP、ATT、经典 HID/AVCTP/AVRCP 等已支持的结构；未知通道、轮转和不完整记录明确标记 |
-| 桌面证据关联 | 将引导时间窗、媒体/标准输入、GATT、PKLG 信息对照，保留原件和校验状态；时间偏移仍须独立核验，候选关联不自动等于物理键映射 |
+![来自各来源的证据在数据中心汇总并生成可核验 ZIP](Documentation/images/04-evidence-flow.svg)
 
-## 手机使用（停车操作）
+原来的 GATT JSONL／sidecar 格式和用户日志原件不会被“统一分析”重新写坏。数据中心独立盘点并复制，保存 **原始字节、来源位置、时间、完整性、遗漏提示、SHA-256**。对旧版 B58 `NineBotTraceGATT` 目录提供兼容读取；不把旧格式硬套到现代通知分析器。
 
-1. 停车通电，保持本人车辆正常蓝牙连接。打开 B65，确认首页显示 0.9.37 / B65。
-2. 开启车把专项，点击首页蓝色圆圈开始采集。等待准备提示，在逐键引导中选择车把按键，每次绿色提示时按一下并松开，三次结束后确认。手工标记不计作实际回调。
-3. 音量键可先不播放测试音；左、右、确认按键按需手动开启短音频媒体测试，再分别重复三次。不要让测试音到期或在一组测试中切换监听路径。
-4. 结束采集，导出完整报告。必要时按 Apple 的蓝牙日志说明取得同轮 sysdiagnose / PacketLogger，另存原件，交由桌面工具对齐分析。
-5. 只在需要补充研究时使用高级 GATT 直连或网络检查。直连可能影响官方 App 的连接，独立测试并结束后确认原车辆功能正常。
+统一证据包可由桌面工具验证：
 
-返回键专项的下一步是对比仪表主页、音乐页、二级菜单与实际导航出画状态，先后用已知键对照，检查设备是否真的发送 AC Back；如果底层报告没有返回位，继续增加 App 内回调无法保证解决。后续实验版本不属于本实车验证基线。
-
-详细操作：[手机采集与 Mac 分析](MMAX2_手机采集与Mac分析.md) · [B65 原始开发说明](Verification/B65-original-README.md) · [历史验收报告](Verification/验收报告.md)。
-
-## 桌面分析
-
-```sh
-python3 Tools/verify_export_manifest.py <导出目录>
-python3 Tools/align_pklg_timeline.py --report diagnostic-summary.json --pklg selected.pklg
-python3 Tools/analyze_gatt_observation.py ninebot-gatt-session.jsonl
-python3 Tools/desktop_diagnostics_companion.py --help
+```bash
+python3 Tools/analyze_evidence_bundle.py /path/to/NineBotTrace-Evidence.zip \
+  --analyze-return-lab --analyze-gatt --output /path/to/report.json
 ```
 
-GATT JSONL 和对应 `.sha256.json` 同时保留，缺失或损坏校验件不得视作已完整验证。注意系统日志可能省略载荷，日志轮转、缓存、时钟偏移和不同设备都可能影响判断。原件与报告的 SHA-256 只能验证文件字节一致性，并不保证无线通信无遗漏。
+**哈希一致只能证明被核验副本没有发生字节变化，不代表车辆身份、来源真实性或按键含义已证实。** 具体架构、数据上限和保存失败处理见 [架构说明](Documentation/架构与数据能力.md)。
 
-## 源码结构
+## 📱 安装与本地验证
 
-- `App/`：SwiftUI、采集协调、GATT、媒体、输入、导出和本地资源。
-- `Core/`、`ArchiveReader/`：采集模型、证据约束、日志及归档解析、存储。
-- `Tools/`：桌面分析、构建与验证脚本、Python 回归。
-- `Tests/`、`UITests/`：Swift Core 与界面回归。
-- `Verification/`：历史验证记录；`SOURCE_SHA256SUMS.txt` 为当前源码快照清单。
+这是 **完整源码项目**，不是 App Store 版本或已签名 IPA。需要 Mac、可用的完整 Xcode、合适的 iOS SDK，以及你自己的 Apple 签名身份。最低系统 iOS 17。
 
-## 构建与发布
+1. 用 Xcode 打开 `NineBotTrace.xcodeproj`，选择 **NineBotTrace** scheme。
+2. 将 Signing & Capabilities 的 Team 调整为自己的团队，检查 Bundle Identifier 是否与当前手机旧版一致；**升级安装前先备份原始数据，不要直接卸载旧版**。
+3. 连接 iPhone 运行，允许实际使用所需的权限。第一次先检查 **采集台** 能打开、各板块能正常退出与保存，再进行车辆测试。
 
-本次仅同步源码与文档，不触发 GitHub Actions、不生成 IPA。B65 的 App、Core、工具脚本及资源保持原始版本，历史构建配置也按原样保留。需要编译时再独立检查 Xcode、签名、runner 与版本校验配置；历史工作流/完整 Mac 校验中有旧 Build 63 的版本检查，不将其宣称为已修复或已通过。
+Mac 端可单独运行检查（**本次 GitHub 上传不主动执行编译**）：
 
-Mac 快速无签名构建入口：`bash Tools/build_iphoneos.sh`。完整验收入口：`bash Tools/verify_macos_release.sh`。实际签名安装和本次远端构建均未执行。相关历史本地验证以包内报告为准，不代表本次重新测试。
+```bash
+bash Tools/verify_macos_release.sh    # Apple 编译／模拟器及项目验收
+bash Tools/build_iphoneos.sh          # 未签名 iPhoneOS 构建
+```
 
-## 范围、隐私与限制
+离线 Python／Swift 测试以及逐项真机检查见 [Mac 本地验证](Verification/Mac本地验证.md) 和 [真机验收表](Verification/真机验收.md)。源码包已有的回归报告不应视作本次 GitHub 上传后的真机验收。
 
-工具使用公开 iOS 接口和用户主动提供的系统日志，不能跨 App 实时截获全局蓝牙 HCI，也不会绕过配对/认证、提取保护密钥、写入车辆业务指令、改配置或代替官方仪表启动。仅在本人授权设备、停车状态下用于诊断。原始日志默认本机保留，不自动上传；分享由用户主动确认。仓库保持现有私有权限。
+## 🔐 数据安全与适用范围
 
-官方参考：[Apple CoreBluetooth](https://developer.apple.com/documentation/corebluetooth) · [GameController](https://developer.apple.com/documentation/gamecontroller) · [Apple 诊断日志](https://developer.apple.com/feedback-assistant/profiles-and-logs/) · [USB HID Usage Tables](https://usb.org/document-library/hid-usage-tables-15)。
+- **默认本地保存**。统一证据包不会自动上传；旧版 GitHub 上传工具需要本人主动配置与确认。
+- 本仓库只发布程序、可公开的说明和人工绘制的示意图，**不附带个人 sysdiagnose、车辆蓝牙地址、设备 ID、录音、Token 或私人实车日志**。
+- 非 Root App **不能保证跨 App 完整 HCI 抓取、解密其他 App 的会话、破解私有配对流程，或独立唤醒九号仪表**。
+- 本项目与 Segway-Ninebot 及 Apple 均无隶属或官方授权关系。请只在本人拥有或获授权的设备上停车测试。
+
+## 📚 文档导航
+
+| 文档 | 推荐读者 |
+|---|---|
+| [图文使用指南](Documentation/图文使用指南.md) | 第一次使用，按图操作 |
+| [六大功能详细介绍](Documentation/功能全览.md) | 想知道每个板块采什么、有什么限制 |
+| [手机采集与 Mac 分析](MMAX2_手机采集与Mac分析.md) | 需要导入系统日志、电脑分析原件 |
+| [架构与数据能力](Documentation/架构与数据能力.md) | 开发者、协议研究人员 |
+| [真机验收表](Verification/真机验收.md) | Xcode 安装、升级和实车回归 |
+| [引用和署名规则](ATTRIBUTION.md) | 转载、二次开发、文章／视频引用 |
+
+## 📎 使用与引用（Source attribution）
+
+**本项目要求在获得授权的转载、修改、二次开发、论文、视频及公开技术分享中明确标出原项目来源和使用版本**：
+
+> **NineBotTrace · DataStudio**，维护者 **AndrewLiang9998**，v0.9.44 / B72，源代码仓库：<https://github.com/AndrewLiang9998/NineBotTrace>（访问日期按实际填写）。
+
+- GitHub 主仓库根目录包含 [`CITATION.cff`](CITATION.cff)，方便 GitHub 显示 **Cite this repository** 并提供格式化引文。
+- 再发布或改编时，请保留项目署名及源仓库链接，注明更改及版本；不要宣称本项目属于九号官方。
+- **引用并不自动获得复制／改编／再分发的许可**。本仓库目前没有另行发布通用开源许可证；涉及公开再发布，请先获得权利人授权。第三方依赖保留各自许可与权利。
+- 完整中文及英文示例见 [`ATTRIBUTION.md`](ATTRIBUTION.md)。
+
+> 图片说明：README 的封面是**概念插画**，所有 SVG 是**操作与数据流程示意图**；并非真实 iPhone 截图，也不表示对应车型或功能已经实测成功。

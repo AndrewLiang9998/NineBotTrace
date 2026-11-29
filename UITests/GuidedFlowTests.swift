@@ -1,5 +1,82 @@
 import XCTest
 final class GuidedFlowTests:XCTestCase {
+    // Real UIKit/WKWebView integration gates. These require an Apple Simulator;
+    // they never represent a successful physical vehicle key capture.
+    private func returnLab(_ app: XCUIApplication) {
+        if !app.buttons["returnLab.open"].exists { openStudioCard("studio.returnLab", in: app) }
+        let open = app.buttons["returnLab.open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 8)); visible(open, in: app); open.tap()
+        XCTAssertTrue(app.staticTexts["returnLab.status"].waitForExistence(timeout: 8))
+    }
+    func testReturnLabSimpleDefaultAndCancel() {
+        let app = XCUIApplication(); app.launchArguments = ["--ui-testing", "--wizard-test-id=" + UUID().uuidString]; app.launch()
+        returnLab(app)
+        XCTAssertFalse(app.segmentedControls["returnLab.surface"].exists)
+        let start=app.buttons["returnLab.start"]; visible(start,in:app); XCTAssertFalse(start.isEnabled)
+        let dashboard=app.buttons["returnLab.dashboard"]; visible(dashboard,in:app); dashboard.tap()
+        app.buttons["未投屏 · 音乐页"].tap()
+        visible(start,in:app); enabled(start); start.tap()
+        XCTAssertTrue(app.staticTexts["returnLab.stepTitle"].label.contains("确认键对照"))
+        XCTAssertFalse(app.buttons["returnLab.confirm"].exists && app.buttons["returnLab.confirm"].isEnabled)
+        let cancel=app.buttons["returnLab.cancel"]; visible(cancel,in:app); cancel.tap()
+        visible(start,in:app); enabled(start)
+        let close=app.buttons["returnLab.close"]; visible(close,in:app); close.tap()
+    }
+    // Apple-only gate: a completed group must survive a transient App switch.
+    func testReturnLabCompletedGroupSurvivesTemporaryBackground() {
+        let app = XCUIApplication(); app.launchArguments = ["--ui-testing", "--wizard-test-id=" + UUID().uuidString]; app.launch()
+        returnLab(app)
+        let dashboard = app.buttons["returnLab.dashboard"]; visible(dashboard,in:app); dashboard.tap()
+        app.buttons["未投屏 · 音乐页"].tap()
+        let start = app.buttons["returnLab.start"]; visible(start,in:app); enabled(start); start.tap()
+        let confirm = app.buttons["returnLab.confirm"]; enabled(confirm,timeout:45)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        enabled(confirm,timeout:15); visible(confirm,in:app); confirm.tap()
+        XCTAssertTrue(app.staticTexts["returnLab.stepTitle"].label.contains("返回键短按"))
+        let close=app.buttons["returnLab.close"]; visible(close,in:app); close.tap()
+    }
+    func testReturnLabWindowClosesAndCanReopen() {
+        let app = XCUIApplication(); app.launchArguments = ["--ui-testing", "--wizard-test-id=" + UUID().uuidString]; app.launch()
+        returnLab(app)
+        for _ in 0..<3 {
+            let close = app.buttons["returnLab.close"]; visible(close, in: app); close.tap()
+            let open = app.buttons["returnLab.open"]; XCTAssertTrue(open.waitForExistence(timeout: 10))
+            visible(open, in: app); open.tap()
+            XCTAssertTrue(app.staticTexts["returnLab.status"].waitForExistence(timeout: 8))
+        }
+        app.buttons["returnLab.close"].tap()
+    }
+    func testReturnLabWebSelfTestRequiresResetAndIsLabeled() {
+        let app = XCUIApplication(); app.launchArguments = ["--ui-testing", "--wizard-test-id=" + UUID().uuidString]; app.launch()
+        returnLab(app)
+        let advanced = app.buttons["returnLab.advanced"]; visible(advanced, in: app); advanced.tap()
+        let surface = app.segmentedControls["returnLab.surface"]; visible(surface, in: app)
+        surface.buttons["WebKit 返回"].tap()
+        let selfTest = app.buttons["returnLab.webSelfTest"]; visible(selfTest, in: app); enabled(selfTest, timeout: 12); selfTest.tap()
+        XCTAssertFalse(selfTest.isEnabled)
+        let events = app.staticTexts["returnLab.events"]; visible(events, in: app)
+        XCTAssertTrue(events.label.contains("softwareSelfTest"), app.debugDescription)
+        visible(surface, in: app); surface.buttons["UIKit 分发"].tap()
+        let start = app.buttons["returnLab.start"]; visible(start, in: app); enabled(start); start.tap()
+        let cancel = app.buttons["returnLab.cancel"]; visible(cancel, in: app); enabled(cancel); cancel.tap()
+        visible(surface, in: app); surface.buttons["WebKit 返回"].tap()
+        visible(selfTest, in: app); enabled(selfTest, timeout: 12)
+        let close = app.buttons["returnLab.close"]; visible(close, in: app); close.tap()
+    }
+    func testReturnLabExternalScheduleCannotBeConfirmedEarly() {
+        let app = XCUIApplication(); app.launchArguments = ["--ui-testing", "--wizard-test-id=" + UUID().uuidString]; app.launch()
+        returnLab(app)
+        let dashboard = app.buttons["returnLab.dashboard"]; visible(dashboard,in:app); dashboard.tap()
+        app.buttons["九号导航已出画"].tap()
+        let scope = app.segmentedControls["returnLab.scope"]; visible(scope, in: app); scope.buttons["需切到九号出行"].tap()
+        let start = app.buttons["returnLab.start"]; visible(start, in: app); enabled(start); start.tap()
+        let confirm = app.buttons["returnLab.confirm"]; XCTAssertFalse(confirm.exists && confirm.isEnabled)
+        XCTAssertTrue(app.staticTexts["returnLab.guide"].label.contains("不代表已收到按键"))
+        let cancel = app.buttons["returnLab.cancel"]; visible(cancel, in: app); cancel.tap()
+        XCTAssertTrue(app.buttons["returnLab.export"].isEnabled)
+        let close = app.buttons["returnLab.close"]; visible(close, in: app); close.tap()
+    }
     override func setUpWithError()throws {continueAfterFailure=false}
     private func visible(_ element:XCUIElement,in app:XCUIApplication) {
         if element.exists && element.isHittable{return}
@@ -15,11 +92,35 @@ final class GuidedFlowTests:XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:p,object:e)],timeout:timeout),.completed,"Not enabled: \(e.debugDescription)")
     }
     private func openTools(_ app: XCUIApplication) {
-        let tools=app.buttons["home.tools"];visible(tools,in:app);enabled(tools);tools.tap()
+        let tools=app.buttons["home.tools"];XCTAssertTrue(tools.waitForExistence(timeout:8));visible(tools,in:app);enabled(tools);tools.tap()
+    }
+    @discardableResult private func studioTab(_ identifier: String, label: String, in app: XCUIApplication) -> XCUIElement {
+        let identified = app.tabBars.buttons[identifier].firstMatch
+        let tab = identified.exists ? identified : app.tabBars.buttons[label].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 8), app.debugDescription)
+        visible(tab, in: app); tab.tap()
+        return tab
+    }
+    private func openStudioCard(_ identifier: String, in app: XCUIApplication) {
+        studioTab("studio.tab.capture", label: "采集台", in: app)
+        let card = app.buttons[identifier].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8), app.debugDescription)
+        visible(card, in: app); enabled(card); card.tap()
+    }
+    private func openWizard(_ app: XCUIApplication) {
+        openStudioCard("studio.fullCapture", in: app)
+        let states = [app.buttons["wizard.begin"], app.buttons["wizard.end"], app.buttons["wizard.primaryExport"]]
+        let predicate = NSPredicate { _, _ in states.contains(where: { $0.exists }) }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: app)], timeout: 15), .completed)
+    }
+    private func openLegacyTools(_ app: XCUIApplication) {
+        openTools(app)
+        let legacy=app.descendants(matching:.any)["home.legacyTools"].firstMatch
+        visible(legacy,in:app); legacy.tap()
     }
     private func begin(_ id:String)->XCUIApplication {
         let app=XCUIApplication();app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString];app.launch()
-        openTools(app)
+        openLegacyTools(app)
         let entry=app.descendants(matching:.any)[id].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout:15));entry.tap()
         let ready=app.buttons["guided.ready"];visible(ready,in:app)
@@ -30,6 +131,55 @@ final class GuidedFlowTests:XCTestCase {
         visible(start,in:app);enabled(start);start.tap()
         return app
     }
+    func testB72HomeAndToolsStaySeparated() {
+        let app=XCUIApplication();app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString];app.launch()
+        for id in ["studio.fullCapture", "studio.buttons", "studio.returnLab", "studio.bluetooth", "studio.projection", "studio.logs"] {
+            visible(app.buttons[id],in:app)
+        }
+        XCTAssertFalse(app.buttons["wizard.begin"].exists, "The home screen presents modules, not an active wizard")
+        XCTAssertFalse(app.staticTexts["returnLab.status"].exists)
+        openTools(app)
+        XCTAssertTrue(app.navigationBars["高级工具"].waitForExistence(timeout:5))
+        XCTAssertFalse(app.descendants(matching:.any)["home.capture"].firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching:.any)["home.buttons"].firstMatch.exists)
+        let legacy=app.descendants(matching:.any)["home.legacyTools"].firstMatch
+        visible(legacy,in:app); legacy.tap()
+        XCTAssertTrue(app.descendants(matching:.any)["home.capture"].firstMatch.waitForExistence(timeout:5))
+    }
+    func testB72ModuleNavigationDoesNotAutomaticallyStartCapture() {
+        let modules = [("studio.fullCapture", "wizard.begin"), ("studio.buttons", "wizard.begin"),
+                       ("studio.returnLab", "returnLab.open"), ("studio.bluetooth", "survey.bluetooth.start"),
+                       ("studio.projection", "survey.projection.start"), ("studio.logs", "studio.logs.import")]
+        for (module, action) in modules {
+            let app=XCUIApplication();app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString];app.launch()
+            openStudioCard(module, in: app)
+            if module == "studio.bluetooth" {
+                let survey=app.buttons["studio.bluetooth.survey"]
+                XCTAssertTrue(survey.waitForExistence(timeout:8));visible(survey,in:app);survey.tap()
+            }
+            let begin=app.buttons[action];XCTAssertTrue(begin.waitForExistence(timeout:10),module)
+            visible(begin,in:app)
+            XCTAssertFalse(app.buttons["wizard.end"].exists, module)
+            XCTAssertFalse(app.staticTexts["returnLab.status"].exists, module)
+            for id in ["survey.bluetooth.stop", "survey.projection.stop"] {
+                XCTAssertFalse(app.buttons[id].exists && app.buttons[id].isEnabled, module)
+            }
+            app.terminate()
+        }
+    }
+    func testB72RecordsEmptyStateAndTabNavigation() {
+        let app=XCUIApplication();app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString];app.launch()
+        studioTab("studio.tab.records", label:"数据中心", in:app)
+        let empty=app.descendants(matching:.any)["studio.records.empty"].firstMatch
+        XCTAssertTrue(empty.waitForExistence(timeout:10), app.debugDescription)
+        XCTAssertFalse(app.buttons["wizard.end"].exists)
+        let guide=studioTab("studio.tab.guide", label:"操作指南", in:app)
+        XCTAssertTrue(guide.isSelected)
+        studioTab("studio.tab.capture", label:"采集台", in:app)
+        XCTAssertTrue(app.buttons["studio.fullCapture"].waitForExistence(timeout:5))
+        studioTab("studio.tab.records", label:"数据中心", in:app)
+        XCTAssertTrue(empty.waitForExistence(timeout:5))
+    }
     func testAdvancedDiagnosticsVisibleAndInactiveByDefault() {
         let app=XCUIApplication();app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString];app.launch()
         openTools(app)
@@ -37,7 +187,7 @@ final class GuidedFlowTests:XCTestCase {
         visible(filter,in:app);filter.tap()
         let choose=app.buttons["pklg.choose"]
         XCTAssertTrue(choose.waitForExistence(timeout:5));XCTAssertTrue(choose.isEnabled)
-        let back=app.navigationBars.buttons["记录与工具"].firstMatch
+        let back=app.navigationBars.buttons["高级工具"].firstMatch
         if back.exists { back.tap() } else { app.navigationBars.buttons.firstMatch.tap() }
         let lan=app.descendants(matching:.any)["home.lanProbe"].firstMatch
         visible(lan,in:app);lan.tap()
@@ -47,6 +197,7 @@ final class GuidedFlowTests:XCTestCase {
     }
     func testWizardResumeAndNoLogReport() {
         let app=XCUIApplication();app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString];app.launch()
+        openWizard(app)
         XCTAssertFalse(app.buttons["home.wizard"].exists,"No intermediate collection menu")
         let start=app.buttons["wizard.begin"];visible(start,in:app)
         XCTAssertTrue(start.label.contains("已停车")); enabled(start); start.tap()
@@ -55,7 +206,7 @@ final class GuidedFlowTests:XCTestCase {
         XCTAssertTrue(app.staticTexts["wizard.operationStatus"].label.contains("模拟"))
         XCTAssertFalse(app.buttons["home.tools"].isEnabled)
         XCTAssertFalse(app.buttons["wizard.missing"].exists,"Outcome choices stay off the main page")
-        app.terminate();app.launch()
+        app.terminate();app.launch();openWizard(app)
         XCTAssertTrue(end.waitForExistence(timeout:15));end.tap()
         let failed=app.buttons["wizard.missing"];XCTAssertTrue(failed.waitForExistence(timeout:5));failed.tap()
         let status=app.staticTexts["wizard.logStatus"];XCTAssertTrue(status.waitForExistence(timeout:10))
@@ -75,6 +226,7 @@ final class GuidedFlowTests:XCTestCase {
     // creates no radio data, never calls the official app, and does not upload.
     func testThreeUnifiedButtonJourneys() {
         let app=XCUIApplication(); app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString]; app.launch()
+        openWizard(app)
         for iteration in 0..<3 {
             let start=app.buttons["wizard.begin"]; visible(start,in:app); enabled(start); start.tap()
             let end=app.buttons["wizard.end"]; XCTAssertTrue(end.waitForExistence(timeout:15))
@@ -84,7 +236,7 @@ final class GuidedFlowTests:XCTestCase {
             let activity = app.staticTexts["wizard.activityStatus"]
             visible(activity, in: app)
             XCTAssertFalse(activity.label.contains("实时活动有效"), "Simulator fixture must not claim a real activity")
-            if iteration == 1 { app.terminate(); app.launch(); XCTAssertTrue(end.waitForExistence(timeout:15)) }
+            if iteration == 1 { app.terminate(); app.launch(); openWizard(app); XCTAssertTrue(end.waitForExistence(timeout:15)) }
             visible(end,in:app); enabled(end); end.tap()
             let outcome=app.buttons[iteration == 1 ? "wizard.missing" : "wizard.visible"]
             XCTAssertTrue(outcome.waitForExistence(timeout:8)); outcome.tap()
@@ -94,7 +246,7 @@ final class GuidedFlowTests:XCTestCase {
             visible(finalObservation,in:app)
             XCTAssertTrue(finalObservation.label.contains("非实机"))
             if iteration == 2 {
-                app.terminate(); app.launch()
+                app.terminate(); app.launch(); openWizard(app)
                 XCTAssertTrue(app.buttons["wizard.primaryExport"].waitForExistence(timeout:15))
                 visible(finalObservation,in:app); XCTAssertTrue(finalObservation.label.contains("非实机"))
             }
@@ -107,20 +259,22 @@ final class GuidedFlowTests:XCTestCase {
     }
     func testHandlebarOnlyJourneyDoesNotClaimProjectionFailure() {
         let app=XCUIApplication();app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString];app.launch()
+        openWizard(app)
+        let settings=app.buttons["其他设置（可选）"];visible(settings,in:app);settings.tap()
         let mode=app.switches["wizard.mediaFocus"];visible(mode,in:app);mode.tap()
         let start=app.buttons["wizard.begin"];visible(start,in:app);enabled(start);start.tap()
         let end=app.buttons["wizard.end"];XCTAssertTrue(end.waitForExistence(timeout:15));visible(end,in:app);enabled(end);end.tap()
         let skipped=app.buttons["wizard.notTested"];XCTAssertTrue(skipped.waitForExistence(timeout:8));skipped.tap()
         let outcome=app.staticTexts["wizard.outcome"];XCTAssertTrue(outcome.waitForExistence(timeout:15));XCTAssertTrue(outcome.label.contains("未测试投屏"))
         XCTAssertTrue(app.buttons["wizard.primaryExport"].waitForExistence(timeout:10))
-        app.terminate();app.launch()
+        app.terminate();app.launch();openWizard(app)
         XCTAssertTrue(outcome.waitForExistence(timeout:15));XCTAssertTrue(outcome.label.contains("未测试投屏"))
     }
     func testHistorySheetHandoffAndCancellation() {
         let app=XCUIApplication(); app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString]; app.launch()
+        openWizard(app)
         for _ in 0..<3 {
-            openTools(app)
-            let history=app.buttons["wizard.history"]
+            let history=app.buttons["home.historyDirect"]
             XCTAssertTrue(history.waitForExistence(timeout:5)); visible(history,in:app); history.tap()
             let bar=app.navigationBars["本机记录"]
             XCTAssertTrue(bar.waitForExistence(timeout:8), app.debugDescription)
@@ -131,7 +285,7 @@ final class GuidedFlowTests:XCTestCase {
     }
     func testCaptureAuthenticationRecoveryAndLocalExport() {
         let app=XCUIApplication();app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString];app.launch()
-        openTools(app)
+        openLegacyTools(app)
         let entry=app.buttons["home.capture"]
         XCTAssertTrue(entry.waitForExistence(timeout:15));entry.tap()
         let ready=app.buttons["capture.ready"],begin=app.buttons["capture.begin"]
@@ -140,7 +294,7 @@ final class GuidedFlowTests:XCTestCase {
         let connect=app.buttons["capture.connectRequested"]
         XCTAssertTrue(connect.waitForExistence(timeout:15));visible(connect,in:app);connect.tap()
         app.terminate();app.launch()
-        openTools(app)
+        openLegacyTools(app)
         XCTAssertTrue(entry.waitForExistence(timeout:15));entry.tap()
         let connected=app.buttons["capture.connected"]
         XCTAssertTrue(connected.waitForExistence(timeout:10));visible(connected,in:app);connected.tap()

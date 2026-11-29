@@ -46,8 +46,13 @@ class UnifiedB26(unittest.TestCase):
     def test_single_entry_and_batch_guards(self):
         app=app_source()
         home=app.split('struct TraceHome: View',1)[1].split('struct UnifiedAdvancedTools',1)[0]
-        self.assertIn('NavigationStack { OneButtonWizardView() }',home)
+        self.assertIn('CaptureStudioView()',home)
+        self.assertNotIn('OneButtonWizardView()',home)
         self.assertNotIn('NavigationLink',home)
+        studio=(ROOT/'App/CaptureStudioView.swift').read_text(encoding='utf-8')
+        self.assertIn('case fullCapture, buttons, returnLab, bluetooth, projection, logs',studio)
+        self.assertIn('OneButtonWizardView(launchMode: .full, studioMode: true)',studio)
+        self.assertIn('OneButtonWizardView(launchMode: .buttons, studioMode: true)',studio)
         for token in ['.disabled(!engine.toolsAvailable || presentingOrTransitioning)','picker.allowsMultipleSelection = true','WizardImportPolicy.accepts','for source in sources','self.draft.localLogs.append(receipt); checks.append(check)','self.mark(.logRetained); self.persist()','WizardImportPolicy.allSaved','result.success, canContinue(request), phase == .active','wizard.notes','return [summary, manifest] + urls','home.pklgFilter','home.lanProbe']:
             self.assertIn(token,app)
 if __name__=='__main__':unittest.main()

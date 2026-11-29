@@ -1,0 +1,44 @@
+{
+  "files": {
+    "App/MediaInputProbe.swift": "7ec39c75b93e7a642cbec5bc04414eaa4858e57cc121e6c6f03f3c01c26ce766",
+    "App/UnifiedCaptureEngine.swift": "3436b99b8c730593fbcb818eeed6fbc5cd591f3596475745f86b3f3af6615ddf"
+  },
+  "confirmedCallChain": [
+    "MediaInputProbe.note/emit",
+    "WizardOperationMonitor media sink",
+    "checkpointIfNeeded",
+    "UnifiedCaptureEngine checkpoint closure",
+    "persist() storage failure catch",
+    "operationMonitor.stop(.storageError)",
+    "mediaProbe.suspend()/endTest() synchronously before original emit returns"
+  ],
+  "fixes": [
+    "Check same observation token after passive-session setup and observing sink before registering observers.",
+    "Check same observation token and testID after test-state callback and testStarted sink before publishing/installing the timer.",
+    "Check same observation token and testID after receive emit before touching the captured player.",
+    "Check token after route/interruption sinks before further audio actions.",
+    "On media-services reset, verify token after failed notification and detect nested suspend during stopped/suspended sink using an incrementing UInt generation; do not reactivate in an inactive app.",
+    "Root added running/!stopping checks in WizardOperationMonitor.start and setBackground at corresponding synchronous media boundaries."
+  ],
+  "preserved": {
+    "remoteCommandTableUnchanged": true,
+    "remoteCommandPairs": 17,
+    "functionBodiesUnchanged": {
+      "func renewTest()": true,
+      "func endTest(": true,
+      "private func ensurePassiveAudioSession(": true
+    },
+    "coreOrGATTPersistenceChanged": false
+  },
+  "verification": {
+    "swiftFrontendParseExitCode": 0,
+    "coreExistingTests": 10,
+    "coreFailures": 0,
+    "pythonExistingTests": 12,
+    "pythonFailures": 0,
+    "coreLog": "/workspace/scratch/7cceda55cac5/validation/b72_media_core_tests.log",
+    "pythonLog": "/workspace/scratch/7cceda55cac5/validation/b72_media_python_tests.log",
+    "parseLog": "/workspace/scratch/7cceda55cac5/validation/b72_media_reentrancy_parse.log",
+    "limitations": "UIKit/AVFoundation runtime and Apple SDK typecheck unavailable. The synchronous callback failure chain and guards were reviewed statically; existing compiled Core/data regressions do not simulate iOS audio callbacks or disk failures."
+  }
+}

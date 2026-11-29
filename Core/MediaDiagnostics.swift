@@ -2,11 +2,36 @@ import Foundation
 
 // All events are evidence, never a vehicle identity or a CarPlay action.
 enum B50MediaKind: String, Codable, CaseIterable, Sendable {
-    case observing, suspended, volume, route, testStarted, testStopped, testBlocked, testFailed, interruption
+    case observing, suspended, volume, route, testStarted, testStopped, testBlocked, testFailed, interruption, interruptionEnded, secondaryAudioSilenced, secondaryAudioResumed
     case play, pause, toggle, next, previous, stop, skipForward, skipBackward, seekForward, seekBackward
+    case like, dislike, bookmark, changeRepeatMode, changeShuffleMode, changePlaybackRate, changePlaybackPosition
     var seek: Bool { self == .seekForward || self == .seekBackward }
     var skip: Bool { self == .skipForward || self == .skipBackward }
-    var remote: Bool { [.play, .pause, .toggle, .next, .previous, .stop, .skipForward, .skipBackward, .seekForward, .seekBackward].contains(self) }
+    var remote: Bool {
+        [.play, .pause, .toggle, .next, .previous, .stop, .skipForward, .skipBackward, .seekForward, .seekBackward,
+         .like, .dislike, .bookmark, .changeRepeatMode, .changeShuffleMode, .changePlaybackRate, .changePlaybackPosition].contains(self)
+    }
+    var audioCue: Bool { self == .route || self == .interruption || self == .interruptionEnded || self == .secondaryAudioSilenced || self == .secondaryAudioResumed }
+}
+
+// Renewal is an explicit new finite window, independent of the remaining
+// samples in AVAudioPlayer. Keep this value-only policy testable without UIKit.
+// A paused player remains paused; the caller decides whether playback is due.
+struct B67MediaRenewalPlan: Equatable, Sendable {
+    static let windowSeconds: Double = 60
+    let deadline: Double
+    let restartFromBeginning: Bool
+
+    static func make(now: Double, currentDeadline: Double,
+                     trackDuration: Double, currentTime: Double) -> Self? {
+        guard now.isFinite, currentDeadline.isFinite, trackDuration.isFinite, currentTime.isFinite,
+              now >= 0, now < currentDeadline, trackDuration >= windowSeconds,
+              (0...trackDuration).contains(currentTime) else { return nil }
+        let deadline = now + windowSeconds
+        guard deadline.isFinite, deadline > now else { return nil }
+        return Self(deadline: deadline,
+                    restartFromBeginning: trackDuration - currentTime < windowSeconds)
+    }
 }
 struct B50MediaEvent: Codable, Equatable, Sendable {
     let sequence: Int

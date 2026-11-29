@@ -2,19 +2,19 @@ import Foundation
 import XCTest
 @testable import TraceCore
 final class MediaB51Tests: XCTestCase {
-    func testAllTenCommandsAndParameters() {
+    func testAllSeventeenCommandsAndParameters() {
         var m=B50MediaCapture()
-        XCTAssertEqual(B50MediaKind.allCases.filter(\.remote).count,10)
+        XCTAssertEqual(B50MediaKind.allCases.filter(\.remote).count,17)
         for kind in B50MediaKind.allCases.filter(\.remote) {
             m.record(kind,at:1,seekPhase:kind.seek ? "begin" : nil,skipSeconds:kind.skip ? 5 : nil)
         }
         m.record(.seekForward,at:2,seekPhase:"end")
-        XCTAssertEqual(m.remoteCount,11)
+        XCTAssertEqual(m.remoteCount,18)
         XCTAssertTrue(m.consistent)
         m.record(.seekBackward,at:2)
         m.record(.play,at:2,seekPhase:"end")
         m.record(.skipForward,at:2,skipSeconds:Double.infinity)
-        XCTAssertEqual(m.total,11)
+        XCTAssertEqual(m.total,18)
     }
     func testSnapshotDirectionAndPrivacy() {
         var m=B50MediaCapture()

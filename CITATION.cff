@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "使用、引用或经授权再发布 NineBotTrace 时，请注明原项目、维护者、版本及源仓库链接。If you use this project, please cite the original repository."
+type: software
+# Author identity is the public GitHub handle, not an inferred legal name.
+authors:
+  - name: "AndrewLiang9998"
+title: "NineBotTrace: NoRoot vehicle input and Bluetooth evidence research studio"
+version: "0.9.44"
+date-released: "2026-11-28"
+repository-code: "https://github.com/AndrewLiang9998/NineBotTrace"
+url: "https://github.com/AndrewLiang9998/NineBotTrace"
+abstract: "iOS non-root research application for handlebar input, BLE broadcast/GATT observation, media input, projection context and export of source-preserving diagnostic evidence. B72 is not independently vehicle-validated."
+keywords:
+  - "Bluetooth"
+  - "iOS"
+  - "NineBotTrace"
+  - "HID"
+  - "vehicle diagnostics"

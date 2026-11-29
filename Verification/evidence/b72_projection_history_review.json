@@ -1,0 +1,38 @@
+{
+  "source": "/workspace/scratch/7cceda55cac5/work/NineBotTrace-NoRoot-B72-DataStudio/App/ProjectionSurveyView.swift",
+  "sha256": "eb5286dbec21d5491e157354f097ea873e68ae96aef6b46edf6d9a358a608813",
+  "onlyProjectFileChanged": "App/ProjectionSurveyView.swift",
+  "preservedLifecycleFunctionText": {
+    "private func pause()": true,
+    "private func resume()": true,
+    "private func requestSave(": true,
+    "private func stopObservers()": true
+  },
+  "verification": {
+    "swiftFrontendParseExitCode": 0,
+    "foundationSmokeExitCode": 0,
+    "smokeLog": "/workspace/scratch/7cceda55cac5/validation/b72_projection_history_smoke.log",
+    "compileLog": "/workspace/scratch/7cceda55cac5/validation/b72_projection_history_compile.log",
+    "scope": "Actual new Foundation-only list/delete helper extracted verbatim and compiled with the current Core models; UIKit/SwiftUI was syntax-parsed, not Apple-SDK typechecked or exercised on device.",
+    "parentDirectorySymlinkRejected": true,
+    "foundationSmokeGroups": 6,
+    "foundationHelperCompileExitCode": 0,
+    "extractedLatestSourceVerbatim": true
+  },
+  "manualStateReview": [
+    "recording, saving, starting, final-save-pending and loading history disable deletion; deletion also blocks new session, retry and finish",
+    "Deleting current successful record clears finalURL, savedEvents, report and store; next start creates a fresh ID",
+    "Deleting an old successful snapshot while current final save failed retains current in-memory report/store for explicit retry and clears savedEvents",
+    "Current file is revalidated immediately before deletion; failure keeps the original file and refreshes the list",
+    "No Core/GATT/catalog changes; source restriction is this module directory and projection-*.json only",
+    "History reads and deletion revalidate ProjectionSurvey-v1 itself as a real directory, not a symbolic link; parent-directory symlink smoke passed."
+  ],
+  "boundedReadFollowup": {
+    "reviewedAtUTC": "2026-11-28T18:42:56.101493+00:00",
+    "previousSHA256": "c6f2bcf93db4b1e5808de9788fdb86fa8a85b42f643397ff3fb010f3fb7dfac2",
+    "sourceChangedByParent": true,
+    "fix": "ProjectionHistoryFiles.read now reads at most 4 MiB + 1 byte using FileHandle.read(upToCount:); it requires data.count == the pre-read metadata size before decoding and retains post-read regular-file, non-symlink, size and modification checks.",
+    "verification": "Re-extracted the latest Foundation helper verbatim, compiled against the current ReturnLabEvidence and ProjectionSurveyEvidence, and reran all original six filesystem smoke groups plus Swift syntax parse. No App source changed by this follow-up.",
+    "limitation": "The six original smoke groups do not inject concurrent file growth. The maximum read size and size-match rejection were additionally checked by source review; Apple SDK typechecking and iOS UI/device execution remain unperformed."
+  }
+}

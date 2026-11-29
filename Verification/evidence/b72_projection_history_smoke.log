@@ -1,0 +1,6 @@
+PASS: empty listing has no filesystem side effect
+PASS: valid-only listing rejects malformed JSON, directory and symlink
+PASS: confirmed single-file delete preserves other records
+PASS: stale snapshot and cross-directory deletes are refused
+PASS: list remains bounded to at most 128 files
+PASS: a symlinked ProjectionSurvey-v1 directory blocks listing and deletion

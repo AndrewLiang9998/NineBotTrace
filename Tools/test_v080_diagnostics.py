@@ -21,17 +21,21 @@ class TestV083Diagnostics(unittest.TestCase):
 
     def test_version_consistency(self):
         p = plistlib.loads((ROOT / "App/Info.plist").read_bytes())
-        self.assertEqual(p["CFBundleShortVersionString"], "0.9.37")
-        self.assertEqual(p["CFBundleVersion"], "65")
+        version, build = p["CFBundleShortVersionString"], p["CFBundleVersion"]
+        self.assertRegex(version, r"^[0-9]+\.[0-9]+\.[0-9]+$")
+        self.assertRegex(build, r"^[1-9][0-9]*$")
         for doc in ("README.md", "MMAX2_手机采集与Mac分析.md"):
-            self.assertIn("0.9.37 / Build 65", (ROOT / doc).read_text(encoding="utf-8"))
-        self.assertIn("0.9.37-B65", (ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8"))
+            self.assertIn(f"{version} / Build {build}", (ROOT / doc).read_text(encoding="utf-8"))
+        from verify_app_product import archive_name
+        self.assertEqual(archive_name(), f"NineBotTrace-{version}-B{build}-unsigned.ipa")
+        self.assertIn("bash Tools/verify_macos_release.sh", (ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8"))
 
     def test_home_simplification_and_network_identity_and_passive_default(self):
         src = app_source() + (ROOT / "Core/WizardEvidence.swift").read_text(encoding="utf-8")
-        self.assertIn("一键诊断采集", src)
-        self.assertIn("车把按键采集", src)
-        self.assertIn("采集记录与高级工具", src)
+        self.assertIn("按键与媒体", src)
+        self.assertIn("CaptureStudioView()", src)
+        self.assertIn("旧版按键时间线", src)
+        self.assertIn("按需补充诊断", src)
         self.assertIn("enum NetworkIdentityStatus", src)
         self.assertIn("当前网络身份未知", src)
         self.assertEqual(src.count("NWConnection("), 1)
@@ -43,7 +47,12 @@ class TestV083Diagnostics(unittest.TestCase):
         self.assertIn(".suspectedDashboard", src)
         self.assertIn("closeSheet(item.id)", src)
         self.assertNotIn("scanCommonSubnetHosts", src)
-        self.assertNotIn("Data(contentsOf: url)", src)
+        # Survey history reads bounded app-owned JSON on its utility queue;
+        # the interactive capture/import paths still must not read whole files.
+        radio = (ROOT / "App/BluetoothSurveyProbe.swift").read_text(encoding="utf-8")
+        self.assertNotIn("Data(contentsOf: url)", src.replace(radio, ""))
+        self.assertIn("bytes <= fileLimit", radio)
+        self.assertIn('DispatchQueue(label: "ninebottrace.radio-survey.files", qos: .utility)', radio)
 
     def test_live_session_backend_immediate_failure_not_completed(self):
         with tempfile.TemporaryDirectory() as td:

@@ -3,7 +3,9 @@ import PackageDescription
 // The iPhone app still uses the system CryptoKit framework. Linux gets Apple's
 // matching open-source API so the actual local retention/hash tests also run there.
 #if os(Linux)
-let cryptoPackages: [Package.Dependency] = [.package(url: "https://github.com/apple/swift-crypto.git", exact: "5.2.0")]
+// 3.12.x avoids the newer span/nonexhaustive APIs. The Linux suite only uses
+// SHA256 and is verified with Swift 6.2.1; Apple targets use system CryptoKit.
+let cryptoPackages: [Package.Dependency] = [.package(url: "https://github.com/apple/swift-crypto.git", exact: "3.12.5")]
 let cryptoTargets: [Target.Dependency] = [.product(name: "Crypto", package: "swift-crypto")]
 #else
 let cryptoPackages: [Package.Dependency] = []

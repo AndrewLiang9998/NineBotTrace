@@ -172,6 +172,16 @@ private final class PassiveBLEAdvScanner: NSObject, CBCentralManagerDelegate, @u
     }
 }
 
+private final class WizardMouseMotionThrottle: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last: Double = -1
+    private var retained = 0
+    func allow(_ time: Double) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard time.isFinite, time >= 0, time - last >= 0.25, retained < 128 else { return false }
+        last = time; retained += 1; return true
+    }
+}
 // Typed leases are used only inside the main wizard's exclusive operation stage.
 // All other in-app input features are gated to ready/done, and stop runs on the
 // same main actor before that gate opens. No closure identity or private API is
@@ -218,7 +228,7 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
     private var keyboard: GCKeyboardInput?
     private var keyboardLease: WizardInputHandlerLease?
     private var keyboardSourceID: Int?
-    private var mouseBindings: [ObjectIdentifier: (sourceID: Int, leases: [WizardInputHandlerLease], scroll: GCControllerDirectionPad?)] = [:]
+    private var mouseBindings: [ObjectIdentifier: (sourceID: Int, leases: [WizardInputHandlerLease], scroll: GCControllerDirectionPad?, movement: GCMouseInput?)] = [:]
     private var focusedSourceID: Int?
     private var preferFocusedKeyboard = false
     private var focusedViewHasFocus = false
@@ -274,19 +284,31 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
                 let previous=media.total
                 media.record(kind,at:timestamp,before:before,after:after,routes:routes,volumeLevel:level,seekPhase:seekPhase,skipSeconds:skipSeconds)
                 self.evidence.mediaCapture=media
-                if media.total > previous, kind == .volume || kind.remote {
-                    self.evidence.guidedKeys?.recordMedia(at:timestamp,volume:kind == .volume)
-                    if self.evidence.guidedKeys != nil { self.publishGuided() }
+                if media.total > previous, kind == .volume || kind.remote || kind.audioCue {
+                    if kind == .volume || kind.remote {
+                        self.evidence.guidedKeys?.recordMedia(at:timestamp,volume:kind == .volume)
+                        if self.evidence.guidedKeys != nil { self.publishGuided() }
+                    }
                     let detail: String
+                    let channel: String
                     if kind == .volume, let b = before, let a = after {
                         let arrow = a > b ? "上调" : "下调"
                         detail = "音量\(arrow) \(Int((b * 100).rounded()))% → \(Int((a * 100).rounded()))%"
+                        channel = "系统音量"
+                    } else if kind == .route {
+                        let routeText = (routes ?? []).isEmpty ? "无输出" : (routes ?? []).joined(separator: "/")
+                        detail = "路由切换 (\(routeText))"
+                        channel = "音频路由/HFP"
+                    } else if kind.audioCue {
+                        detail = WizardLiveSignal.mediaDisplayName(kind, seekPhase: seekPhase)
+                        channel = "音频中断/语音"
                     } else {
                         detail = WizardLiveSignal.mediaDisplayName(kind, seekPhase: seekPhase)
+                        channel = "媒体遥控"
                     }
-                    self.onLiveSignal?(WizardLiveSignal(channel: kind == .volume ? "系统音量" : "媒体遥控", detail: detail, elapsedSeconds: timestamp))
+                    self.onLiveSignal?(WizardLiveSignal(channel: channel, detail: detail, elapsedSeconds: timestamp))
                 }
-                let forceSync = kind == .testStarted || kind == .testStopped || kind == .testBlocked || kind == .testFailed || kind == .interruption
+                let forceSync = kind == .testStarted || kind == .testStopped || kind == .testBlocked || kind == .testFailed || kind.audioCue
                 self.checkpointIfNeeded(force: forceSync)
             }
             mediaProbe?.onTestStateChanged = { [weak self] active in
@@ -299,6 +321,11 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
     func toggleMediaTest() {
         guard !background,evidence.guidedKeys?.active != true,checkBudget() else { return }
         if mediaTestActive { mediaProbe?.endTest() } else { mediaProbe?.beginTest() }
+        checkpointIfNeeded(force:true)
+    }
+    func renewMediaTest() {
+        guard !background, mediaTestActive, checkBudget() else { return }
+        mediaProbe?.renewTest()
         checkpointIfNeeded(force:true)
     }
     private let allowed: () -> WizardMonitorDecision
@@ -314,6 +341,9 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
         guard !running, allowed() == .observe else { return }
         running = true; self.background = background
         if !background { startMediaObservation() }
+        // The observation sink can synchronously stop this monitor if its
+        // checkpoint cannot be persisted. Do not recreate resources afterward.
+        guard running, !stopping else { return }
         evidence.inputTransition(at: elapsedNow, reason: background ? .background : .reconnecting)
         if !buttonOnly { central = CBCentralManager(delegate: self, queue: .main, options: [CBCentralManagerOptionShowPowerAlertKey: false]) }
         let monitor = NWPathMonitor(); pathMonitor = monitor
@@ -363,12 +393,17 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
         guard checkBudget() else { return }
         if value {
             mediaProbe?.suspend()
+            guard running, !stopping else { return }
             inputInbox.pauseAll(); drainInputInbox(publish: false)
             interruptGuided(.background)
             evidence.inputTransition(at: elapsedNow, reason: reason)
         }
         if background != value { background = value; refreshController(); refreshKeyboard(); refreshMouse() }
-        if !value { startMediaObservation(); synchronizeInputCoverage() }
+        if !value {
+            startMediaObservation()
+            guard running, !stopping else { return }
+            synchronizeInputCoverage()
+        }
         configureScan()
         checkpointIfNeeded(force: true)
     }
@@ -552,7 +587,7 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
             evidence.observePublicInput(element: receipt.element, phase: receipt.phase, elapsed: receipt.elapsed,
                 processed: processed, channel: receipt.channel, sourceID: receipt.sourceID, value: receipt.value)
         }
-        if let last = batch.receipts.last {
+        if let last = batch.receipts.last(where: { $0.phase != .move }) {
             if evidence.guidedKeys != nil { publishGuided() }
             let ch = last.channel == .gameController ? "标准控制器" : last.channel == .gcMouse ? "鼠标/滚轮" : "硬件键盘"
             onLiveSignal?(WizardLiveSignal(channel: ch, detail: WizardLiveSignal.inputDisplayName(last.element, phase: last.phase), elapsedSeconds: last.elapsed))
@@ -579,6 +614,7 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
         for binding in mouseBindings.values {
             for lease in binding.leases { lease.release() }
             binding.scroll?.valueChangedHandler = nil
+            binding.movement?.mouseMovedHandler = nil
         }
         mouseBindings.removeAll()
     }
@@ -591,6 +627,7 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
                 inputInbox.disable(old.sourceID); drainInputInbox(publish: false)
                 for lease in old.leases { lease.release() }
                 old.scroll?.valueChangedHandler = nil
+                old.movement?.mouseMovedHandler = nil
             }
         }
         for mouse in connectedMice {
@@ -598,11 +635,13 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
             let mid = ObjectIdentifier(mouse)
             if let existing = mouseBindings[mid],
                existing.leases.allSatisfy({ $0.isPresent }),
-               (existing.scroll == nil || existing.scroll?.valueChangedHandler != nil) { continue }
+               (existing.scroll == nil || existing.scroll?.valueChangedHandler != nil),
+               (existing.movement == nil || existing.movement?.mouseMovedHandler != nil) { continue }
             if let old = mouseBindings.removeValue(forKey: mid) {
                 inputInbox.disable(old.sourceID); drainInputInbox(publish: false)
                 for lease in old.leases { lease.release() }
                 old.scroll?.valueChangedHandler = nil
+                old.movement?.mouseMovedHandler = nil
             }
             var candidates: [(GCControllerButtonInput, String)] = [(input.leftButton, "mouse.left")]
             if let right = input.rightButton { candidates.append((right, "mouse.right")) }
@@ -617,8 +656,10 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
             let occupiedScroll = scrollPad == nil ? scrollElements.count : 0
             var elemNames = availableButtons.map(\.1)
             if scrollPad != nil { elemNames.append(contentsOf: scrollElements) }
-            let totalAvailable = candidates.count + scrollElements.count
-            let totalOccupied = occupiedButtons + occupiedScroll
+            let movement = input.mouseMovedHandler == nil ? input : nil
+            if movement != nil { elemNames.append("mouse.move") }
+            let totalAvailable = candidates.count + scrollElements.count + 1
+            let totalOccupied = occupiedButtons + occupiedScroll + (movement == nil ? 1 : 0)
             guard !elemNames.isEmpty,
                   let sourceID = evidence.registerInputSource(channel: .gcMouse, elements: elemNames, available: totalAvailable, occupied: totalOccupied) else { continue }
             inputInbox.enable(sourceID)
@@ -656,7 +697,19 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
                     }
                 }
             }
-            mouseBindings[mid] = (sourceID: sourceID, leases: leases, scroll: scrollPad)
+            // Use a bounded scalar motion sample; full X/Y deltas are retained
+            // in the Return Lab. Motion is never a key press or a live key match.
+            let throttle = WizardMouseMotionThrottle()
+            movement?.mouseMovedHandler = { [weak self] _, x, y in
+                let magnitude = hypot(Double(x), Double(y)), entered = wizardContinuousSeconds() - sessionStart
+                guard magnitude.isFinite, magnitude > 0, magnitude <= 1_000_000, throttle.allow(entered) else { return }
+                if inbox.offer(.init(elapsed: entered, channel: .gcMouse, sourceID: sourceID, element: "mouse.move", phase: .move, value: magnitude)) {
+                    Self.deliverInputOnMain(inbox) { [weak self] batch in
+                        self?.acceptInputBatch(batch); _ = self?.checkBudget()
+                    }
+                }
+            }
+            mouseBindings[mid] = (sourceID: sourceID, leases: leases, scroll: scrollPad, movement: movement)
         }
     }
     // Only named non-text keys are admitted. Letter, number, punctuation and
@@ -853,7 +906,7 @@ struct WizardLiveSignal: Equatable, Sendable {
             "button.leftTrigger": "左扳机", "button.rightTrigger": "右扳机",
             "mouse.left": "鼠标左键", "mouse.right": "鼠标右键", "mouse.middle": "鼠标中键",
             "mouse.scroll.up": "滚轮向上", "mouse.scroll.down": "滚轮向下",
-            "mouse.scroll.left": "滚轮向左", "mouse.scroll.right": "滚轮向右"
+            "mouse.scroll.left": "滚轮向左", "mouse.scroll.right": "滚轮向右", "mouse.move": "鼠标移动"
         ]
         let name: String
         if let mapped = map[element] {
@@ -863,7 +916,7 @@ struct WizardLiveSignal: Equatable, Sendable {
         } else {
             name = element
         }
-        let phaseText = phase == .down ? "按下" : phase == .up ? "松开" : "连发"
+        let phaseText = phase == .move ? "移动" : phase == .down ? "按下" : phase == .up ? "松开" : "连发"
         return "\(name) · \(phaseText)"
     }
 
@@ -880,6 +933,18 @@ struct WizardLiveSignal: Equatable, Sendable {
         case .skipBackward: base = "向后跳过"
         case .seekForward: base = "快进"
         case .seekBackward: base = "快退"
+        case .like: base = "喜欢/收藏"
+        case .dislike: base = "不喜欢"
+        case .bookmark: base = "书签/标记"
+        case .changeRepeatMode: base = "切换循环模式"
+        case .changeShuffleMode: base = "切换随机模式"
+        case .changePlaybackRate: base = "切换播放速率"
+        case .changePlaybackPosition: base = "跳转播放进度"
+        case .interruption: base = "音频中断(开始)"
+        case .interruptionEnded: base = "音频中断(结束)"
+        case .secondaryAudioSilenced: base = "次要音频提示(开始)"
+        case .secondaryAudioResumed: base = "次要音频提示(结束)"
+        case .route: base = "音频路由变化"
         default: base = kind.rawValue
         }
         if let seekPhase { return "\(base) (\(seekPhase))" }
@@ -1065,10 +1130,21 @@ final class OneButtonWizardEngine: ObservableObject {
         if recoveryBlocked { restore() } else { persist() }
         if !saveError, step == .switchToNinebot, UIApplication.shared.applicationState == .active { beginOperationMonitor(resumed: true) }
     }
+    private var gattIsBusy: Bool {
+        switch GATTObservationController.shared.phase { case .idle, .disconnected: return false; default: return true }
+    }
+    func gattPhaseChanged() {
+        if gattIsBusy {
+            if step == .scanningBefore || step == .scanningAfter { cancelActive() }
+            if step == .switchToNinebot, operationMonitor != nil { endOperationMonitor(reason: .reconnecting); pauseInputCapture(.reconnecting); persist() }
+        } else if viewVisible, step == .switchToNinebot, UIApplication.shared.applicationState == .active {
+            beginOperationMonitor(resumed: true)
+        }
+    }
     private func beginOperationMonitor(resumed: Bool = false) {
         // A previous pause/expiry can leave a stopped instance retained until the next retry.
         if let monitor = operationMonitor, !monitor.isRunning { endOperationMonitor() }
-        guard viewVisible, step == .switchToNinebot, operationMonitor == nil, !saveError, !cancelling else { return }
+        guard viewVisible, step == .switchToNinebot, operationMonitor == nil, !saveError, !cancelling, !gattIsBusy else { return }
         checkClock()
         activityStatus = .idle
         var seed = draft.operationEvidence ?? WizardOperationEvidence()
@@ -1082,7 +1158,7 @@ final class OneButtonWizardEngine: ObservableObject {
             self?.liveActivity.permitsPublicObservationEnhancement(sessionID: sessionID) == true
         }, allowed: { [weak self] in
             guard let self else { return .pause }
-            let current = self.viewVisible && self.operationMonitorID == id && self.draft.id == sessionID && self.step == .switchToNinebot
+            let current = self.viewVisible && self.operationMonitorID == id && self.draft.id == sessionID && self.step == .switchToNinebot && !self.gattIsBusy
             guard current else { return .pause }
             self.checkClock()
             return WizardMonitorDecision.decide(sessionCurrent: current, storageReady: !self.saveError,
@@ -1161,9 +1237,10 @@ final class OneButtonWizardEngine: ObservableObject {
     }
     // mediaTestActive is @Published and synchronized via operationMonitor.onMediaTestChanged.
     func toggleMediaTest() { if step == .switchToNinebot, !testMode, !saveError { operationMonitor?.toggleMediaTest() } }
+    func renewMediaTest() { if step == .switchToNinebot, !testMode, !saveError { operationMonitor?.renewMediaTest() } }
     func toggleKeyboardRoute() { if step == .switchToNinebot { operationMonitor?.toggleKeyboardRoute() } }
     var guideActive: Bool { guidedPreview?.active == true }
-    var guideAvailable: Bool { draft.captureBuild == "0.9.37-B65" && step == .switchToNinebot && operationMonitor?.isRunning == true && !saveError && !cancelling }
+    var guideAvailable: Bool { draft.captureBuild == "0.9.44-B72" && step == .switchToNinebot && operationMonitor?.isRunning == true && !saveError && !cancelling }
     func markExpectedInput(_ kind: WizardInputKind) { if guideAvailable { operationMonitor?.markExpectedInput(kind) } }
     func finishGuided(confirmed: Bool) { if step == .switchToNinebot { operationMonitor?.finishGuided(confirmed:confirmed) } }
     func cancelActive() {
@@ -1233,9 +1310,9 @@ final class OneButtonWizardEngine: ObservableObject {
         draft.userNotes = notes; persist()
     }
     func startStep1(buttonOnly: Bool = false) {
-        guard step == .readyBefore, !saveError, !importing, !cancelling else { return }
+        guard step == .readyBefore, !saveError, !importing, !cancelling, !gattIsBusy else { return }
         if draft.timeline.isEmpty { let selectedProfile = draft.vehicleProfile; pendingBLEStats = nil; lastBLEStatsPublish = 0; draft = WizardDraft(startedUptime: wizardContinuousSeconds()); draft.vehicleProfile = selectedProfile }
-        if draft.timeline.isEmpty { draft.captureBuild = "0.9.37-B65"; draft.buttonOnly=buttonOnly }
+        if draft.timeline.isEmpty { draft.captureBuild = "0.9.44-B72"; draft.buttonOnly=buttonOnly }
         // If an older interrupted session is resumed, preserve its unknown
         // capture provenance and its original observation policy.
         liveStatus = ""; mark(.baselineStart); step = .scanningBefore; pauseInputCapture(.baseline); persist()
@@ -1251,7 +1328,7 @@ final class OneButtonWizardEngine: ObservableObject {
     func startStep2(visible: Bool) { finishObservation(outcome:visible ? .visible : .missing) }
     func finishWithoutProjection() { finishObservation(outcome:.notTested) }
     private func finishObservation(outcome: WizardOutcome) {
-        guard step == .switchToNinebot, !saveError, !importing, !cancelling else { return }
+        guard step == .switchToNinebot, !saveError, !importing, !cancelling, !gattIsBusy else { return }
         endOperationMonitor(reason: .afterObservation)
         pauseInputCapture(.afterObservation)
         guard !saveError else { return }

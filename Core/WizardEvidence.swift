@@ -528,7 +528,7 @@ enum WizardSDKImportPolicy {
 }
 
 struct WizardSanitizedReport: Encodable {
-    let tool = "NineBotTrace-OneButtonWizard-0.9.37-B65"
+    let tool = "NineBotTrace-OneButtonWizard-0.9.44-B72"
     let modeClassification = "passive-observation-only"
     let timeBasis = "device-wall-clock"
     let clockValid: Bool
@@ -616,7 +616,7 @@ enum WizardPublicInputElement {
         "key.volumeUp", "key.volumeDown", "key.leftControl", "key.leftShift", "key.leftAlt", "key.leftGUI",
         "key.rightControl", "key.rightShift", "key.rightAlt", "key.rightGUI"] + (1...24).map { "key.f\($0)" })
     static let mouseNames: Set<String> = [
-        "mouse.left", "mouse.right", "mouse.middle",
+        "mouse.left", "mouse.right", "mouse.middle", "mouse.move",
         "mouse.scroll.up", "mouse.scroll.down", "mouse.scroll.left", "mouse.scroll.right"
     ]
     static func isMouseScroll(_ name: String) -> Bool {
@@ -636,6 +636,10 @@ enum WizardPublicInputElement {
         return name == prefix + String(index)
     }
     static func acceptsValue(_ value: Double?, element: String, channel: WizardInputChannel) -> Bool {
+        if element == "mouse.move" {
+            guard channel == .gcMouse, let v = value else { return false }
+            return v.isFinite && v > 0 && v <= 1_000_000
+        }
         guard let v = value else { return true }
         guard v.isFinite else { return false }
         if channel == .gcMouse && isMouseScroll(element) {
@@ -658,7 +662,7 @@ enum WizardPublicInputElement {
         }
     }
 }
-enum WizardInputPhase: String, Codable, Sendable { case down, up; case repeated = "repeat" }
+enum WizardInputPhase: String, Codable, Sendable { case down, up, move; case repeated = "repeat" }
 enum WizardInputListeningState: String, Codable, Sendable { case listening, paused }
 enum WizardInputPauseReason: String, Codable, Sendable {
     case active, baseline, afterObservation, inactive, background, notVisible, sessionStopped, expired, storageError, reconnecting
@@ -714,6 +718,7 @@ struct WizardPublicInputEvent: Codable, Equatable, Sendable {
         && processedElapsedSeconds.isFinite && processedElapsedSeconds >= elapsedSeconds
         && WizardPublicInputElement.accepts(element, channel: channel)
         && WizardPublicInputElement.acceptsValue(value, element: element, channel: channel)
+        && ((phase == .move) == (channel == .gcMouse && element == "mouse.move"))
         && (phase != .repeated || (channel == .focusedView && value == 1))
         && compatibilityKind == WizardPublicInputElement.compatibilityKind(element)
     }
@@ -765,7 +770,7 @@ struct WizardInputCapture: Codable, Equatable, Sendable {
             channel: channel, sourceID: sourceID, element: element, phase: phase, value: value,
             compatibilityKind: WizardPublicInputElement.compatibilityKind(element))
         guard event.consistent,
-              sources.contains(where: { $0.id == sourceID && $0.channel == channel }) || (omittedSources > 0 && sourceID > sources.count && sourceID <= sources.count + omittedSources) else { return }
+              sources.contains(where: { $0.id == sourceID && $0.channel == channel && $0.elements.contains(element) }) || (omittedSources > 0 && sourceID > sources.count && sourceID <= sources.count + omittedSources) else { return }
         totalEvents += 1
         if omittedEvents == 0 && events.count < 2048 { events.append(event) } else { omittedEvents += 1 }
         lastEvent = event
@@ -819,6 +824,7 @@ final class WizardInputDeliveryBuffer: @unchecked Sendable {
     func offer(_ receipt: Receipt) -> Bool {
         guard receipt.elapsed.isFinite, receipt.elapsed >= 0, receipt.elapsed < 900,
               WizardPublicInputElement.accepts(receipt.element, channel: receipt.channel),
+              (receipt.phase == .move) == (receipt.channel == .gcMouse && receipt.element == "mouse.move"),
               receipt.phase != .repeated || (receipt.channel == .focusedView && receipt.value == 1),
               WizardPublicInputElement.acceptsValue(receipt.value, element: receipt.element, channel: receipt.channel) else { return false }
         lock.lock(); defer { lock.unlock() }
@@ -2099,7 +2105,7 @@ extension WizardDraft {
             && (self.operationEvidence?.consistent ?? true)
             && (step == .switchToNinebot || self.operationEvidence?.guidedKeys?.active != true)
             && (self.metadataBudget?.consistent ?? true)
-            && (self.captureBuild == nil || ["0.9.24-B52","0.9.25-B53","0.9.26-B54","0.9.27-B55","0.9.28-B56","0.9.29-B57","0.9.30-B58","0.9.31-B59","0.9.32-B60","0.9.33-B61","0.9.34-B62","0.9.35-B63","0.9.36-B64","0.9.37-B65"].contains(self.captureBuild ?? ""))
+            && (self.captureBuild == nil || ["0.9.24-B52","0.9.25-B53","0.9.26-B54","0.9.27-B55","0.9.28-B56","0.9.29-B57","0.9.30-B58","0.9.31-B59","0.9.32-B60","0.9.33-B61","0.9.34-B62","0.9.35-B63","0.9.36-B64","0.9.37-B65","0.9.38-B66","0.9.39-B67","0.9.40-B68","0.9.41-B69","0.9.42-B70","0.9.43-B71","0.9.44-B72"].contains(self.captureBuild ?? ""))
             && (self.bleBroadcastStats?.consistent ?? true)
             && (self.buttonOnly != true || (self.operationEvidence.map { $0.foregroundCallbacks == 0 && $0.backgroundCallbacks == 0 && $0.foregroundScanStarts == 0 && $0.backgroundScanStarts == 0 && $0.activityObservation == nil } ?? true))
             // The operation monitor does not exist until the baseline has been saved.

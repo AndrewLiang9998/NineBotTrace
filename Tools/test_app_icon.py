@@ -20,4 +20,6 @@ class AppIconTests(unittest.TestCase):
         self.assertIsNotNone(build)
         self.assertRegex(project, r"isa = PBXResourcesBuildPhase;[^\n]*files = \([^)]*"+build.group(1)+r"(?:,|\))")
         self.assertEqual(project.count("ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;"),2)
-        self.assertIn("CFBundlePrimaryIcon:CFBundleIconName",(ROOT/".github/workflows/build.yml").read_text())
+        self.assertIn('"icon_name"', (ROOT/"Tools/verify_app_product.py").read_text())
+        for gate in ("Tools/verify_macos_release.sh", "Tools/build_iphoneos.sh"):
+            self.assertIn("Tools/verify_app_product.py", (ROOT/gate).read_text())

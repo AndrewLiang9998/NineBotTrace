@@ -1,0 +1,440 @@
+import Foundation
+import CoreFoundation
+
+// Read-only inventory layered above the independent collectors. A parsed count is
+// a count of retained records, never all radio packets or a physical-key verdict.
+enum EvidenceCatalog {
+    struct Limits: Sendable {
+        var maxFileBytes: Int64 = 2 * 1024 * 1024 * 1024
+        var maxExportBytes: Int64 = 4 * 1024 * 1024 * 1024
+        var reserveBytes: Int64 = 64 * 1024 * 1024
+        var maxRecords = 4096
+        var maxDirectoryEntries = 16384
+        var maxDepth = 8
+        var maxJSONBytes = 8 * 1024 * 1024
+        var maxJSONLBytes: Int64 = 128 * 1024 * 1024
+        var maxJSONLLines = 100_000
+        var maxLineBytes = 1024 * 1024
+        var maxInventoryParseBytes: Int64 = 256 * 1024 * 1024
+        var valid: Bool {
+            maxFileBytes > 0 && maxFileBytes <= 8 * 1024 * 1024 * 1024 &&
+            maxExportBytes > 0 && maxExportBytes <= 32 * 1024 * 1024 * 1024 &&
+            reserveBytes >= 0 && reserveBytes <= 32 * 1024 * 1024 * 1024 &&
+            (1...100_000).contains(maxRecords) && (1...1_000_000).contains(maxDirectoryEntries) &&
+            (1...32).contains(maxDepth) && (1...64 * 1024 * 1024).contains(maxJSONBytes) &&
+            maxJSONLBytes > 0 && maxJSONLBytes <= 1024 * 1024 * 1024 &&
+            (1...1_000_000).contains(maxJSONLLines) && (1...8 * 1024 * 1024).contains(maxLineBytes) &&
+            maxInventoryParseBytes > 0 && maxInventoryParseBytes <= 2 * 1024 * 1024 * 1024
+        }
+    }
+
+    struct Record: Identifiable, Codable, Sendable, Equatable {
+        var id: String { relativePath }
+        var source: String
+        var category: String
+        var relativePath: String
+        var name: String
+        var bytes: Int64
+        var modifiedEpoch: Double?
+        var startEpoch: Double?
+        var endEpoch: Double?
+        var parseStatus: String
+        var incomplete: Bool
+        var eventCount: Int?
+        var omittedEvents: Int?
+        var notes: [String]
+        var countBasis: String?
+        // Local identity only; omitted from bundle entries. Rechecked before export.
+        var snapshotToken: String?
+    }
+
+    struct Inventory: Sendable {
+        var records: [Record]
+        var scannedFiles: Int
+        var omittedRecords: Int
+        var unreadableFiles: Int
+        var warnings: [String]
+    }
+
+    enum Failure: Error, LocalizedError {
+        case invalidLimits, unsafePath, invalidSource, tooLarge, insufficientSpace
+        case sourceChanged, invalidSelection, invalidJSON, ioFailure
+        var errorDescription: String? {
+            switch self {
+            case .invalidLimits: return "证据处理限额无效。"
+            case .unsafePath: return "路径包含越界、符号链接或非普通文件，已停止。"
+            case .invalidSource: return "此文件类型或文件状态不支持保留。"
+            case .tooLarge: return "文件或导出总量超过限额，未产生部分导出。"
+            case .insufficientSpace: return "可用空间不足，未开始复制。"
+            case .sourceChanged: return "文件在盘点或复制期间改变，请停止相关采集并刷新后重试。"
+            case .invalidSelection: return "请选择有效且未重复的证据记录。"
+            case .invalidJSON: return "JSON 无效、重复字段、非有限数值或结构超过限额。"
+            case .ioFailure: return "读取或保存证据失败。"
+            }
+        }
+    }
+
+    static let sourceDirectories = ["WizardDiagnostics", "ReturnKeyLab-v2", "GATTObservations", "NineBotTraceGATT",
+        "NineBotTrace-LocalCaptures", "NineBotTrace", "RadioSurvey-v1", "ProjectionSurvey-v1", "EvidenceImports-v1"]
+
+    static func scan(applicationSupport: URL, limits: Limits = .init()) throws -> Inventory {
+        guard limits.valid else { throw Failure.invalidLimits }
+        try Task.checkCancellation()
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: applicationSupport.path) else {
+            return Inventory(records: [], scannedFiles: 0, omittedRecords: 0, unreadableFiles: 0, warnings: [])
+        }
+        let root = try EvidenceFileIO.canonicalDirectory(applicationSupport)
+        var result = Inventory(records: [], scannedFiles: 0, omittedRecords: 0, unreadableFiles: 0, warnings: [])
+        var enumerated = 0
+        var parsingBudget = limits.maxInventoryParseBytes
+        var parseLimitReported = false
+        var stopped = false
+        for source in sourceDirectories {
+            if stopped { break }
+            let directory = root.appendingPathComponent(source, isDirectory: true)
+            if (try? fm.destinationOfSymbolicLink(atPath: directory.path)) != nil {
+                result.unreadableFiles += 1; result.warnings.append("Rejected source directory symbolic link: \(source)"); continue
+            }
+            guard fm.fileExists(atPath: directory.path) else { continue }
+            do { try EvidenceFileIO.validateDirectory(directory) } catch {
+                result.unreadableFiles += 1; result.warnings.append("Rejected source directory: \(source)"); continue
+            }
+            guard let listing = fm.enumerator(at: directory,
+                includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey],
+                options: [.skipsHiddenFiles], errorHandler: { _, _ in
+                    result.unreadableFiles += 1
+                    if result.warnings.count < 128 { result.warnings.append("Directory entry unreadable in: \(source)") }
+                    return true
+                }) else {
+                result.unreadableFiles += 1; result.warnings.append("Cannot enumerate: \(source)"); continue
+            }
+            while let url = listing.nextObject() as? URL {
+                try Task.checkCancellation()
+                enumerated += 1
+                if enumerated > limits.maxDirectoryEntries || result.records.count >= limits.maxRecords {
+                    result.omittedRecords += 1
+                    result.warnings.append("Inventory limit reached; omittedRecords is a lower bound, remaining count unknown.")
+                    stopped = true; break
+                }
+                let relative = String(url.path.dropFirst(root.path.count + 1))
+                do {
+                    let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey])
+                    if values.isSymbolicLink == true {
+                        listing.skipDescendants(); result.unreadableFiles += 1
+                        result.warnings.append("Skipped symbolic link: \(relative)"); continue
+                    }
+                    if relative.split(separator: "/").count > limits.maxDepth {
+                        listing.skipDescendants(); result.omittedRecords += 1
+                        result.warnings.append("Depth limit: \(relative); descendant count unknown."); continue
+                    }
+                    if values.isDirectory == true { continue }
+                    guard values.isRegularFile == true else {
+                        result.unreadableFiles += 1; continue
+                    }
+                    result.scannedFiles += 1
+                    let lower = url.lastPathComponent.lowercased()
+                    let size = try EvidenceFileIO.snapshotRelative(relative, root: root).bytes
+                    let anticipated: Int64
+                    if lower.hasSuffix(".jsonl") || lower.hasSuffix(".jsonl.tmp") { anticipated = min(size, limits.maxJSONLBytes) }
+                    else if lower.hasSuffix(".json") || lower.hasSuffix(".nbtsdk") { anticipated = size <= limits.maxJSONBytes ? size : 0 }
+                    else { anticipated = 0 }
+                    let allowParsing = anticipated <= parsingBudget
+                    if allowParsing { parsingBudget -= anticipated }
+                    else if !parseLimitReported {
+                        result.warnings.append("Inventory parsing byte budget reached; remaining originals listed with unknown counts.")
+                        parseLimitReported = true
+                    }
+                    var record = try inspect(relativePath: relative, root: root, limits: limits, allowParsing: allowParsing)
+                    if let displayName = importDisplayName(for: record, root: root) { record.name = displayName }
+                    result.records.append(record)
+                } catch is CancellationError { throw CancellationError() }
+                catch {
+                    result.unreadableFiles += 1
+                    // Damaged entries remain visible rather than disappearing from history.
+                    result.records.append(Record(source: source, category: "unknown", relativePath: relative,
+                        name: url.lastPathComponent, bytes: -1, parseStatus: "unreadable", incomplete: true,
+                        notes: ["File metadata or content could not be read."]))
+                }
+            }
+        }
+        result.records.sort { ($0.modifiedEpoch ?? 0, $0.relativePath) > ($1.modifiedEpoch ?? 0, $1.relativePath) }
+        if result.warnings.count > 128 {
+            let dropped = result.warnings.count - 128
+            result.warnings = Array(result.warnings.prefix(128)) + ["\(dropped) additional inventory warnings omitted."]
+        }
+        return result
+    }
+
+    static func safeDisplayName(_ original: String) -> String? {
+        guard original.utf8.count <= 4096, !original.contains("/"), !original.contains("\\") else { return nil }
+        let cleaned = String(String.UnicodeScalarView(original.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }))
+        let name = String(cleaned.prefix(255))
+        return name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : name
+    }
+
+    private static func importDisplayName(for record: Record, root: URL) -> String? {
+        guard record.source == "EvidenceImports-v1", !record.relativePath.hasSuffix(".import.json") else { return nil }
+        do {
+            let relative = record.relativePath + ".import.json"
+            let input = try EvidenceFileIO.openRelative(relative, root: root)
+            defer { try? input.close() }
+            let before = try EvidenceFileIO.snapshot(input)
+            guard before.bytes > 0, before.bytes <= 16 * 1024 else { return nil }
+            let data = try input.read(upToCount: 16 * 1024 + 1) ?? Data()
+            guard data.count == before.bytes, try EvidenceFileIO.snapshot(input).token == before.token,
+                  try EvidenceFileIO.snapshotRelative(relative, root: root).token == before.token else { return nil }
+            let receipt = try strictJSONObject(data)
+            guard receipt["schema"] as? String == "EvidenceImport-v1",
+                  receipt["relativePath"] as? String == record.relativePath,
+                  nonnegativeInteger(receipt["bytes"]) == Int(record.bytes),
+                  let original = receipt["originalName"] as? String,
+                  let hash = receipt["sha256"] as? String, hash.count == 64,
+                  hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+            return safeDisplayName(original)
+        } catch { return nil } // Display metadata never changes path or evidence classification.
+    }
+
+    static func inspect(relativePath: String, root: URL, limits: Limits, allowParsing: Bool = true) throws -> Record {
+        let input = try EvidenceFileIO.openRelative(relativePath, root: root)
+        defer { try? input.close() }
+        let initial = try EvidenceFileIO.snapshot(input)
+        let source = relativePath.split(separator: "/").first.map(String.init) ?? "unknown"
+        let name = URL(fileURLWithPath: relativePath).lastPathComponent
+        var record = Record(source: source, category: "externalOriginal", relativePath: relativePath,
+            name: name, bytes: initial.bytes, modifiedEpoch: initial.modifiedEpoch,
+            parseStatus: "originalOnly", incomplete: false, notes: ["Only retained original bytes; communication content not parsed."],
+            snapshotToken: initial.token)
+        let lower = name.lowercased()
+        if source == "NineBotTraceGATT" && lower.hasSuffix(".jsonl") {
+            record.category = "legacyGATT"
+            record.notes = ["Legacy B58 kind/payload(base64) original; modern GATT semantics do not apply."]
+        }
+        if lower.hasSuffix(".partial") || lower.hasSuffix(".tmp") || lower.hasSuffix(".partial.jsonl") {
+            record.incomplete = true; record.notes.append("Unfinished file suffix.")
+        }
+        if initial.bytes > limits.maxFileBytes {
+            record.parseStatus = "limited"; record.incomplete = true
+            record.notes.append("Exceeds per-file export/import limit.")
+            return record
+        }
+        if !allowParsing {
+            record.parseStatus = "limited"; record.incomplete = true
+            record.notes = ["Inventory parsing budget reached; original retained with unknown event count."]
+            return record
+        }
+        do {
+            if lower.hasSuffix(".jsonl") || lower.hasSuffix(".jsonl.tmp") {
+                record.category = source == "NineBotTraceGATT" ? "legacyGATT" :
+                    source == "GATTObservations" || lower.hasPrefix("ninebot-gatt-") ? "gatt" : "jsonl"
+                try inspectLines(input, record: &record, limits: limits)
+            } else if lower.hasSuffix(".json") || lower.hasSuffix(".nbtsdk") {
+                guard initial.bytes <= Int64(limits.maxJSONBytes) else {
+                    record.parseStatus = "limited"; record.incomplete = true
+                    record.notes = ["JSON parsing byte limit reached; original retained without parsing."]
+                    return record
+                }
+                let data = try input.read(upToCount: limits.maxJSONBytes + 1) ?? Data()
+                guard data.count == initial.bytes else { throw Failure.sourceChanged }
+                try inspectJSON(strictJSONObject(data), record: &record)
+            }
+            guard try EvidenceFileIO.snapshot(input).token == initial.token,
+                  try EvidenceFileIO.snapshotRelative(relativePath, root: root).token == initial.token else {
+                throw Failure.sourceChanged
+            }
+        } catch is CancellationError { throw CancellationError() }
+        catch Failure.sourceChanged {
+            record.parseStatus = "changed"; record.incomplete = true; record.eventCount = nil
+            record.countBasis = nil; record.notes = ["Changed during inventory; refresh before export."]
+        } catch {
+            record.parseStatus = "invalid"; record.incomplete = true; record.eventCount = nil
+            record.countBasis = nil; record.notes = ["Malformed or unsupported structure; original remains unchanged."]
+        }
+        return record
+    }
+
+    private static func inspectJSON(_ object: [String: Any], record: inout Record) throws {
+        let schema = object["schema"] as? String
+        let known = ["ReturnKeyLab-v2", "RadioSurvey-v1", "ProjectionSurvey-v1"]
+        if let schema, known.contains(schema) {
+            let sampleKey = schema == "RadioSurvey-v1" ? "samples" : "events"
+            guard let samples = object[sampleKey] as? [[String: Any]],
+                  let status = object["status"] as? String,
+                  let created = finiteNumber(object["createdEpoch"]), created >= 0,
+                  let total = nonnegativeInteger(object[schema == "RadioSurvey-v1" ? "totalTargetCallbacks" : "totalEvents"]),
+                  let dropped = nonnegativeInteger(object[schema == "RadioSurvey-v1" ? "droppedSamples" : "droppedEvents"]),
+                  total == samples.count + dropped else { throw Failure.invalidJSON }
+            let states = schema == "ReturnKeyLab-v2" ? ["recording", "closed", "recoveredInterrupted"] :
+                schema == "RadioSurvey-v1" ? ["recording", "closed"] : ["recording", "finished", "interrupted"]
+            guard states.contains(status) else { throw Failure.invalidJSON }
+            record.category = schema == "ReturnKeyLab-v2" ? "returnLab" : schema == "RadioSurvey-v1" ? "radioSurvey" : "projectionSurvey"
+            record.startEpoch = created
+            record.endEpoch = finiteNumber(object["endedEpoch"])
+            record.eventCount = samples.count; record.omittedEvents = dropped
+            record.countBasis = "retainedRecords"
+            record.parseStatus = "parsedMetadata"; record.notes = ["Counts retained records only; schema metadata is not a physical-key or device-identity verification."]
+            record.incomplete = record.incomplete || !["closed", "finished"].contains(status) || dropped > 0
+            for field in ["droppedCoverage", "droppedMarkers", "clockDiscontinuities", "truncatedPayloadBytes",
+                          "truncatedTextCharacters", "omittedFieldNames", "omittedServiceDataEntries", "omittedServiceDataBytes", "omittedUUIDs", "unsupportedFieldCount", "malformedFieldCount"] {
+                if let value = object[field] {
+                    guard let count = nonnegativeInteger(value) else { throw Failure.invalidJSON }
+                    if count > 0 { record.incomplete = true; record.notes.append("\(field)=\(count)") }
+                }
+            }
+            if schema == "RadioSurvey-v1" {
+                if let retained = object["retainedSamples"], nonnegativeInteger(retained) != samples.count { throw Failure.invalidJSON }
+                record.notes.append("OS-dropped advertisements and RF coverage are unknown.")
+            }
+            return
+        }
+        if let timeline = object["timeline"] as? [[String: Any]],
+            (record.source == "WizardDiagnostics" || (object["tool"] as? String)?.contains("OneButtonWizard") == true) {
+            record.category = "wizard"; record.parseStatus = "parsedMetadata"
+            record.eventCount = timeline.count; record.countBasis = "retainedTimelineRecords"
+            record.startEpoch = finiteNumber(object["startedWall"])
+            record.omittedEvents = nonnegativeInteger(object["omittedEvents"])
+            record.incomplete = record.incomplete || (record.omittedEvents ?? 0) > 0 || object["clockValid"] as? Bool == false
+            if let step = nonnegativeInteger(object["step"]), step != 5 { record.incomplete = true }
+            record.notes = ["Timeline entries counted; independent input/media/BLE arrays remain in the original report."]
+            if object["returnKeyContext"] != nil || (object["operationEvidence"] as? [String: Any])?["returnKeyContext"] != nil ||
+               (object["captureBuild"] as? String)?.contains("B68") == true {
+                record.notes.append("B68 legacy fields retained unchanged; return-key semantics not validated.")
+            }
+            return
+        }
+        if record.name == "capture-local.json", let marks = object["marks"] as? [[String: Any]] {
+            record.category = "localCapture"; record.parseStatus = "parsedMetadata"
+            record.eventCount = marks.count; record.countBasis = "retainedMarks"
+            record.startEpoch = finiteNumber(object["startedUnix"])
+            record.incomplete = record.incomplete || object["ended"] as? Bool != true || object["clockValid"] as? Bool == false
+            record.notes = ["Manual capture marks; marks do not confirm physical input or protocol capture."]
+        } else if record.name == "local-session.json" || record.source == "NineBotTrace" {
+            record.category = "trace"; record.parseStatus = "parsedMetadata"
+            record.notes = ["Legacy session metadata read; event semantics and capture completeness not inferred."]
+        } else if record.name.hasSuffix(".sha256.json") || record.name == "integrity-manifest.json" || object["schema"] as? String == "EvidenceImport-v1" {
+            record.category = "integrity"; record.parseStatus = "parsedMetadata"
+            record.notes = ["Integrity metadata only; this inventory does not verify its referenced bytes."]
+        } else {
+            record.parseStatus = "originalOnly"
+            record.notes = ["Valid JSON with an unsupported schema; only original retained. No event count inferred."]
+        }
+    }
+
+    private static func inspectLines(_ input: FileHandle, record: inout Record, limits: Limits) throws {
+        var pending = Data(); var consumed: Int64 = 0; var lines = 0; var physicalLines = 0; var events = 0
+        var invalid = 0; var limited = false; var sawStart = false; var sawEnd = false
+        var endComplete = false; var expectedLines: Int?; var notifications: Int?
+        func consume(_ line: Data) {
+            physicalLines += 1
+            guard !line.allSatisfy({ [9, 10, 13, 32].contains($0) }) else { return }
+            lines += 1
+            do {
+                let obj = try strictJSONObject(line)
+                if record.category == "gatt" {
+                    let kind = obj["type"] as? String
+                    if kind == "notification" { events += 1 }
+                    if kind == "session_start" {
+                        if sawStart { invalid += 1 }; sawStart = true
+                        record.startEpoch = finiteNumber(obj["epochSeconds"])
+                    }
+                    if kind == "session_end" {
+                        if sawEnd { invalid += 1 }; sawEnd = true
+                        endComplete = obj["complete"] as? Bool == true && nonnegativeInteger(obj["writeErrors"]) == 0
+                        expectedLines = nonnegativeInteger(obj["expectedLines"])
+                        notifications = nonnegativeInteger(obj["totalNotifications"])
+                        if let elapsed = finiteNumber(obj["elapsedSeconds"]), elapsed >= 0, let start = record.startEpoch {
+                            record.endEpoch = start + elapsed
+                        }
+                    } else if sawEnd { invalid += 1 }
+                } else { events += 1 }
+            } catch { invalid += 1 }
+        }
+        while true {
+            try Task.checkCancellation()
+            let chunk = try input.read(upToCount: min(64 * 1024, Int(max(1, limits.maxJSONLBytes - consumed + 1)))) ?? Data()
+            if chunk.isEmpty { break }
+            consumed += Int64(chunk.count)
+            if consumed > limits.maxJSONLBytes { limited = true; break }
+            pending.append(chunk)
+            while let newline = pending.firstIndex(of: 10) {
+                let length = pending.distance(from: pending.startIndex, to: newline)
+                if length > limits.maxLineBytes || physicalLines >= limits.maxJSONLLines { limited = true; break }
+                consume(Data(pending[..<newline])); pending.removeSubrange(...newline)
+            }
+            if limited || pending.count > limits.maxLineBytes { limited = true; break }
+        }
+        if !limited && !pending.isEmpty {
+            if physicalLines >= limits.maxJSONLLines { limited = true } else { consume(pending) }
+        }
+        record.parseStatus = limited ? "limited" : invalid > 0 ? "invalid" : "parsedMetadata"
+        record.eventCount = invalid == 0 ? events : nil
+        record.countBasis = invalid == 0 ? (limited ? "parsedPrefixRecords" : "retainedRecords") : nil
+        record.incomplete = record.incomplete || limited || invalid > 0
+        record.notes = ["Bounded JSONL inventory; cryptographic sidecars and experiment windows require the offline analyzer."]
+        if invalid > 0 { record.notes.append("Malformed or inconsistent records: \(invalid).") }
+        if limited { record.notes.append("Parsing limit reached; count covers only parsed prefix, original is unchanged.") }
+        if record.category == "gatt" {
+            record.incomplete = record.incomplete || !sawStart || !sawEnd || !endComplete || expectedLines != lines || notifications != events
+        } else if record.category == "legacyGATT" {
+            if invalid == 0 { record.countBasis = limited ? "parsedPrefixLegacyJSONLRecords" : "retainedLegacyJSONLRecords" }
+            record.notes = ["Legacy B58 kind/payload(base64) JSONL; only JSON record syntax counted. Original bytes retained unchanged.",
+                "Modern GATT type/hex/base64, window and sidecar semantics do not apply. Protocol completeness, device identity and physical-key mapping remain unverified."]
+            if record.relativePath.lowercased().hasSuffix(".partial.jsonl") { record.notes.append("Legacy partial file: final rename was not completed.") }
+            if invalid > 0 { record.notes.append("Malformed legacy JSON records: \(invalid).") }
+            if limited { record.notes.append("Parsing limit reached; count covers only the parsed prefix.") }
+        }
+    }
+
+    static func finiteNumber(_ value: Any?) -> Double? {
+        guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite else { return nil }
+        return n.doubleValue
+    }
+
+    static func nonnegativeInteger(_ value: Any?) -> Int? {
+        guard let n = finiteNumber(value), n >= 0, n <= 9_007_199_254_740_991, n.rounded(.towardZero) == n else { return nil }
+        return Int(n)
+    }
+
+    // JSONSerialization alone accepts duplicate keys. Reject those, excessive
+    // nesting, and non-finite/overflow numeric values before using metadata.
+    static func strictJSONObject(_ data: Data) throws -> [String: Any] {
+        let bytes = [UInt8](data)
+        struct Frame { var object: Bool; var expectingKey: Bool; var keys = Set<String>() }
+        var stack: [Frame] = []; var i = 0
+        while i < bytes.count {
+            switch bytes[i] {
+            case 34:
+                let begin = i; i += 1
+                while i < bytes.count {
+                    if bytes[i] == 92 { i += 2; continue }
+                    if bytes[i] == 34 { break }; i += 1
+                }
+                guard i < bytes.count else { throw Failure.invalidJSON }
+                if !stack.isEmpty && stack[stack.count - 1].object && stack[stack.count - 1].expectingKey {
+                    guard let key = try JSONSerialization.jsonObject(with: Data(bytes[begin...i]), options: [.fragmentsAllowed]) as? String,
+                          stack[stack.count - 1].keys.insert(key).inserted else { throw Failure.invalidJSON }
+                    stack[stack.count - 1].expectingKey = false
+                }
+            case 123, 91:
+                guard stack.count < 64 else { throw Failure.invalidJSON }
+                stack.append(Frame(object: bytes[i] == 123, expectingKey: bytes[i] == 123))
+            case 125, 93:
+                guard !stack.isEmpty else { throw Failure.invalidJSON }; stack.removeLast()
+            case 44:
+                if !stack.isEmpty && stack[stack.count - 1].object { stack[stack.count - 1].expectingKey = true }
+            default: break
+            }
+            i += 1
+        }
+        guard stack.isEmpty, let result = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw Failure.invalidJSON }
+        var visited = 0
+        func validate(_ value: Any) throws {
+            visited += 1; guard visited <= 200_000 else { throw Failure.invalidJSON }
+            if let number = value as? NSNumber, !number.doubleValue.isFinite { throw Failure.invalidJSON }
+            if let dictionary = value as? [String: Any] { for item in dictionary.values { try validate(item) } }
+            else if let array = value as? [Any] { for item in array { try validate(item) } }
+        }
+        try validate(result)
+        return result
+    }
+}

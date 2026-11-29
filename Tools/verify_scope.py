@@ -7,11 +7,23 @@ media=(root/"App/MediaInputProbe.swift").read_text(encoding="utf-8")
 nonmedia="\n".join(p.read_text(encoding="utf-8") for folder in ("App","Core","LiveActivity") for p in (root/folder).glob("*.swift") if p != root/"App/MediaInputProbe.swift")
 for token in ("MPRemoteCommandCenter", ".setActive(", ".setCategory("):
     assert token not in nonmedia, "Media API outside explicit probe: "+token
-assert "isOtherAudioPlaying" in media and "numberOfLoops = 0" in media and "time()+60" in media and "timestamp < expires" in media and "removeTarget(handler)" in media
+assert "isOtherAudioPlaying" in media and "numberOfLoops = 0" in media and "time()+B67MediaRenewalPlan.windowSeconds" in media and "timestamp < expires" in media and "removeTarget(handler)" in media
+assert "static let windowSeconds: Double = 60" in (root/"Core/MediaDiagnostics.swift").read_text()
 gatt=(root/"App/GATTObservationProbe.swift").read_text(encoding="utf-8")
 nongatt="\n".join(p.read_text(encoding="utf-8") for folder in ("App","Core","LiveActivity") for p in (root/folder).glob("*.swift") if p != root/"App/GATTObservationProbe.swift")
 for token in (".connect(", ".setNotifyValue(", ".discoverServices(", ".cancelPeripheralConnection("):
     assert token not in nongatt, "GATT API outside isolated probe: "+token
+radio=(root/"App/BluetoothSurveyProbe.swift").read_text(encoding="utf-8")
+radio_view=(root/"App/BluetoothSurveyView.swift").read_text(encoding="utf-8")
+# The radio survey has its own opt-in, foreground-only scan. It does not add a
+# second GATT connection owner or an implicit restoration manager.
+assert radio.count("CBCentralManager(")==1 and radio.count(".scanForPeripherals(")==1
+for token in ("CBCentralManagerOptionRestoreIdentifierKey", "registerForConnectionEvents", ".stopAll("):
+    assert token not in radio, "Survey unexpectedly controls a persistent radio owner: "+token
+appear=radio.split("func appear()",1)[1].split("func leave()",1)[0]
+assert "CBCentralManager(" not in appear and "beginScan(" not in appear
+assert "model.startDiscovery()" in radio_view and '"survey.bluetooth.start"' in radio_view
+assert "model.startCapture(duration:" in radio_view and '"survey.bluetooth.record"' in radio_view
 for token in (".writeValue(", ".readValue(", "NEHotspotConfigurationManager", "NETunnelProvider", "startUpdatingLocation", "requestAlwaysAuthorization", "startWirelessControllerDiscovery"):
     if token in s: raise SystemExit("Forbidden active operation: "+token)
 p=plistlib.loads((root/"App/Info.plist").read_bytes())
@@ -52,9 +64,8 @@ assert "WizardSanitizedReport" in (root/"Core/WizardEvidence.swift").read_text()
 assert "withTaskCancellationHandler" in app_txt
 assert "case suspectedDashboard" in (root/"Core/WizardEvidence.swift").read_text()
 assert "self.draft.before = value" in app_txt and "self.draft.after = value" in app_txt
-print("PASS: B65 source scope guard (passive wizard, gated single TCP endpoint, local metadata filtering, user-directed transfer)")
-
 # Main operation observer is bounded, does not connect or start discovery of controllers.
 assert "WizardOperationBudget.permits" in app_txt and "endOperationMonitor()" in app_txt
 assert "startWirelessControllerDiscovery" not in app_txt
 assert "toggleMediaTest()" in app_txt and "mediaProbe?.suspend()" in app_txt
+print("PASS: B72 source scope guard (isolated GATT/media ownership, explicit radio survey, gated single TCP endpoint, user-directed transfer)")

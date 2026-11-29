@@ -1,0 +1,17 @@
+warning: '--skip-update' option is deprecated and will be removed in a future release
+[0/1] Planning build
+Building for debugging...
+[0/3] Write swift-version-79FF0CD16922ED3A.txt
+Build complete! (2.52s)
+Test Suite 'Selected tests' started at 2026-11-28 10:43:41.281
+Test Suite 'IntegrationB49Tests' started at 2026-11-28 10:43:41.285
+Test Case 'IntegrationB49Tests.testSwiftReportOriginalsAndDesktopFixture' started at 2026-11-28 10:43:41.285
+Test Case 'IntegrationB49Tests.testSwiftReportOriginalsAndDesktopFixture' passed (0.021 seconds)
+Test Suite 'IntegrationB49Tests' passed at 2026-11-28 10:43:41.306
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.021 (0.021) seconds
+Test Suite 'Selected tests' passed at 2026-11-28 10:43:41.306
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.021 (0.021) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.2.1 (c9d57c83568b06d)
+↳ Target Platform: x86_64-unknown-linux-gnu
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.

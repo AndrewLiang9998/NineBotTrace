@@ -17,12 +17,14 @@ class B38Tests(unittest.TestCase):
         self.assertIsNone(select(data,'26.2'))
     def test_no_old_or_malformed_runtime_fallback(self):
         self.assertIsNone(select({'devices':{'com.apple.CoreSimulator.SimRuntime.iOS-26-4':[{'name':'iPhone','isAvailable':True,'udid':'00000000-0000-0000-0000-000000000001'}], 'com.apple.CoreSimulator.SimRuntime.iOS-27-2':[{'name':'iPhone','isAvailable':True,'udid':'invalid'}]}}))
-    def test_manual_ci_and_real_ios27_sdk_gate(self):
+    def test_manual_ci_uses_the_shared_apple_sdk_gate(self):
         y=(ROOT/'.github/workflows/build.yml').read_text()
-        self.assertIn('runs-on: xcode-27',y)
-        self.assertIn('Xcode_27.2.app/Contents/Developer',y)
-        self.assertIn('xcrun --sdk iphoneos --show-sdk-version',y)
-        self.assertIn('Tools/select_ios27_simulator.py',y)
+        self.assertIn('runs-on: macos-latest',y)
+        self.assertIn('bash Tools/verify_macos_release.sh',y)
+        gate=(ROOT/'Tools/verify_macos_release.sh').read_text()
+        self.assertIn('xcrun --sdk iphoneos --show-sdk-version',gate)
+        self.assertIn('Tools/select_ios_simulator.py',gate)
+        self.assertNotIn('simctl erase',gate+y)
         self.assertIn('workflow_dispatch:',y)
         self.assertEqual(plistlib.loads((ROOT/'App/NineBotTrace.entitlements').read_bytes()),{})
     def test_activity_deadline_is_cancellable_and_status_is_rendered(self):

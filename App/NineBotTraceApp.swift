@@ -14,89 +14,121 @@ import GameController
     }
     var body:some Scene { WindowGroup { TraceHome() } }
 }
+// Shared presentation tokens. System surfaces remain adaptive to light/dark mode.
+enum TraceAppearance {
+    static let primaryBlue = Color(red: 0.04, green: 0.32, blue: 0.76)
+    static let accent = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.47, green: 0.68, blue: 1, alpha: 1)
+            : UIColor(red: 0.04, green: 0.32, blue: 0.76, alpha: 1)
+    })
+    static let ink = Color(red: 0.055, green: 0.10, blue: 0.18)
+}
 private struct TraceFeatureRow: View {
     let title: String
     let subtitle: String
     let icon: String
-    let tint: Color
+    @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 42
+
+    init(title: String, subtitle: String, icon: String) {
+        self.title = title; self.subtitle = subtitle; self.icon = icon
+    }
 
     var body: some View {
-        HStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(tint.opacity(0.16))
-                    .frame(width: 40, height: 40)
-                Image(systemName: icon)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(tint)
+        HStack(alignment: .center, spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(.title3, design: .default, weight: .semibold))
+                .foregroundStyle(TraceAppearance.accent)
+                .frame(width: min(iconSize, 58), height: min(iconSize, 58))
+                .background(TraceAppearance.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title).font(.body.weight(.semibold)).foregroundStyle(.primary)
+                Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.headline)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
+            Spacer(minLength: 0)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 8)
     }
 }
 
 struct TraceHome: View {
     var body: some View {
-        NavigationStack { OneButtonWizardView() }
+        CaptureStudioView()
+            .tint(TraceAppearance.accent)
     }
 }
 
-// The main screen is the only normal collection entry. Existing specialist tools
-// remain available from its settings sheet when the unified session is idle.
+// Specialist pages are intentionally not collection shortcuts. Keep legacy
+// stores reachable without listing their overlapping workflows on this screen.
 struct UnifiedAdvancedTools: View {
-    let openHistory: () -> Void
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
             List {
-                Section("采集记录与高级工具") {
-                    Button(action: openHistory) { Label("历史报告", systemImage: "clock.arrow.circlepath") }
-                        .accessibilityIdentifier("wizard.history")
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("按需补充诊断").font(.title2.bold())
+                        Text("只测返回键？回首页即可，不需要配置这里。")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }.padding(.vertical, 8)
+                }
+                Section("补充采集") {
                     NavigationLink { GATTHandlebarLabView() } label: {
-                        TraceFeatureRow(title: "车把蓝牙直连探测（GATT）", subtitle: "手动连接本人车辆，只读订阅可通知特征值并自动过滤静置噪音", icon: "antenna.radiowaves.left.and.right", tint: .blue)
+                        TraceFeatureRow(title: "车辆蓝牙直连", subtitle: "仅在需要检查车辆公开蓝牙数据时使用", icon: "antenna.radiowaves.left.and.right")
                     }.accessibilityIdentifier("home.gattLab")
-                    NavigationLink { DiagnosticPage(purpose:.buttons,method:.systemWindow,guided:true) } label: {
-                        TraceFeatureRow(title: "车把按键采集", subtitle: "手动标记与官方日志对照（非实时 HID）", icon: "gamecontroller", tint: .indigo)
-                    }.accessibilityIdentifier("home.buttons")
-                    NavigationLink { CaptureGuide() } label: {
-                        TraceFeatureRow(
-                            title: "MMAX2 分步系统诊断",
-                            subtitle: "保存本机原件与操作时间线",
-                            icon: "waveform.path.ecg",
-                            tint: .orange
-                        )
-                    }.accessibilityIdentifier("home.capture")
-
-                    NavigationLink { DiagnosticPage(purpose:.projection,method:.systemWindow,guided:true) } label: {
-                        TraceFeatureRow(
-                            title: "测试投屏（系统日志时间线）",
-                            subtitle: "配合 Apple 蓝牙日志记录出画节点",
-                            icon: "display",
-                            tint: .teal
-                        )
-                    }.accessibilityIdentifier("home.projection")
-
+                }
+                Section("检查与分析") {
                     NavigationLink { PKLGQuickFilterView() } label: {
-                        TraceFeatureRow(title: "蓝牙日志快速筛选", subtitle: "离线查看记录长度、方向和帧统计", icon: "line.3.horizontal.decrease.circle", tint: .green)
+                        TraceFeatureRow(title: "系统蓝牙日志", subtitle: "选择已经保存的蓝牙日志，离线检查", icon: "doc.text.magnifyingglass")
                     }.accessibilityIdentifier("home.pklgFilter")
                     NavigationLink { DashboardLANProbeView() } label: {
-                        TraceFeatureRow(title: "实验性主动网络探测", subtitle: "手动确认单一端点的 TCP 连通性", icon: "network", tint: .blue)
+                        TraceFeatureRow(title: "投屏网络检查", subtitle: "已知目标地址时，检查单个网络端点", icon: "network")
                     }.accessibilityIdentifier("home.lanProbe")
-
-                    NavigationLink("投屏实时观察与技术报告"){DiagnosticPage(purpose:.projection,method:.live)}
-                    NavigationLink("按键实时观察与技术报告"){DiagnosticPage(purpose:.buttons,method:.live)}
-                    NavigationLink("旧版报告管理（不采集）") { DiagnosticPage(purpose:.legacy,method:.live) }
-                    Text("高级工具仅在主采集空闲时使用；主动网络检查另需明确确认。")
-                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section("帮助与兼容") {
+                    Link(destination: URL(string: "https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios")!) {
+                        TraceFeatureRow(title: "系统日志获取说明", subtitle: "查看 Apple 官方诊断指引", icon: "questionmark.circle")
+                    }
+                    NavigationLink { TraceLegacyTools() } label: {
+                        TraceFeatureRow(title: "旧版工具与记录", subtitle: "仅用于补充旧流程或读取旧版报告", icon: "archivebox")
+                    }.accessibilityIdentifier("home.legacyTools")
                 }
             }
-            .navigationTitle("记录与工具")
+            .listStyle(.insetGrouped)
+            .navigationTitle("高级工具")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() }.accessibilityIdentifier("advanced.close") } }
+        }.tint(TraceAppearance.accent)
+    }
+}
+
+private struct TraceLegacyTools: View {
+    var body: some View {
+        List {
+            Section {
+                Text("新采集请使用首页。这里保留旧版记录和必要的分步工具，不会自动开始采集。")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            Section("兼容工具") {
+                NavigationLink { DiagnosticPage(purpose:.buttons,method:.systemWindow,guided:true) } label: {
+                    TraceFeatureRow(title: "旧版按键时间线", subtitle: "手动标记，供系统日志对照", icon: "gamecontroller")
+                }.accessibilityIdentifier("home.buttons")
+                NavigationLink { CaptureGuide() } label: {
+                    TraceFeatureRow(title: "旧版分步诊断", subtitle: "MMAX2 本机日志及操作记录", icon: "waveform.path.ecg")
+                }.accessibilityIdentifier("home.capture")
+                NavigationLink { DiagnosticPage(purpose:.projection,method:.systemWindow,guided:true) } label: {
+                    TraceFeatureRow(title: "旧版投屏时间线", subtitle: "标记仪表出画与结束时间", icon: "display")
+                }.accessibilityIdentifier("home.projection")
+                NavigationLink { DiagnosticPage(purpose:.legacy,method:.live) } label: {
+                    TraceFeatureRow(title: "旧版报告管理", subtitle: "不开始新采集", icon: "doc.on.doc")
+                }
+            }
         }
+        .listStyle(.insetGrouped)
+        .navigationTitle("旧版工具")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

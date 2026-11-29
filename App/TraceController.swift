@@ -334,6 +334,8 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
             (gamepad.dpad.left,.left),(gamepad.dpad.right,.right),(gamepad.buttonA,.enter),(gamepad.buttonB,.escape)]
         let session=ticket
         for (button,key) in inputs {
+            // A specialist page must not replace another observer's handler.
+            guard button.pressedChangedHandler == nil else { continue }
             controllerButtons.append(button)
             button.pressedChangedHandler={ [weak self] _,_,pressed in
                 guard pressed else { return }

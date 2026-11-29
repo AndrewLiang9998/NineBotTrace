@@ -104,7 +104,7 @@ def stream_pklg_summary(path: Path, max_bytes: int = 128 * 1024 * 1024, max_time
     if first is not None:
         for stage, epoch in (("log_interval_start", first), ("log_interval_end", last)):
             events.append({"epoch": epoch, "timeBasis": "hci-record-timestamp", "source": "packetlogger-pklg", "stage": stage, "category": "log_coverage"})
-    return {"tool": "NineBotTrace-DesktopCompanion-0.9.37-B65", "fileBytes": size,
+    return {"tool": "NineBotTrace-DesktopCompanion-0.9.44-B72", "fileBytes": size,
             "integrityStatus": integrity, "corruptOffset": corrupt, "totalRecords": total,
             "aclRecordCount": acl, "bytesInspected": offset, "fileFullyInspected": integrity == "valid",
             "timelineEvents": events[:max(0, max_timeline_events)],
@@ -450,7 +450,7 @@ def sanitize_extended_wizard_metadata(wizard):
             try: result[output] = validator(wizard[field])
             except ValueError: failures.append(field + "_invalid")
     if "captureBuild" in wizard:
-        if wizard["captureBuild"] in ("0.9.24-B52","0.9.25-B53","0.9.26-B54","0.9.27-B55","0.9.28-B56","0.9.29-B57","0.9.30-B58","0.9.31-B59","0.9.32-B60","0.9.33-B61","0.9.34-B62","0.9.35-B63","0.9.36-B64","0.9.37-B65"): result["wizardCaptureBuild"] = wizard["captureBuild"]
+        if wizard["captureBuild"] in ("0.9.24-B52","0.9.25-B53","0.9.26-B54","0.9.27-B55","0.9.28-B56","0.9.29-B57","0.9.30-B58","0.9.31-B59","0.9.32-B60","0.9.33-B61","0.9.34-B62","0.9.35-B63","0.9.36-B64","0.9.37-B65","0.9.38-B66","0.9.39-B67","0.9.40-B68","0.9.41-B69","0.9.42-B70","0.9.43-B71","0.9.44-B72"): result["wizardCaptureBuild"] = wizard["captureBuild"]
         else: failures.append("captureBuild_invalid")
     if "buttonOnly" in wizard:
         value=wizard["buttonOnly"];op=wizard.get("operationEvidence")
@@ -581,7 +581,7 @@ PUBLIC_KEYBOARD_ELEMENTS = frozenset("key." + k for k in ("upArrow", "downArrow"
     "spacebar", "tab", "backspace", "deleteForward", "insert", "home", "end", "pageUp", "pageDown", "printScreen", "scrollLock", "pause",
     "numLock", "capsLock", "application", "keypadEnter", "mute", "volumeUp", "volumeDown", "leftControl", "leftShift", "leftAlt", "leftGUI",
     "rightControl", "rightShift", "rightAlt", "rightGUI")) | frozenset("key.f" + str(n) for n in range(1, 25))
-PUBLIC_MOUSE_ELEMENTS = frozenset(("mouse.left", "mouse.right", "mouse.middle", "mouse.scroll.up", "mouse.scroll.down", "mouse.scroll.left", "mouse.scroll.right"))
+PUBLIC_MOUSE_ELEMENTS = frozenset(("mouse.left", "mouse.right", "mouse.middle", "mouse.move", "mouse.scroll.up", "mouse.scroll.down", "mouse.scroll.left", "mouse.scroll.right"))
 PUBLIC_INPUT_CHANNELS = ("gameController", "gcKeyboard", "focusedView", "gcMouse")
 PUBLIC_COMPATIBILITY = {"dpad.up":"up", "key.upArrow":"up", "dpad.down":"down", "key.downArrow":"down", "dpad.left":"left", "key.leftArrow":"left",
     "dpad.right":"right", "key.rightArrow":"right", "button.a":"enter", "key.returnOrEnter":"enter", "key.keypadEnter":"enter",
@@ -602,15 +602,21 @@ def public_element(name, channel):
 def sanitize_public_input_event(item):
     if (not isinstance(item, dict) or not bounded_int(item.get("sequence"), 1, 1_000_000)
             or not bounded_int(item.get("sourceID"), 1, 1_000_000) or item.get("channel") not in PUBLIC_INPUT_CHANNELS
-            or item.get("phase") not in ("down", "up", "repeat") or not public_element(item.get("element"), item["channel"])
+            or item.get("phase") not in ("down", "up", "repeat", "move") or not public_element(item.get("element"), item["channel"])
             or not bounded_number(item.get("elapsedSeconds"), 0, 900) or item["elapsedSeconds"] >= 900
             or not bounded_number(item.get("processedElapsedSeconds"), item["elapsedSeconds"], sys.float_info.max)):
+        raise ValueError("input_capture_invalid")
+    if (item["phase"] == "move") != (item["channel"] == "gcMouse" and item["element"] == "mouse.move"):
+        raise ValueError("input_capture_invalid")
+    if item["phase"] == "move" and (not bounded_number(item.get("value"), 0, 1_000_000) or item["value"] <= 0):
         raise ValueError("input_capture_invalid")
     if item["phase"] == "repeat" and (item["channel"] != "focusedView" or item.get("value") != 1):
         raise ValueError("input_capture_invalid")
     result = {k:item[k] for k in ("sequence", "sourceID", "channel", "element", "phase", "elapsedSeconds", "processedElapsedSeconds")}
     if item.get("value") is not None:
-        if item["channel"] == "gcMouse" and item["element"].startswith("mouse.scroll."):
+        if item["phase"] == "move":
+            pass  # validated positive, finite motion magnitude above
+        elif item["channel"] == "gcMouse" and item["element"].startswith("mouse.scroll."):
             if not bounded_number(item["value"], -1_000_000, 1_000_000): raise ValueError("input_capture_invalid")
         else:
             if not bounded_number(item["value"], 0, 1): raise ValueError("input_capture_invalid")
@@ -937,7 +943,7 @@ def sanitize_operation_evidence(wizard):
     if "guidedKeys" in result:
         attempts=[a for g in result["guidedKeys"]["groups"] for a in g["attempts"]]
         cap=result.get("inputCapture",{});media=result.get("mediaCapture",{});counts=media.get("counts",{})
-        remote_kinds={"play","pause","toggle","next","previous","stop","skipForward","skipBackward","seekForward","seekBackward"}
+        remote_kinds={"play","pause","toggle","next","previous","stop","skipForward","skipBackward","seekForward","seekBackward","like","dislike","bookmark","changeRepeatMode","changeShuffleMode","changePlaybackRate","changePlaybackPosition"}
         if (sum(a["down"]+a["up"]+a["repeated"] for a in attempts)>cap.get("totalEvents",0)
             or sum(a["media"] for a in attempts)>sum(counts.get(k,0) for k in remote_kinds)
             or sum(a["volume"] for a in attempts)>counts.get("volume",0)):return None,1
@@ -1135,7 +1141,7 @@ def merge_multi_source(wizard_json: Optional[Path], desktop_jsonl: Optional[Path
             if capture.get("queueDroppedEvents", 0): mobile_health["reasons"].append("inputCapture_queueDroppedEvents")
             if any(i["state"] == "paused" for i in capture["intervals"]): mobile_health["reasons"].append("inputListeningPaused")
         if mobile_health["reasons"] and not wizard_operation["simulated"]: mobile_health["status"] = "partialObservation"
-    return {"tool":"NineBotTrace-MultiSourceMerger-0.9.37-B65","allowlistSanitized":True,"gattObservation":gatt_summary,
+    return {"tool":"NineBotTrace-MultiSourceMerger-0.9.44-B72","allowlistSanitized":True,"gattObservation":gatt_summary,
             "sourcesPresent":sources,"mergedTimelineCount":total,"emittedTimelineCount":len(events),"omittedTimelineCount":omitted,"rejectedEventCount":rejected,
             "untimedEventCount":untimed,"wizardPreviouslyOmittedEvents":wizard_omitted,"timeline":events,"inputErrors":input_errors,"wizardClockValid":clock_valid,"wizardOutcome":wizard_outcome,
             "pklgIntegrityStatus":summary["integrityStatus"] if summary else None,
@@ -1153,7 +1159,7 @@ def merge_multi_source(wizard_json: Optional[Path], desktop_jsonl: Optional[Path
             "clockAlignment":"unverified_separate_time_bases","syncNote":"No cross-source clock calibration established. Events are sorted within each clock basis only; missing times remain null. Do not infer exact event ordering across sources."}
 
 def main():
-    ap = argparse.ArgumentParser(description="NineBotTrace v0.9.37 Cross-Platform Desktop Companion (Windows/macOS/Linux)")
+    ap = argparse.ArgumentParser(description="NineBotTrace v0.9.44 Cross-Platform Desktop Companion (Windows/macOS/Linux)")
     ap.add_argument("--check-env", action="store_true", help="Check installed desktop diagnostic backends")
     ap.add_argument("--devices", action="store_true", help="List connected iOS USB devices (anonymized count)")
     ap.add_argument("--udid", type=str, default=None, help="Target iPhone UDID for live session")

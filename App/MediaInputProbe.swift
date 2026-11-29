@@ -7,14 +7,23 @@ import UIKit
 private final class B50CommandLease: @unchecked Sendable {
     private let lock=NSLock()
     private var active=true
+    private var expires: Double = 0
     func close() { lock.lock();active=false;lock.unlock() }
+    func setExpires(_ value: Double) { lock.lock();expires=value;lock.unlock() }
     func isOpen() -> Bool { lock.lock();defer{lock.unlock()};return active }
+    func accepts(_ timestamp: Double) -> Bool {
+        lock.lock();defer{lock.unlock()}
+        return active && timestamp.isFinite && timestamp < expires
+    }
 }
 @MainActor
 final class B50MediaProbe {
     typealias Sink = (B50MediaKind, Double, Double?, Double?, [String]?, Double?, String?, Double?) -> Void
     private let clock: @Sendable () -> Double
     private let emit: Sink
+    // Both the wizard and Return Lab use this probe. A weak, main-actor owner
+    // prevents accidental simultaneous audio-session/command-center changes.
+    private static weak var sessionOwner: B50MediaProbe?
     private var token: UUID?
     private var volume: NSKeyValueObservation?
     private var notifications: [NSObjectProtocol] = []
@@ -34,13 +43,17 @@ final class B50MediaProbe {
     private var passiveOldMode: AVAudioSession.Mode = .default
     private var passiveOldOptions: AVAudioSession.CategoryOptions = []
     private var passiveActivated = false
+    private var passiveConfigured = false
+    private var suspendGeneration: UInt = 0
     var onTestStateChanged: ((Bool) -> Void)?
     private var oldInfo: [String:Any]?
     private var track = 0
     private var savedSkipIntervals: ([NSNumber],[NSNumber])?
+    private var savedPlaybackRates: [NSNumber]?
     private var seeking: B50MediaKind? = nil
     private var lastSeekTick: Double? = nil
     var testActive: Bool { testID != nil }
+    var observationActive: Bool { token != nil }
     var testRemainingSeconds: Double {
         guard testActive, let deadlineAt else { return 0 }
         return max(0, deadlineAt - clock())
@@ -49,7 +62,7 @@ final class B50MediaProbe {
     private func note(_ kind: B50MediaKind, routes: [String]?=nil, level: Double?=nil) { emit(kind,clock(),nil,nil,routes,level,nil,nil) }
 
     private static func routes(_ audio: AVAudioSession) -> [String] {
-        let names = audio.currentRoute.outputs.map { port -> String in
+        let outputNames = audio.currentRoute.outputs.map { port -> String in
             switch port.portType {
             case .builtInSpeaker: return "speaker"
             case .builtInReceiver: return "receiver"
@@ -63,25 +76,44 @@ final class B50MediaProbe {
             default: return "other"
             }
         }
-        return Array(Set(names)).sorted()
+        let externalInputNames = audio.currentRoute.inputs.compactMap { port -> String? in
+            switch port.portType {
+            case .bluetoothHFP: return "bluetoothHFP"
+            case .bluetoothLE: return "bluetoothLE"
+            case .carAudio: return "carAudio"
+            case .usbAudio: return "usb"
+            default: return nil
+            }
+        }
+        return Array(Set(outputNames + externalInputNames)).sorted()
     }
     private func ensurePassiveAudioSession(_ audio: AVAudioSession) {
         guard !testActive else { return }
-        if !passiveActivated {
+        if passiveOldCategory == nil {
             passiveOldCategory = audio.category
             passiveOldMode = audio.mode
             passiveOldOptions = audio.categoryOptions
         }
         // Ambient mixes cleanly with other audio and ensures outputVolume KVO fires on real iOS devices.
-        try? audio.setCategory(.ambient, mode: .default, options: [])
-        if (try? audio.setActive(true)) != nil { passiveActivated = true }
+        do {
+            try audio.setCategory(.ambient, mode: .default, options: [])
+            passiveConfigured = true
+            try audio.setActive(true)
+            passiveActivated = true
+        } catch { note(.testFailed) }
     }
-    func beginObservation() {
-        guard token == nil else { return }
+    @discardableResult
+    func beginObservation() -> Bool {
+        guard token == nil else { return true }
+        guard Self.sessionOwner == nil || Self.sessionOwner === self else { return false }
+        Self.sessionOwner = self
         let id=UUID(), time=clock;token=id
         let audio=AVAudioSession.sharedInstance()
         ensurePassiveAudioSession(audio)
+        guard token == id else { return false }
         note(.observing,routes:Self.routes(audio),level:Double(audio.outputVolume))
+        // A sink may synchronously fail persistence and suspend this probe.
+        guard token == id else { return false }
         volume=audio.observe(\.outputVolume,options:[.old,.new]) { [weak self] _, change in
             guard let old=change.oldValue,let new=change.newValue,old != new else { return }
             let timestamp=time()
@@ -98,6 +130,7 @@ final class B50MediaProbe {
                 guard let self,self.token == id else { return }
                 let session=AVAudioSession.sharedInstance()
                 self.emit(.route,timestamp,nil,nil,Self.routes(session),Double(session.outputVolume),nil,nil)
+                guard self.token == id else { return }
                 if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
                     self.endTest()
                 } else if reason == AVAudioSession.RouteChangeReason.newDeviceAvailable.rawValue,
@@ -107,35 +140,73 @@ final class B50MediaProbe {
             }
         })
         notifications.append(nc.addObserver(forName:AVAudioSession.interruptionNotification,object:audio,queue:.main) { [weak self] n in
-            let began=(n.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.uintValue == AVAudioSession.InterruptionType.began.rawValue
+            let rawType=(n.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.uintValue
+            let began = rawType == AVAudioSession.InterruptionType.began.rawValue
+            let ended = rawType == AVAudioSession.InterruptionType.ended.rawValue
             let timestamp=time()
             DispatchQueue.main.async { [weak self] in
-                guard let self,self.token == id,began else { return }
-                self.emit(.interruption,timestamp,nil,nil,nil,nil,nil,nil);self.endTest()
+                guard let self,self.token == id else { return }
+                if began {
+                    self.emit(.interruption,timestamp,nil,nil,nil,nil,nil,nil)
+                    guard self.token == id else { return };self.endTest()
+                } else if ended {
+                    self.emit(.interruptionEnded,timestamp,nil,nil,nil,nil,nil,nil)
+                }
+            }
+        })
+        notifications.append(nc.addObserver(forName:AVAudioSession.silenceSecondaryAudioHintNotification,object:audio,queue:.main) { [weak self] n in
+            let hint=(n.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? NSNumber)?.uintValue
+            let timestamp=time()
+            DispatchQueue.main.async { [weak self] in
+                guard let self,self.token == id else { return }
+                switch hint {
+                case AVAudioSession.SilenceSecondaryAudioHintType.begin.rawValue:
+                    self.emit(.secondaryAudioSilenced,timestamp,nil,nil,nil,nil,nil,nil)
+                case AVAudioSession.SilenceSecondaryAudioHintType.end.rawValue:
+                    self.emit(.secondaryAudioResumed,timestamp,nil,nil,nil,nil,nil,nil)
+                default: break // An unknown hint is not evidence of interruption.
+                }
+            }
+        })
+        notifications.append(nc.addObserver(forName:UIApplication.willResignActiveNotification,object:nil,queue:.main) { [weak self] _ in
+            // Stop before background suspension can freeze the polling timer.
+            // NotificationCenter delivers this observer on the main queue.
+            MainActor.assumeIsolated {
+                guard let self,self.token == id else { return }
+                self.endTest(restorePassive: false)
             }
         })
         notifications.append(nc.addObserver(forName:AVAudioSession.mediaServicesWereResetNotification,object:nil,queue:.main) { [weak self] _ in
             DispatchQueue.main.async { [weak self] in
                 guard let self,self.token == id else { return }
                 if self.testActive { self.note(.testFailed) }
-                self.suspend();self.beginObservation()
+                guard self.token == id else { return }
+                let expected = self.suspendGeneration &+ 1
+                self.suspend()
+                // suspend emits stopped/suspended too. A nested owner stop from
+                // either sink must not be mistaken for this reset's cleanup.
+                guard self.suspendGeneration == expected, UIApplication.shared.applicationState == .active else { return }
+                self.beginObservation()
             }
         })
+        return true
     }
     func suspend() {
+        suspendGeneration &+= 1
         endTest(restorePassive: false)
         guard token != nil else { return }
         token=nil;volume?.invalidate();volume=nil
         for n in notifications { NotificationCenter.default.removeObserver(n) }
         notifications.removeAll()
-        if passiveActivated {
+        if passiveActivated || passiveConfigured {
             let audio = AVAudioSession.sharedInstance()
-            try? audio.setActive(false, options: [.notifyOthersOnDeactivation])
-            if let cat = passiveOldCategory {
+            if passiveActivated { try? audio.setActive(false, options: [.notifyOthersOnDeactivation]) }
+            if passiveConfigured, let cat = passiveOldCategory {
                 try? audio.setCategory(cat, mode: passiveOldMode, options: passiveOldOptions)
             }
-            passiveActivated = false; passiveOldCategory = nil
         }
+        passiveActivated = false; passiveConfigured = false; passiveOldCategory = nil
+        if Self.sessionOwner === self { Self.sessionOwner = nil }
         note(.suspended)
     }
 
@@ -146,6 +217,9 @@ final class B50MediaProbe {
             throw NSError(domain:"B52MediaProbe",code:1)
         }
         let p=try AVAudioPlayer(contentsOf:url)
+        guard p.duration.isFinite, p.duration >= B67MediaRenewalPlan.windowSeconds else {
+            throw NSError(domain:"B67MediaProbe",code:3)
+        }
         p.volume=0.3;p.numberOfLoops = 0;p.prepareToPlay()
         player?.stop();player=p;track=index
     }
@@ -159,11 +233,11 @@ final class B50MediaProbe {
         ]
     }
     func beginTest() {
-        guard token != nil,!testActive,UIApplication.shared.applicationState == .active else { return }
+        guard let observationID = token,!testActive,!ending,UIApplication.shared.applicationState == .active else { return }
         let audio=AVAudioSession.sharedInstance()
         guard !audio.isOtherAudioPlaying else { note(.testBlocked);return }
         let id=UUID(), time=clock, ticket=B50CommandLease();testID=id;lease=ticket
-        let expires=time()+60;deadlineAt=expires
+        let expires=time()+B67MediaRenewalPlan.windowSeconds;deadlineAt=expires;ticket.setExpires(expires)
         oldCategory=audio.category;oldMode=audio.mode;oldOptions=audio.categoryOptions
         oldInfo=MPNowPlayingInfoCenter.default().nowPlayingInfo
         do {
@@ -173,9 +247,18 @@ final class B50MediaProbe {
             try loadTrack(0)
             let cc=MPRemoteCommandCenter.shared()
             savedSkipIntervals=(cc.skipForwardCommand.preferredIntervals,cc.skipBackwardCommand.preferredIntervals)
+            savedPlaybackRates=cc.changePlaybackRateCommand.supportedPlaybackRates
             cc.skipForwardCommand.preferredIntervals=[5];cc.skipBackwardCommand.preferredIntervals=[5]
-            let pairs:[(MPRemoteCommand,B50MediaKind)]=[(cc.playCommand,.play),(cc.pauseCommand,.pause),(cc.togglePlayPauseCommand,.toggle),(cc.nextTrackCommand,.next),(cc.previousTrackCommand,.previous),(cc.stopCommand,.stop),
-                (cc.skipForwardCommand,.skipForward),(cc.skipBackwardCommand,.skipBackward),(cc.seekForwardCommand,.seekForward),(cc.seekBackwardCommand,.seekBackward)]
+            cc.changePlaybackRateCommand.supportedPlaybackRates=[0.5,1.0,1.5,2.0]
+            let pairs:[(MPRemoteCommand,B50MediaKind)]=[
+                (cc.playCommand,.play),(cc.pauseCommand,.pause),(cc.togglePlayPauseCommand,.toggle),
+                (cc.nextTrackCommand,.next),(cc.previousTrackCommand,.previous),(cc.stopCommand,.stop),
+                (cc.skipForwardCommand,.skipForward),(cc.skipBackwardCommand,.skipBackward),
+                (cc.seekForwardCommand,.seekForward),(cc.seekBackwardCommand,.seekBackward),
+                (cc.likeCommand,.like),(cc.dislikeCommand,.dislike),(cc.bookmarkCommand,.bookmark),
+                (cc.changeRepeatModeCommand,.changeRepeatMode),(cc.changeShuffleModeCommand,.changeShuffleMode),
+                (cc.changePlaybackRateCommand,.changePlaybackRate),(cc.changePlaybackPositionCommand,.changePlaybackPosition)
+            ]
             for (command,kind) in pairs {
                 let enabled=command.isEnabled;command.isEnabled=true
                 let handler=command.addTarget { [weak self] event in
@@ -192,7 +275,7 @@ final class B50MediaProbe {
                     } else { seekPhase=nil }
                     let requested=(event as? MPSkipIntervalCommandEvent)?.interval
                     let skipSeconds=kind.skip ? requested.flatMap { $0.isFinite && (0...3600).contains($0) ? $0 : nil } : nil
-                    guard ticket.isOpen(), timestamp < expires else { return .commandFailed }
+                    guard ticket.accepts(timestamp) else { return .commandFailed }
                     DispatchQueue.main.async { [weak self] in
                         guard let self,self.testID == id,ticket.isOpen() else { return }
                         self.receive(kind,at:timestamp,seekPhase:seekPhase,skipSeconds:skipSeconds)
@@ -202,16 +285,40 @@ final class B50MediaProbe {
                 targets.append((command,handler,enabled))
             }
             guard player?.play() == true else { throw NSError(domain:"B50MediaProbe",code:1) }
-            expectsPlayback=true;onTestStateChanged?(true);note(.testStarted);publishPlayback()
+            expectsPlayback=true;onTestStateChanged?(true)
+            guard token == observationID, testID == id else { return }
+            note(.testStarted)
+            guard token == observationID, testID == id else { return }
+            publishPlayback()
             let timer=Timer(timeInterval:0.25,repeats:true) { [weak self] _ in
                 DispatchQueue.main.async { [weak self] in
                     guard let self,self.testID == id else { return }
-                    if self.clock() >= expires || UIApplication.shared.applicationState != .active || AVAudioSession.sharedInstance().isOtherAudioPlaying || (self.expectsPlayback && self.player?.isPlaying != true) { self.endTest() }
+                    let currentDeadline = self.deadlineAt ?? expires
+                    if self.clock() >= currentDeadline || UIApplication.shared.applicationState != .active || AVAudioSession.sharedInstance().isOtherAudioPlaying || (self.expectsPlayback && self.player?.isPlaying != true) { self.endTest() }
                     else { self.advanceSeek() }
                 }
             }
             deadline=timer;RunLoop.main.add(timer,forMode:.common)
         } catch { note(.testFailed);endTest() }
+    }
+    func renewTest() {
+        guard testActive, let ticket = lease, let currentDeadline = deadlineAt,
+              let p = player, UIApplication.shared.applicationState == .active else { return }
+        let now=clock()
+        guard ticket.accepts(now), now < currentDeadline,
+              !AVAudioSession.sharedInstance().isOtherAudioPlaying else { endTest();return }
+        guard let plan=B67MediaRenewalPlan.make(now:now,currentDeadline:currentDeadline,
+                                               trackDuration:p.duration,currentTime:p.currentTime) else {
+            note(.testFailed);endTest();return
+        }
+        // A renewal at t=30 must not leave only 30 seconds of the 60-second WAV.
+        // Never use infinite looping, and never resume a deliberately paused test.
+        seeking=nil;lastSeekTick=nil
+        if plan.restartFromBeginning { p.currentTime=0 }
+        if expectsPlayback && !p.isPlaying && !p.play() { note(.testFailed);endTest();return }
+        deadlineAt=plan.deadline;ticket.setExpires(plan.deadline)
+        publishPlayback()
+        onTestStateChanged?(true)
     }
     private func shift(_ seconds:Double) {
         guard let player else { return }
@@ -224,9 +331,10 @@ final class B50MediaProbe {
         publishPlayback()
     }
     private func receive(_ kind:B50MediaKind,at timestamp:Double,seekPhase:String?,skipSeconds:Double?) {
-        guard testActive,UIApplication.shared.applicationState == .active,let player,let deadlineAt else { return }
+        guard let observationID = token,let id = testID,UIApplication.shared.applicationState == .active,let player,let deadlineAt else { return }
         guard timestamp < deadlineAt, clock() < deadlineAt else { endTest();return }
         emit(kind,timestamp,nil,nil,nil,nil,seekPhase,skipSeconds)
+        guard token == observationID, testID == id else { return }
         if !kind.seek { seeking=nil;lastSeekTick=nil }
         do {
             switch kind {
@@ -260,6 +368,9 @@ final class B50MediaProbe {
         if let intervals=savedSkipIntervals {
             let cc=MPRemoteCommandCenter.shared();cc.skipForwardCommand.preferredIntervals=intervals.0;cc.skipBackwardCommand.preferredIntervals=intervals.1
         };savedSkipIntervals=nil
+        if let rates=savedPlaybackRates {
+            MPRemoteCommandCenter.shared().changePlaybackRateCommand.supportedPlaybackRates=rates
+        };savedPlaybackRates=nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo=oldInfo;oldInfo=nil
         let audio=AVAudioSession.sharedInstance()
         if didActivate {
@@ -282,7 +393,11 @@ final class B50MediaProbe {
         let owned=targets,a=player,t=deadline
         DispatchQueue.main.async {
             t?.invalidate();a?.stop()
-            for (command,handler,enabled) in owned { command.removeTarget(handler);command.isEnabled=enabled }
+            for (command,handler,enabled) in owned {
+                command.removeTarget(handler)
+                // Delayed deinit cleanup must not change a newer probe's state.
+                if B50MediaProbe.sessionOwner == nil { command.isEnabled=enabled }
+            }
         }
     }
 }

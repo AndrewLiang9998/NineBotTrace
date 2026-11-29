@@ -108,7 +108,7 @@ struct WizardGuidedKeys: Codable, Equatable, Sendable {
         }
     }
     mutating func recordInput(at time: Double, phase: WizardInputPhase) {
-        switch phase { case .down:record(at:time,\.down);case .up:record(at:time,\.up);case .repeated:record(at:time,\.repeated) }
+        switch phase { case .down:record(at:time,\.down);case .up:record(at:time,\.up);case .repeated:record(at:time,\.repeated);case .move:break }
     }
     mutating func recordMedia(at time: Double, volume: Bool) { record(at:time,volume ? \.volume : \.media) }
 }

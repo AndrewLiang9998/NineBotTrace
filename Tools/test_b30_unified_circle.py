@@ -11,10 +11,13 @@ class B30UnifiedCircleTests(unittest.TestCase):
         main=self.view.split('var body: some View {',1)[1].split('.disabled(engine.preparingTransfer)',1)[0]
         self.assertEqual(main.count('primaryCircle(diameter:'),1)
         self.assertIn('minHeight: geometry.size.height',main)
-        self.assertIn('let wing = max(0, (geometry.size.height - diameter - 56) / 2)',main)
-        self.assertEqual(main.count('minHeight: wing'),2)
-        self.assertNotIn('Button(',main)
-        self.assertIn('Circle().fill(Color(red:',self.view)
+        self.assertIn('if studioMode { StudioPathIllustration(kind: mediaFocused ? .input : .overview) }',main)
+        self.assertIn('else { returnRecommendation }',main)
+        self.assertIn('if engine.step == .done && !studioMode { returnRecommendation }',main)
+        self.assertEqual(self.view.count('ReturnLabLaunchButton(enabled:'),1)
+        self.assertEqual(main.count('Text("历史采集记录")'),1)
+        self.assertIn('DisclosureGroup("其他设置（可选）")', main)
+        self.assertIn('Circle().fill(LinearGradient',self.view)
         self.assertIn('contentShape(Circle())',self.view)
         self.assertIn('accessibilityLabel(action == .retry && engine.recoveryNeedsChoice ? "恢复记录" : action.accessibilityTitle)',self.view)
     def test_export_is_deferred_until_choice_dismissal(self):
