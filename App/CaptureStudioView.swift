@@ -102,9 +102,15 @@ private struct StudioHomeView: View {
             VStack(alignment: .leading, spacing: 22) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("数据采集台").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                    Text("按数据类型开始，结果统一保存在数据中心。")
+                    Text("车把测试直接开始；其他数据类型仍可单独采集。")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("车把按键 · 实时信号").font(.title2.bold())
+                    Text("先按已知键验证通道，再按返回键。没有回调会明确显示。").font(.subheadline).foregroundStyle(.secondary)
+                    ReturnLabLaunchButton(enabled: !gattBusy).frame(minHeight: 62)
+                    Text("系统原始 HID 数据需要事后导入同轮蓝牙日志。").font(.caption).foregroundStyle(.secondary)
+                }.studioCard()
                 StudioPathIllustration(kind: .overview)
                 if gattBusy {
                     NavigationLink(value: StudioRoute.bluetooth) {
@@ -134,7 +140,7 @@ private struct StudioHomeView: View {
                 }
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "hand.tap").accessibilityHidden(true)
-                    Text("第一次使用？先选「综合采集」。进入板块后按提示操作，历史记录在数据中心可查。")
+                    Text("测试车把先用上方一键采集；其他研究使用对应板块，历史记录在数据中心可查。")
                 }.font(.footnote).foregroundStyle(.secondary)
                 Label("本机保存 · 由你选择分享", systemImage: "lock.shield").font(.footnote).foregroundStyle(.secondary)
             }.padding(20).frame(maxWidth: 720).frame(maxWidth: .infinity)
@@ -159,19 +165,19 @@ private struct StudioReturnEntryView: View {
             VStack(alignment: .leading, spacing: 20) {
                 StudioPathIllustration(kind: .input)
                 Text("用对照找到返回线索").font(.title2.bold())
-                Text("先测已知有效的确认键，再测返回。跟随画面完成每组三次操作，App 会安排正常输入与网页观察。")
+                Text("打开即采集，无需定时步骤。先标记并按已知键，再标记并按返回键；随时查看公开输入回调。")
                     .font(.subheadline).foregroundStyle(.secondary)
-                StudioStepStrip(titles: ["选择仪表画面", "逐组按键", "保存结果"], current: 0)
+                StudioStepStrip(titles: ["开始采集", "操作车把", "保存结果"], current: 0)
                 ReturnLabLaunchButton().frame(minHeight: 62)
                 VStack(alignment: .leading, spacing: 12) {
-                    Label("短按、长按与双击分组", systemImage: "hand.tap")
-                    Label("媒体对照与网页自检自动安排", systemImage: "rectangle.stack")
+                    Label("自由操作，不必等待倒计时", systemImage: "hand.tap")
+                    Label("实时回调与可选媒体对照", systemImage: "rectangle.stack")
                     Label("收到的事件与操作确认分别保存", systemImage: "checklist")
                 }.font(.subheadline).studioCard()
                 NavigationLink { ReturnKeyLabEntryView(historyOnly: true) } label: {
                     Label("查看返回键历史记录", systemImage: "clock.arrow.circlepath")
                 }
-                Text("切去九号出行时按预定时段操作。需要系统蓝牙证据时，再导入同一轮日志。")
+                Text("切到九号出行时前台监听会暂停；原始经典蓝牙 HID 需导入同一轮系统日志。高级定时实验仍可选。")
                     .font(.footnote).foregroundStyle(.secondary)
             }.padding(20).frame(maxWidth: 600).frame(maxWidth: .infinity)
         }.background(Color(uiColor: .systemGroupedBackground))
