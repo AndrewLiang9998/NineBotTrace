@@ -1,3 +1,5 @@
+> **Return Live Capture 候选分支（B72 基线）**：本分支在 B72 上增加首页一键自由采集、公开输入回调即时反馈、非文本特殊键及人工操作标记。默认无需逐组定时，高级实验仍可选。原始经典 HID 仍需本人导入系统诊断日志；公开回调不等于已确认车辆身份。此分支保持 B72 构建号，未经完整 Apple SDK 编译、真机验收及发布校验，不是已发布的新版本。下方 B72 历史文档与验证记录不能作为本分支通过的证据。
+
 <div align="center">
   <img src="Documentation/images/00-cover.jpg" width="100%" alt="NineBotTrace：电动车车把、仪表、蓝牙与 iPhone 诊断数据的概念插画（非真机截图）">
 
