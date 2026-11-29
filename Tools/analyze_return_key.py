@@ -353,6 +353,67 @@ def _legacy_event_fields(event):
     return uptime, code, group
 
 
+def _live_kind(e):
+    """Keep indirect state and browser navigation separate from direct input."""
+    source, channel, phase, code = (e[k] for k in ('source','channel','phase','code'))
+    details = e['details']
+    if source == 'observedInput':
+        if details.get('isTrusted') == 'false':
+            return None
+        if (channel == 'media' and code == 'volume') or phase in ('move','scroll','stationary','changed','cancelled','pointermove','pointercancel'):
+            return 'indirect'
+        return 'input'
+    if source == 'context':
+        if channel == 'gcMouse' and phase in ('move','scroll'):
+            return 'indirect'
+        if channel == 'webkit' and code in ('popstate','hashchange') and details.get('isTrusted') == 'true':
+            return 'navigation'
+        if code == 'accessibilityPerformEscape':
+            return 'navigation'
+    return None
+
+
+def _free_ranges(events, coverage, lab_status, clock_discontinuities, dropped):
+    """Manual markers delimit observation ranges, not confirmed physical presses."""
+    if not coverage or clock_discontinuities:
+        return []
+    start = min(c['startEpoch'] for c in coverage)
+    end = max(c['endEpoch'] for c in coverage)
+    markers = sorted((e for e in events if e['source'] == 'manual' and e['phase'] == 'marker'
+                      and e['details'].get('scope') == 'freeCapture' and start <= e['epochSeconds'] <= end),
+                     key=lambda e: (e['epochSeconds'], e['id']))
+    if len(markers) > 256:
+        raise ValueError('free-capture marker limit')
+    rows = []
+    for i, m in enumerate(markers):
+        lo = m['epochSeconds']
+        hi = markers[i+1]['epochSeconds'] if i+1 < len(markers) else end
+        if hi <= lo or m['code'] not in ('baseline','knownKey','physicalBack'):
+            continue
+        hits = [e for e in events if lo <= e['epochSeconds'] < hi and _active_at(coverage,e['epochSeconds'])]
+        observed, seen = [], set()
+        for e in sorted(hits,key=lambda x:(x['uptime'],x['id'])):
+            kind = _live_kind(e)
+            if not kind:
+                continue
+            dispatch = e.get('dispatchID')
+            if dispatch and dispatch in seen:
+                continue
+            if dispatch:
+                seen.add(dispatch)
+            observed.append((e,kind))
+        rows.append(dict(session='freeMarker', group='marker-' + str(m['id']), attempt=None,
+                         key='escape' if m['code'] == 'physicalBack' else None, marker=m['code'],
+                         startEpoch=lo,endEpoch=hi,scope='operatorMarkerOnly',
+                         foregroundCoverageComplete=_covered(coverage,lo,hi),
+                         reportClosed=lab_status == 'closed', evidenceLossReported=bool(dropped),
+                         markerIsPhysicalInputProof=False, physicalBackConfirmed=False,
+                         signalCounts=dict(collections.Counter(kind for _,kind in observed)),
+                         channelCounts=dict(collections.Counter(e['channel'] for e,_ in observed)),
+                         observationsByCode=dict(collections.Counter(e['code'] for e,_ in observed))))
+    return rows
+
+
 def analyze_lab(lab, windows=None):
     """Analyze local event provenance without converting a UI event into HID proof."""
     object_value(lab, 'lab report')
@@ -463,7 +524,9 @@ def analyze_lab(lab, windows=None):
         if m.get('source') not in ('manual', 'system'):
             raise ValueError('invalid projection provenance')
         string(m.get('state'), 'projection state'); _details(m)
+    free_ranges = [] if legacy else _free_ranges(normalized, coverage, lab.get('status'), clock_discontinuities, dropped + dropped_coverage + dropped_markers)
     return dict(schema=lab['schema'], retainedEvents=len(events), totalEvents=total, droppedEvents=dropped,
+                freeCaptureRanges=free_ranges,
                 droppedCoverage=dropped_coverage, droppedMarkers=dropped_markers,
                 clockDiscontinuities=clock_discontinuities,
                 captureComplete=(not legacy and dropped == dropped_coverage == dropped_markers == clock_discontinuities == 0
@@ -520,6 +583,7 @@ def scan(logs, windows, offset, selected_source=None):
             raise ValueError('PacketLogger size limit')
         obs = ClassicHIDObserver()
         cursor, count, first, last, reset = 0, 0, None, None, 0
+        first_acl, last_acl = None, None
         generations, local = collections.Counter(), collections.Counter()
         endian = '>'
         if len(blob) >= 13:
@@ -543,6 +607,9 @@ def scan(logs, windows, offset, selected_source=None):
             epoch = seconds + micros / 1e6 + offset
             first = epoch if first is None else min(first, epoch)
             last = epoch if last is None else max(last, epoch)
+            if typ in (2, 3):
+                first_acl = epoch if first_acl is None else min(first_acl, epoch)
+                last_acl = epoch if last_acl is None else max(last_acl, epoch)
             boundary = _generation_boundary(typ, data)
             if boundary == 'all':
                 reset += 1
@@ -574,6 +641,7 @@ def scan(logs, windows, offset, selected_source=None):
             else:
                 records[key] = [incoming]
         files.append(dict(fileIndex=file_index, records=count, firstEpoch=first, lastEpoch=last,
+                          aclFirstEpoch=first_acl, aclLastEpoch=last_acl,
                           endian='big' if endian == '>' else 'little'))
     if selected_source is not None and selected_source not in sources:
         raise ValueError('selected source was not observed in the test span')
@@ -600,9 +668,24 @@ def scan(logs, windows, offset, selected_source=None):
         return result
     ordered = sorted(rows, key=lambda o: o['epoch'])
     epochs = [o['epoch'] for o in ordered]
-    result_windows = [dict(w, **summarize(ordered[bisect.bisect_left(epochs, w['startEpoch']):
-                                                 bisect.bisect_left(epochs, w['endEpoch'])], w['key']))
-                      for w in windows]
+    # File ACL extent is not continuous radio coverage. Outside every extent
+    # a zero packet count is particularly inconclusive.
+    extents = sorted((f['aclFirstEpoch'],f['aclLastEpoch']) for f in files if f['aclFirstEpoch'] is not None)
+    merged = []
+    for a,b in extents:
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0],max(b,merged[-1][1]))
+        else:
+            merged.append((a,b))
+    def extent(w):
+        a,b = w['startEpoch'],w['endEpoch']
+        overlap = sum(max(0,min(b,y)-max(a,x)) for x,y in merged)
+        return dict(aclExtentOverlapSeconds=round(overlap,6),
+                    aclExtentStatus='outsideObservedACLExtent' if overlap == 0 else 'insideObservedACLExtent' if overlap >= b-a-1e-6 else 'partialObservedACLExtent',
+                    continuousCaptureProven=False)
+    result_windows = [dict(w, **summarize(ordered[bisect.bisect_left(epochs,w['startEpoch']):
+                                                 bisect.bisect_left(epochs,w['endEpoch'])],w.get('key')),
+                           **extent(w)) for w in windows]
     return dict(clockOffsetSecondsAdded=offset, files=files, overlapDuplicates=duplicates,
                 selectedSource=selected_source, sources=sources, totalsInTestSpan=summarize(rows), windows=result_windows,
                 descriptorAssociation='unverified', physicalBackConfirmed=False,
@@ -637,10 +720,13 @@ def main(argv=None):
         report = read_json(args.report) if args.report else None
         gatt = read_json(args.gatt, lines=True) if args.gatt else None
         lab = read_json(args.lab) if args.lab else None
-        windows = window_list(report, gatt, lab, allow_empty=not has_logs)
+        windows = window_list(report, gatt, lab, allow_empty=not has_logs or lab is not None)
         result = dict(schema='ReturnKeyAnalysis-v2', windows=windows, physicalBackConfirmed=False, warnings=WARNINGS)
         if lab is not None:
             result['lab'] = analyze_lab(lab, windows)
+        packet_windows = windows + result.get('lab', {}).get('freeCaptureRanges', [])
+        if has_logs and not packet_windows:
+            raise ValueError('no confirmed windows or usable free-capture markers for alignment')
         if has_logs:
             descriptor = None
             if args.sysdiagnose:
@@ -653,7 +739,7 @@ def main(argv=None):
                 logs = [(p.name, p.read_bytes()) for p in args.pklg]
             if not logs:
                 raise ValueError('no PacketLogger files found')
-            result['packetLogger'] = scan(logs, windows, args.clock_offset, args.source)
+            result['packetLogger'] = scan(logs, packet_windows, args.clock_offset, args.source)
             result['packetLogger']['exactDescriptorFoundInIORegistry'] = descriptor
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
         return 0
