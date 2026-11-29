@@ -1,4 +1,4 @@
-> **Return Live Feedback-r2 候选分支（B72 基线）**：本分支新增首页一键自由采集、按来源分级反馈、实际输入回调短震、实时通道状态、可选 WebKit/优先键盘命令、GATT 自由观察标记及原始通知反馈、桌面分析器自由范围和 PKLG ACL 时间跨度检查。人工标记、软件自检与物理按键证据严格区分。车辆身份及返回键尚未实车确认。构建编号保持 B72；JSON 记录包含 `candidateRevision: LiveFeedback-r2`。本分支尚未完整 Apple SDK 编译、签名和真机验收；下方历史 B72 文档、测试结果及旧校验清单不作为 r2 发布凭据。
+> **MultiEndpoint-r1 候选分支（B72 / LiveFeedback-r2 基线）**：首页一键自由采集保留真实输入短震及分级反馈。本轮增加仪表模式、独立人工仪表反应标记、GATT 模式边界，以及两个桌面分析器的模式分组支持。人工标记不等于物理按键；换模式需重新建立基线。新记录包含 `candidateRevision: MultiEndpoint-r1`。配套 Mac/Vehicle 联合分析器为另行交付的本地工具包，支持 PKLG、PCAP/PCAPNG、Trace/Play 与授权导出文件。Root 实际服务和厂商 SDK 未接入；尚未完整 Xcode 编译、签名、安装及实车验证。保留 B72 构建号，不把历史验证报告当作此分支已通过验收。
 
 <div align="center">
   <img src="Documentation/images/00-cover.jpg" width="100%" alt="NineBotTrace：电动车车把、仪表、蓝牙与 iPhone 诊断数据的概念插画（非真机截图）">
