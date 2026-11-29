@@ -591,7 +591,7 @@ def analyze_gatt_jsonl(path: Path, max_timeline_events: int = 5000) -> dict:
             continue
         free_markers.append((idx, float(t), obj["marker"]))
     ranges = []
-    reference = set()
+    reference = None
     bounds = {"operator_marker", "baseline_start", "group_start", "restoration_gap", "session_end"}
     for idx, lo, tag in free_markers:
         patterns = collections.Counter()
@@ -611,7 +611,7 @@ def analyze_gatt_jsonl(path: Path, max_timeline_events: int = 5000) -> dict:
                 count += 1
                 patterns[(inst, canonical)] += 1
         keys = set(patterns)
-        novel = len(keys - reference) if reference else None
+        novel = len(keys - reference) if reference is not None else None
         if tag == "baseline":
             reference = keys
             novel = None
