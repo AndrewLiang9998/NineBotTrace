@@ -305,3 +305,43 @@ extension ReturnLabReport {
         return hits.count
     }
 }
+
+
+// Live evidence classification is deliberately independent of UIKit. A
+// callback is an observation, never a verified physical vehicle key.
+enum ReturnLabLiveKind: String, Sendable { case input, indirect, navigation, other }
+extension ReturnLabEvent {
+    var liveKind: ReturnLabLiveKind {
+        if source == .observedInput {
+            if details["isTrusted"] == "false" { return .other }
+            if channel == "media" && code == "volume" { return .indirect }
+            if ["move", "scroll", "stationary", "changed", "cancelled", "pointermove", "pointercancel"].contains(phase) { return .indirect }
+            return .input
+        }
+        if source == .context {
+            if channel == "gcMouse" && ["move", "scroll"].contains(phase) { return .indirect }
+            if channel == "webkit" && ["popstate", "hashchange"].contains(code) && details["isTrusted"] == "true" { return .navigation }
+            if code == "accessibilityPerformEscape" { return .navigation }
+        }
+        return .other
+    }
+    var liveFeedbackEligible: Bool {
+        guard liveKind == .input else { return false }
+        return ["began", "down", "command", "keydown", "mousedown", "pointerdown", "auxclick", "buttons", "callback"].contains(phase)
+    }
+}
+extension ReturnLabReport {
+    var liveEvents: [ReturnLabEvent] {
+        var seen = Set<String>()
+        return events.filter { event in
+            guard event.liveKind != .other else { return false }
+            return event.dispatchID.map { seen.insert($0).inserted } ?? true
+        }
+    }
+    var lastLiveMarker: ReturnLabEvent? {
+        events.filter { $0.source == .manual && $0.phase == "marker" && $0.details["scope"] == "freeCapture" }.max { $0.uptime < $1.uptime }
+    }
+    func liveEventsSinceMarker(_ marker: ReturnLabEvent) -> [ReturnLabEvent] {
+        liveEvents.filter { $0.uptime >= marker.uptime }
+    }
+}
