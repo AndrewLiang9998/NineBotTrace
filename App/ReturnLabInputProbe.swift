@@ -47,10 +47,17 @@ final class ReturnLabInputProbe {
     // Neither a detected public device nor a binding proves the vehicle link.
     var liveAvailability: [String: String] {
         guard running else { return [:] }
-        let owned = controllers.values.reduce(0) { $0 + $1.owned.count } +
-            mice.values.reduce(0) { $0 + $1.owned.count } + (keyboard?.owned == true ? 1 : 0)
-        let blocked = controllers.values.reduce(0) { $0 + $1.occupied.count } +
-            mice.values.reduce(0) { $0 + $1.occupied.count } + (keyboard?.owned == false ? 1 : 0)
+        var owned = 0
+        var blocked = 0
+        for binding in controllers.values {
+            owned += binding.owned.count; blocked += binding.occupied.count
+        }
+        for binding in mice.values {
+            owned += binding.owned.count; blocked += binding.occupied.count
+        }
+        if let keyboard {
+            if keyboard.owned { owned += 1 } else { blocked += 1 }
+        }
         return ["controllers": String(controllers.count), "keyboards": keyboard == nil ? "0" : "1",
                 "mice": String(mice.count), "boundButtons": String(owned), "blockedButtons": String(blocked)]
     }
