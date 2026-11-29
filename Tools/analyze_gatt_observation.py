@@ -570,6 +570,57 @@ def analyze_gatt_jsonl(path: Path, max_timeline_events: int = 5000) -> dict:
         and sha256_verified is True
     )
 
+    # Free observation markers are operator intent, never confirmed key events.
+    # Group/baseline/restoration boundaries terminate a free observation range.
+    free_markers = []
+    free_marker_anomalies = 0
+    for idx, obj in enumerate(records):
+        if obj.get("type") != "operator_marker":
+            continue
+        t = obj.get("elapsedSeconds")
+        if (obj.get("marker") not in ("baseline", "knownKey", "physicalBack")
+                or obj.get("meaning") != "operatorIntentionOnly"
+                or not _is_num(t) or t < 0
+                or not _is_int(obj.get("notificationCountAtMarker"))
+                or obj["notificationCountAtMarker"] < 0
+                or len(free_markers) >= 256):
+            free_marker_anomalies += 1
+            continue
+        if free_markers and t < free_markers[-1][1]:
+            free_marker_anomalies += 1
+            continue
+        free_markers.append((idx, float(t), obj["marker"]))
+    ranges = []
+    reference = set()
+    bounds = {"operator_marker", "baseline_start", "group_start", "restoration_gap", "session_end"}
+    for idx, lo, tag in free_markers:
+        patterns = collections.Counter()
+        end_t = None
+        count = 0
+        for obj in records[idx + 1:]:
+            typ = obj.get("type")
+            t = obj.get("elapsedSeconds")
+            if typ in bounds:
+                end_t = float(t) if _is_num(t) and t >= lo else None
+                break
+            if typ != "notification" or not _is_num(t) or t < lo:
+                continue
+            inst = _extract_instance_id(obj)
+            ok, canonical = _validate_payload(obj)
+            if inst is not None and ok:
+                count += 1
+                patterns[(inst, canonical)] += 1
+        keys = set(patterns)
+        novel = len(keys - reference) if reference else None
+        if tag == "baseline":
+            reference = keys
+            novel = None
+        ranges.append({"marker": tag, "startElapsed": lo, "endElapsed": end_t,
+                       "validPayloadRecords": count, "distinctPatterns": len(keys),
+                       "newVsLastMarkedBaseline": novel,
+                       "markerIsPhysicalInputProof": False, "physicalBackConfirmed": False,
+                       "subscriptionAndIdentityVerified": False,
+                       "interpretation": "Free markers show raw payload activity only; no confirmed attempts."})
     repeatable = {}
     for tag in sorted(per_key_total_hits.keys()):
         items = []
@@ -631,6 +682,9 @@ def analyze_gatt_jsonl(path: Path, max_timeline_events: int = 5000) -> dict:
         "rejectedInvalidWindow": rejected_invalid_window,
         "idleNoiseCharacteristics": sorted(idle_instances),
         "perKeyCandidates": repeatable,
+        "freeCaptureRanges": ranges,
+        "freeMarkerAnomalies": free_marker_anomalies,
+        "physicalBackConfirmed": False,
         "timelineEvents": timeline_events,
         "timelineOmittedCount": timeline_omitted,
     }
