@@ -474,6 +474,13 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
     @Published var activeTag: GATTKeyTag = .idle
     @Published var rawNotificationHaptics = false
     @Published private(set) var liveMarker = "未标记"
+    @Published private(set) var liveDashboardMode = "unknown"
+    static let liveModes: [(String, String)] = [("unknown", "不确定"), ("home", "原车主页"), ("settings", "原车设置"), ("music", "音乐页"), ("officialProjection", "官方导航"), ("ninebotPlay", "NineBotPlay"), ("carplay", "CarPlay"), ("projectionEnded", "投屏退出后")]
+    func setLiveDashboardMode(_ value: String) {
+        guard phase == .observing, guidedWindow == .idle, sessionActive, activeGuidedGroupID == nil,
+              Self.liveModes.contains(where: { $0.0 == value }), value != liveDashboardMode else { return }
+        liveDashboardMode = value; markLiveObservation("observationChange")
+    }
     @Published private(set) var markerNotificationCount = 0
     @Published private(set) var lastNotificationElapsed: Double?
 
@@ -643,7 +650,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         confirmedGroupIDs.removeAll()
         totalNotifications = 0
         candidateCount = 0
-        liveMarker = "未标记"; markerNotificationCount = 0; lastNotificationElapsed = nil
+        liveMarker = "未标记"; liveDashboardMode = "unknown"; markerNotificationCount = 0; lastNotificationElapsed = nil
         lastHapticUptime = 0
         writeErrors = 0
         lastExportClean = false
@@ -668,7 +675,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         writer.append([
             "type": "session_start",
             "tool": "NineBotTrace-GATT-0.9.38-B66",
-            "candidateRevision": "LiveFeedback-r2",
+            "candidateRevision": "MultiEndpoint-r1",
             "epochSeconds": Date().timeIntervalSince1970,
             "deviceName": device.name,
             "rssi": device.rssi,
@@ -838,8 +845,9 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
     // Operator marker only; it does not start a press window or infer button identity.
     func markLiveObservation(_ code: String) {
         guard phase == .observing, guidedWindow == .idle, sessionActive, activeGuidedGroupID == nil,
-              ["baseline", "knownKey", "physicalBack"].contains(code) else { return }
+              ["baseline", "knownKey", "physicalBack", "observationChange"].contains(code) else { return }
         let sid = activeSessionID
+        let dashboardMode = liveDashboardMode
         var recordedCount: Int?
         bleQueue.sync {
             let snap = stateBox.snapshot()
@@ -847,7 +855,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
             recordedCount = snap.totalNotifications
             writer.append(["type": "operator_marker", "marker": code, "meaning": "operatorIntentionOnly",
                            "elapsedSeconds": stateBox.elapsedNow(), "epochSeconds": Date().timeIntervalSince1970,
-                           "notificationCountAtMarker": snap.totalNotifications])
+                           "notificationCountAtMarker": snap.totalNotifications, "dashboardMode": dashboardMode])
         }
         if let recordedCount { markerNotificationCount = recordedCount; liveMarker = code }
     }
@@ -1201,7 +1209,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         writer.append([
             "type": "session_start",
             "tool": "NineBotTrace-GATT-0.9.38-B66",
-            "candidateRevision": "LiveFeedback-r2",
+            "candidateRevision": "MultiEndpoint-r1",
             "epochSeconds": Date().timeIntervalSince1970,
             "deviceName": deviceName,
             "restored": true,
@@ -1800,7 +1808,14 @@ struct GATTHandlebarLabView: View {
             if let elapsed = controller.lastNotificationElapsed {
                 Text("最近通知：采集 +\(elapsed, specifier: "%.2f") 秒").font(.caption)
             } else { Text("尚未收到非空通知。订阅成功不代表有数据，也不代表返回键走 GATT。").font(.caption).foregroundStyle(.orange) }
-            let titles = ["baseline":"无操作", "knownKey":"已知键", "physicalBack":"返回键"]
+            let titles = ["baseline":"无操作", "knownKey":"已知键", "physicalBack":"返回键", "observationChange":"观察模式改变"]
+            Menu {
+                ForEach(GATTObservationController.liveModes, id: \.0) { entry in
+                    Button(entry.1) { controller.setLiveDashboardMode(entry.0) }
+                }
+            } label: {
+                Label("仪表画面：\(GATTObservationController.liveModes.first(where: { $0.0 == controller.liveDashboardMode })?.1 ?? "不确定")", systemImage: "display")
+            }.disabled(isBaselinePhase || controller.guidedWindow != .idle)
             Text("操作标记：\(titles[controller.liveMarker] ?? controller.liveMarker) · 标记后通知 \(max(0, controller.totalNotifications - controller.markerNotificationCount))")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
