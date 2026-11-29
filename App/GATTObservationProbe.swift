@@ -1771,7 +1771,7 @@ struct GATTHandlebarLabView: View {
     private var liveNotificationCard: some View {
         VStack(alignment: .leading, spacing: 9) {
             Text("实时 GATT 原始数据").font(.headline)
-            Text("通知 \(controller.totalNotifications) · 订阅 \(controller.characteristics.filter(\\.subscribed).count)")
+            Text("通知 \(controller.totalNotifications) · 订阅 \(controller.characteristics.filter(\.subscribed).count)")
                 .font(.title2.monospacedDigit().bold())
                 .foregroundStyle(controller.totalNotifications == 0 ? Color.orange : Color.primary)
             if let elapsed = controller.lastNotificationElapsed {
