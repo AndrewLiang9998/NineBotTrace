@@ -402,7 +402,9 @@ def _free_ranges(events, coverage, lab_status, clock_discontinuities, dropped):
             if dispatch:
                 seen.add(dispatch)
             observed.append((e,kind))
+        reactions = [e['code'] for e in events if e['source'] == 'manual' and e['phase'] == 'dashboardReaction' and lo <= e['epochSeconds'] < hi and e['details'].get('markerID') == str(m['id']) and e['details'].get('dashboardMode') == m['details'].get('dashboardMode', 'unknown') and e['details'].get('meaning') == 'operatorReportedDashboardState']
         rows.append(dict(session='freeMarker', group='marker-' + str(m['id']), attempt=None,
+                         dashboardMode=m['details'].get('dashboardMode', 'unknown'), operatorReportedDashboardReactions=reactions,
                          key='escape' if m['code'] == 'physicalBack' else None, marker=m['code'],
                          startEpoch=lo,endEpoch=hi,scope='operatorMarkerOnly',
                          foregroundCoverageComplete=_covered(coverage,lo,hi),
