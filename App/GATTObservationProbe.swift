@@ -2,6 +2,7 @@ import SwiftUI
 import CoreBluetooth
 import CryptoKit
 import UIKit
+import Combine
 
 // B62: True off-main-thread BLE acquisition + closed-loop SHA-256 bundle export + state restoration.
 // - All notification counting, idle tracking, group hit accounting, and budget checks run on bleQueue
@@ -82,6 +83,7 @@ private struct GATTUISnapshot: Sendable {
     let candidateCount: Int
     let charStats: [String: GATTCharStats]
     let recentCandidates: [GATTNotificationSample]
+    let lastNotificationElapsed: Double?
     let budgetReached: Bool
 }
 
@@ -105,6 +107,7 @@ private struct GATTWindowSnapshot: Sendable {
     var cancelledGroupIDs: Set<String> = []
     var recentCandidates: [GATTNotificationSample] = []
     var lastUIDispatchUptime: Double = 0
+    var lastNotificationElapsed: Double? = nil
 }
 
 private final class GATTCallbackStateBox: @unchecked Sendable {
@@ -152,6 +155,7 @@ private final class GATTCallbackStateBox: @unchecked Sendable {
         let elapsed = max(0, nowUptime - state.originUptime)
         state.sequence += 1
         state.totalNotifications += 1
+        state.lastNotificationElapsed = elapsed
         let seq = state.sequence
         let instID = state.instanceByObject[oid] ?? "unknown_instance"
         let outsidePressWindow = state.inBaseline || state.windowID == nil
@@ -220,6 +224,7 @@ private final class GATTCallbackStateBox: @unchecked Sendable {
                 candidateCount: state.candidateCount,
                 charStats: state.charStats,
                 recentCandidates: state.recentCandidates,
+                lastNotificationElapsed: state.lastNotificationElapsed,
                 budgetReached: budgetReached
             )
         }
@@ -235,6 +240,7 @@ private final class GATTCallbackStateBox: @unchecked Sendable {
             candidateCount: state.candidateCount,
             charStats: state.charStats,
             recentCandidates: state.recentCandidates,
+            lastNotificationElapsed: state.lastNotificationElapsed,
             budgetReached: false
         )
     }
@@ -529,6 +535,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         totalNotifications = snap.totalNotifications
         candidateCount = snap.candidateCount
         candidateSamples = snap.recentCandidates
+        lastNotificationElapsed = snap.lastNotificationElapsed
         for i in characteristics.indices {
             if let st = snap.charStats[characteristics[i].id] {
                 characteristics[i].notificationCount = st.total
@@ -536,6 +543,23 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
                 characteristics[i].lastHex = st.lastHex
             }
         }
+    }
+
+    private func publishLiveSnapshot(_ snap: GATTUISnapshot) {
+        guard sessionActive, snap.sessionID == activeSessionID,
+              snap.totalNotifications >= totalNotifications else { return }
+        let hasNew = snap.totalNotifications > totalNotifications
+        let hasCandidate = snap.candidateCount > candidateCount
+        guard hasNew || hasCandidate else { return }
+        applyUISnapshot(snap)
+        if rawNotificationHaptics && (hasCandidate || (hasNew && guidedWindow == .idle)) { triggerThrottledHaptic() }
+    }
+
+    func refreshLiveFeedback() {
+        // A final packet may arrive inside the 250ms throttle interval with no
+        // later packet to flush it. Poll a snapshot while the page is visible.
+        guard sessionActive else { return }
+        switch phase { case .baseline, .observing: publishLiveSnapshot(stateBox.makeCurrentUISnapshot()); default: break }
     }
 
     func refreshHistory() {
@@ -1481,15 +1505,9 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         writer.append(ingested.record)
 
         if let uiSnap = ingested.uiSnapshot {
-            let elapsed = stateBox.elapsedNow()
             Task { @MainActor [weak self] in
-                guard let self, self.connectedPeripheral === peripheral, self.activeSessionID == uiSnap.sessionID, self.sessionActive,
-                      uiSnap.totalNotifications >= self.totalNotifications else { return }
-                let hasNew = uiSnap.totalNotifications > self.totalNotifications
-                let hasCandidate = uiSnap.candidateCount > self.candidateCount
-                self.applyUISnapshot(uiSnap)
-                if hasNew { self.lastNotificationElapsed = elapsed }
-                if hasCandidate || (hasNew && self.rawNotificationHaptics && self.guidedWindow == .idle) { self.triggerThrottledHaptic() }
+                guard let self, self.connectedPeripheral === peripheral, self.activeSessionID == uiSnap.sessionID, self.sessionActive else { return }
+                self.publishLiveSnapshot(uiSnap)
                 if uiSnap.budgetReached {
                     self.phase = .disconnected("已达到单次采集上限（10分钟或2万条），数据已安全保存")
                     self.stopAll(reason: "budget_limit_reached")
@@ -1534,6 +1552,7 @@ struct GATTHandlebarLabView: View {
         .navigationTitle("车把蓝牙直连探测")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { controller.refreshHistory() }
+        .onReceive(Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()) { _ in controller.refreshLiveFeedback() }
         .onDisappear { controller.stopAll(reason: "view_disappeared") }
     }
 
@@ -1785,7 +1804,7 @@ struct GATTHandlebarLabView: View {
                 Button("已知键") { controller.markLiveObservation("knownKey") }
                 Button("返回键") { controller.markLiveObservation("physicalBack") }
             }.buttonStyle(.bordered).disabled(isBaselinePhase || controller.guidedWindow != .idle)
-            Toggle("原始通知短震（可能为普通通信）", isOn: $controller.rawNotificationHaptics).font(.subheadline)
+            Toggle("原始通知 / 候选短震（限频，可关闭）", isOn: $controller.rawNotificationHaptics).font(.subheadline)
             Text("震动和通知计数只表示数据到达，不证明实体键。高级定时指令不震动。")
                 .font(.caption2).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
