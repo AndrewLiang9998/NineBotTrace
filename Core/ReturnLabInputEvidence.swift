@@ -10,7 +10,10 @@ enum ReturnLabNavigationKey {
         0x51: "keyboard.down", 0x52: "keyboard.up", 0x58: "keyboard.keypadEnter",
         0x65: "keyboard.application", 0x74: "keyboard.execute", 0x75: "keyboard.help",
         0x76: "keyboard.menu", 0x77: "keyboard.select", 0x78: "keyboard.stop",
-        0x7A: "keyboard.undo", 0x7E: "keyboard.find", 0x9B: "keyboard.cancel"
+        0x7A: "keyboard.undo", 0x7E: "keyboard.find", 0x9B: "keyboard.cancel",
+        0x9A: "keyboard.sysReq", 0x9C: "keyboard.clear", 0x9D: "keyboard.prior",
+        0x9E: "keyboard.return", 0xA0: "keyboard.out", 0xA1: "keyboard.oper",
+        0xA2: "keyboard.clearAgain", 0xA3: "keyboard.crSel", 0xA4: "keyboard.exSel"
     ]
 }
 
