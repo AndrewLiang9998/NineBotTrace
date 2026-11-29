@@ -134,6 +134,7 @@ private final class GATTCallbackStateBox: @unchecked Sendable {
     /// Processes a valid notification entirely off the main thread and returns (record, optional throttled UI snapshot, hitCandidate).
     func ingestNotification(
         oid: ObjectIdentifier,
+        expectedSessionID: UUID,
         svcID: String,
         charID: String,
         hex: String,
@@ -145,7 +146,8 @@ private final class GATTCallbackStateBox: @unchecked Sendable {
     ) -> (record: [String: Any], uiSnapshot: GATTUISnapshot?, hitCandidate: Bool)? {
         lock.lock()
         defer { lock.unlock() }
-        guard state.sessionActive, state.originUptime > 0 else { return nil }
+        guard state.sessionActive, state.sessionID == expectedSessionID, state.originUptime > 0,
+              state.instanceByObject[oid] != nil else { return nil }
         let nowUptime = ProcessInfo.processInfo.systemUptime
         let elapsed = max(0, nowUptime - state.originUptime)
         state.sequence += 1
@@ -464,6 +466,10 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
     @Published private(set) var baselineElapsed = 0
     @Published private(set) var restorationNotice: String?
     @Published var activeTag: GATTKeyTag = .idle
+    @Published var rawNotificationHaptics = false
+    @Published private(set) var liveMarker = "未标记"
+    @Published private(set) var markerNotificationCount = 0
+    @Published private(set) var lastNotificationElapsed: Double?
 
     var exportBundleURLs: [URL] {
         var urls: [URL] = []
@@ -514,9 +520,9 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
 
     private func triggerThrottledHaptic() {
         let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastHapticUptime >= 0.25 else { return }
+        guard UIApplication.shared.applicationState == .active, now - lastHapticUptime >= 0.75 else { return }
         lastHapticUptime = now
-        UISelectionFeedbackGenerator().selectionChanged()
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
     private func applyUISnapshot(_ snap: GATTUISnapshot) {
@@ -613,6 +619,8 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         confirmedGroupIDs.removeAll()
         totalNotifications = 0
         candidateCount = 0
+        liveMarker = "未标记"; markerNotificationCount = 0; lastNotificationElapsed = nil
+        lastHapticUptime = 0
         writeErrors = 0
         lastExportClean = false
         lastFileSHA256 = nil
@@ -798,7 +806,24 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
             "earlyFinished": early,
             "idleCharacteristicCount": idleCount
         ])
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        // Baseline completion is not a received notification: visual status only.
+    }
+
+    // Operator marker only; it does not start a press window or infer button identity.
+    func markLiveObservation(_ code: String) {
+        guard phase == .observing, guidedWindow == .idle, sessionActive, activeGuidedGroupID == nil,
+              ["baseline", "knownKey", "physicalBack"].contains(code) else { return }
+        let sid = activeSessionID
+        var recordedCount: Int?
+        bleQueue.sync {
+            let snap = stateBox.snapshot()
+            guard snap.sessionID == sid, snap.sessionActive else { return }
+            recordedCount = snap.totalNotifications
+            writer.append(["type": "operator_marker", "marker": code, "meaning": "operatorIntentionOnly",
+                           "elapsedSeconds": stateBox.elapsedNow(), "epochSeconds": Date().timeIntervalSince1970,
+                           "notificationCountAtMarker": snap.totalNotifications])
+        }
+        if let recordedCount { markerNotificationCount = recordedCount; liveMarker = code }
     }
 
     func startGuidedKeyTest(_ tag: GATTKeyTag) {
@@ -854,7 +879,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
                 }
                 guard openedWindow else { return }
                 self.guidedWindow = .pressing(tag, attempt)
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                // No haptic for an instruction; vibration means observed data only.
                 do { try await Task.sleep(nanoseconds: 2_500_000_000) } catch {
                     self.bleQueue.sync {
                         self.stateBox.update { s in
@@ -892,13 +917,12 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
                 completedWindows += 1
                 if attempt < 3 {
                     self.guidedWindow = .gap(tag, attempt)
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     do { try await Task.sleep(nanoseconds: 1_200_000_000) } catch { return }
                 }
             }
             if self.activeSessionID == sid, self.activeGuidedGroupID == gid, completedWindows == 3 {
                 self.guidedWindow = .awaitingConfirm(tag, gid)
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                // Group completion is manual procedure status, not key evidence.
             }
         }
     }
@@ -1415,8 +1439,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         let svcID = characteristic.service?.uuid.uuidString ?? "unknown"
         let charID = characteristic.uuid.uuidString
         let snap = stateBox.snapshot()
-        guard snap.sessionActive else { return }
-        let instID = snap.instanceByObject[oid] ?? "unknown_instance"
+        guard snap.sessionActive, let instID = snap.instanceByObject[oid] else { return }
         if let error {
             writer.append([
                 "type": "notification_error",
@@ -1445,6 +1468,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         let epoch = Date().timeIntervalSince1970
         guard let ingested = stateBox.ingestNotification(
             oid: oid,
+            expectedSessionID: snap.sessionID,
             svcID: svcID,
             charID: charID,
             hex: hex,
@@ -1457,11 +1481,15 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         writer.append(ingested.record)
 
         if let uiSnap = ingested.uiSnapshot {
-            let hitCandidate = ingested.hitCandidate
+            let elapsed = stateBox.elapsedNow()
             Task { @MainActor [weak self] in
-                guard let self, self.connectedPeripheral === peripheral, self.activeSessionID == uiSnap.sessionID, self.sessionActive else { return }
+                guard let self, self.connectedPeripheral === peripheral, self.activeSessionID == uiSnap.sessionID, self.sessionActive,
+                      uiSnap.totalNotifications >= self.totalNotifications else { return }
+                let hasNew = uiSnap.totalNotifications > self.totalNotifications
+                let hasCandidate = uiSnap.candidateCount > self.candidateCount
                 self.applyUISnapshot(uiSnap)
-                if hitCandidate { self.triggerThrottledHaptic() }
+                if hasNew { self.lastNotificationElapsed = elapsed }
+                if hasCandidate || (hasNew && self.rawNotificationHaptics && self.guidedWindow == .idle) { self.triggerThrottledHaptic() }
                 if uiSnap.budgetReached {
                     self.phase = .disconnected("已达到单次采集上限（10分钟或2万条），数据已安全保存")
                     self.stopAll(reason: "budget_limit_reached")
@@ -1489,7 +1517,8 @@ struct GATTHandlebarLabView: View {
                     confirmSubscriptionCard
                 }
                 if controller.phase == .observing || isBaselinePhase {
-                    guidedKeyPadCard
+                    liveNotificationCard
+                    DisclosureGroup("高级逐键定时对照（可选）") { guidedKeyPadCard }
                     candidateFeedCard
                     characteristicsDisclosure
                 }
@@ -1515,13 +1544,13 @@ struct GATTHandlebarLabView: View {
 
     private var guideCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("只读 GATT 车把按键抓取（确认订阅 → 20秒静置去噪 → 三次独立窗口）")
+            Text("只读 GATT 通知观察 · 与公开输入分开采集")
                 .font(.subheadline.weight(.semibold))
             Text("1. 先上滑彻底关掉「九号出行」后台（也别开 NineBotPlay），车子停车通电，点「搜索车辆」并点选你的九号车。")
                 .font(.caption).foregroundStyle(.secondary)
             Text("2. 发现特征值后点「全选公开特征值」→「确认订阅并开始 20 秒静置」，期间手不要碰车把（满 5 秒可按需提前结束）。")
                 .font(.caption).foregroundStyle(.secondary)
-            Text("3. 逐个点下方「上/下/左/右/确认/返回」，跟着 3 次绿灯和震动按车把键并点「确认已按完三次」；测完点「断开并保存」，点「导出原件与校验」把 JSONL 与 SHA-256 校验文件一起发给我。")
+            Text("3. 静置后自由标记并操作确认键、返回键。收到原始通知会增加计数；可选短震提示。普通业务通知不等于按键。完成后断开保存并导出原件与校验。")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1621,7 +1650,7 @@ struct GATTHandlebarLabView: View {
         case .readyToSubscribe: return "已发现 \(controller.characteristics.count) 个可通知特征值，请勾选确认"
         case .subscribing: return "正在等待车辆确认订阅…"
         case .baseline(let sec): return "订阅已确认 · 静置过滤噪音中（还剩 \(sec) 秒，请勿按键）"
-        case .observing: return "已就绪：请点下方按键开始 3 次独立窗口测试"
+        case .observing: return controller.totalNotifications == 0 ? "已订阅 · 尚无通知" : "已收到原始通知 · 可自由观察"
         case .disconnected(let reason): return reason
         }
     }
@@ -1737,6 +1766,30 @@ struct GATTHandlebarLabView: View {
     private var isAwaitingConfirm: Bool {
         if case .awaitingConfirm = controller.guidedWindow { return true }
         return false
+    }
+
+    private var liveNotificationCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("实时 GATT 原始数据").font(.headline)
+            Text("通知 \(controller.totalNotifications) · 订阅 \(controller.characteristics.filter(\\.subscribed).count)")
+                .font(.title2.monospacedDigit().bold())
+                .foregroundStyle(controller.totalNotifications == 0 ? Color.orange : Color.primary)
+            if let elapsed = controller.lastNotificationElapsed {
+                Text("最近通知：采集 +\(elapsed, specifier: "%.2f") 秒").font(.caption)
+            } else { Text("尚未收到非空通知。订阅成功不代表有数据，也不代表返回键走 GATT。").font(.caption).foregroundStyle(.orange) }
+            let titles = ["baseline":"无操作", "knownKey":"已知键", "physicalBack":"返回键"]
+            Text("操作标记：\(titles[controller.liveMarker] ?? controller.liveMarker) · 标记后通知 \(max(0, controller.totalNotifications - controller.markerNotificationCount))")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Button("无操作") { controller.markLiveObservation("baseline") }
+                Button("已知键") { controller.markLiveObservation("knownKey") }
+                Button("返回键") { controller.markLiveObservation("physicalBack") }
+            }.buttonStyle(.bordered).disabled(isBaselinePhase || controller.guidedWindow != .idle)
+            Toggle("原始通知短震（可能为普通通信）", isOn: $controller.rawNotificationHaptics).font(.subheadline)
+            Text("震动和通知计数只表示数据到达，不证明实体键。高级定时指令不震动。")
+                .font(.caption2).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private var guidedKeyPadCard: some View {
