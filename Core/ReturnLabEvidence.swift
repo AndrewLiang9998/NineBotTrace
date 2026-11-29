@@ -309,11 +309,44 @@ extension ReturnLabReport {
 
 // Live evidence classification is deliberately independent of UIKit. A
 // callback is an observation, never a verified physical vehicle key.
+// Stable identifiers shared by UIKit and SwiftUI. Persist the raw value so
+// existing MultiEndpoint-r1 files remain decodable.
+enum ReturnLabDashboardMode: String, CaseIterable, Identifiable, Sendable {
+    case unknown, home, settings, music, officialProjection, ninebotPlay, carplay, projectionEnded
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .unknown: return "不确定"
+        case .home: return "原车主页"
+        case .settings: return "原车设置"
+        case .music: return "音乐页"
+        case .officialProjection: return "官方导航"
+        case .ninebotPlay: return "NineBotPlay"
+        case .carplay: return "CarPlay"
+        case .projectionEnded: return "投屏退出后"
+        }
+    }
+}
+enum ReturnLabDashboardReaction: String, CaseIterable, Identifiable, Sendable {
+    case returned, home, projectionEnded, changed, noChange, unknown
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .returned: return "返回上一页"
+        case .home: return "回到原车主页"
+        case .projectionEnded: return "退出投屏"
+        case .changed: return "其他变化"
+        case .noChange: return "未看到变化"
+        case .unknown: return "不确定"
+        }
+    }
+}
+
 enum ReturnLabLiveKind: String, Sendable { case input, indirect, navigation, other }
 extension ReturnLabEvent {
     var liveKind: ReturnLabLiveKind {
         if source == .observedInput {
-            if details["isTrusted"] == "false" { return .other }
+            if details["isTrusted"] == "false" || details["timeBasis"] == "callbackArrival" { return .other }
             if channel == "media" && code == "volume" { return .indirect }
             if ["move", "scroll", "stationary", "changed", "cancelled", "pointermove", "pointercancel"].contains(phase) { return .indirect }
             return .input
