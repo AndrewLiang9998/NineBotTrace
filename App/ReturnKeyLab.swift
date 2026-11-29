@@ -269,7 +269,7 @@ private final class ReturnLabModel {
         guard freeCapture, canObserve, !finished else { return }
         record(channel: "context", phase: "selfTest", code: "hapticRequested", source: .softwareSelfTest,
                details: ["meaning": "requestedNotPhysicalInput"])
-        liveHaptic.impactOccurred(); liveHaptic.prepare(); save(); onUpdate?()
+        liveHaptic.impactOccurred(); liveHaptic.prepare(); notice = "已请求软件测试震动；这不是车把信号。"; save(); onUpdate?()
     }
     func markFreeAction(_ action: String) {
         guard freeCapture, canObserve, !finished else { return }
@@ -333,7 +333,7 @@ private final class ReturnLabModel {
         }
         self.timer = timer; RunLoop.main.add(timer, forMode: .common)
         record(channel: "context", phase: "started", code: "lab-window", source: .context,
-               details: ["scope": "lab-window", "os": UIDevice.current.systemVersion, "physicalBackConfirmed": "false"])
+               details: ["scope": "lab-window", "os": UIDevice.current.systemVersion, "physicalBackConfirmed": "false", "candidateRevision": "LiveFeedback-r2"])
         snapshotContext(); save()
     }
     private func updateScreenAwake() {
@@ -400,7 +400,7 @@ private final class ReturnLabModel {
                       nativeTimestamp: native, dispatchID: dispatchID, details: details)
         // Only direct, fresh observed callbacks can trigger the live pulse.
         // Volume, navigation side effects, manual marks and self-tests never do.
-        if freeCapture, hapticsEnabled, canObserve, now.uptime - time <= 1,
+        if freeCapture, hapticsEnabled, canObserve, !finalWritePending, now.uptime - time <= 1,
            time <= now.uptime + 0.1, let event = report.events.last, event.id == report.totalEvents,
            event.liveFeedbackEligible, now.uptime - lastFeedback >= 0.20 {
             lastFeedback = now.uptime
@@ -1064,7 +1064,10 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
                      details: ["confirmed": String(guidedPlan?.completed ?? 0), "skipped": String(guidedPlan?.skipped ?? 0)])
         model.finish { [weak self] _ in self?.finalSaving = false; self?.render() }
     }
-    @objc private func mediaPressed() { model.toggleMedia(); if model.surface == .uikit { _ = responder.becomeFirstResponder() } }
+    @objc private func mediaPressed() {
+        if quickMode { model.markFreeAction("observationChange") }
+        model.toggleMedia(); if quickMode { focusQuickSurface() } else if model.surface == .uikit { _ = responder.becomeFirstResponder() }
+    }
     @objc private func renewPressed() { model.renewMedia() }
     @objc private func resetWebPressed() { guard !model.busy else { return }; pendingStart = false; prepareWeb(); render() }
     @objc private func selfTestPressed() {
