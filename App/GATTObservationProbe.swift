@@ -780,6 +780,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         baselineTimer?.invalidate()
         activeTag = .idle
         baselineRemaining = Self.defaultBaselineSeconds
+        liveMarker = "静置去噪"; markerNotificationCount = stateBox.snapshot().totalNotifications
         baselineElapsed = 0
         phase = .baseline(baselineRemaining)
         stateBox.update { s in
@@ -856,6 +857,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         let gid = UUID()
         let gidStr = gid.uuidString
         activeGuidedGroupID = gid
+        liveMarker = "高级定时对照"; markerNotificationCount = stateBox.snapshot().totalNotifications
         guidedTask?.cancel()
         guidedTask = Task { @MainActor [weak self] in
             guard let self else { return }
