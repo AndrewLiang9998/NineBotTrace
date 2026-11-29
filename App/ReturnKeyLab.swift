@@ -259,6 +259,24 @@ private final class ReturnLabModel {
     private(set) var finalWritePending = false
     private(set) var notice = "停车通电，正在等待输入回调。"
     var freeCapture = true { didSet { updateScreenAwake() } }
+    private(set) var liveDashboardMode = "unknown"
+    private(set) var liveDashboardReaction = "unknown"
+    static let liveModes: [(String, String)] = [("unknown", "不确定"), ("home", "原车主页"), ("settings", "原车设置"), ("music", "音乐页"), ("officialProjection", "官方导航"), ("ninebotPlay", "NineBotPlay"), ("carplay", "CarPlay"), ("projectionEnded", "投屏退出后")]
+    static let liveReactions: [(String, String)] = [("returned", "返回上一页"), ("home", "回到原车主页"), ("projectionEnded", "退出投屏"), ("changed", "其他变化"), ("noChange", "未看到变化"), ("unknown", "不确定")]
+    func setLiveDashboardMode(_ value: String) {
+        guard freeCapture, canObserve, !finished, Self.liveModes.contains(where: { $0.0 == value }), value != liveDashboardMode else { return }
+        liveDashboardMode = value; liveDashboardReaction = "unknown"
+        markFreeAction("observationChange")
+    }
+    func markLiveDashboardReaction(_ value: String) {
+        guard freeCapture, canObserve, !finished, Self.liveReactions.contains(where: { $0.0 == value }),
+              let marker = report.lastLiveMarker, ["knownKey", "physicalBack"].contains(marker.code) else { return }
+        flushInput(); liveDashboardReaction = value
+        record(channel: "manual", phase: "dashboardReaction", code: value, source: .manual,
+               details: ["meaning": "operatorReportedDashboardState", "scope": "freeCapture",
+                         "markerID": String(marker.id), "dashboardMode": liveDashboardMode])
+        save(); onUpdate?()
+    }
     private var lastFeedback: Double = -100
     private let liveHaptic = UIImpactFeedbackGenerator(style: .light)
     var hapticsEnabled = true
@@ -273,9 +291,10 @@ private final class ReturnLabModel {
     }
     func markFreeAction(_ action: String) {
         guard freeCapture, canObserve, !finished else { return }
-        flushInput()
+        flushInput(); liveDashboardReaction = "unknown"
         record(channel: "manual", phase: "marker", code: action, source: .manual,
                details: ["meaning": "operatorIntentionOnly", "scope": "freeCapture", "surface": surface.rawValue,
+                         "dashboardMode": liveDashboardMode, "dashboardReaction": "unknown",
                          "priority": String(priority), "mediaActive": String(mediaActive), "foreground": String(canObserve)])
         if hapticsEnabled { liveHaptic.prepare() }
         save(); onUpdate?()
@@ -333,7 +352,7 @@ private final class ReturnLabModel {
         }
         self.timer = timer; RunLoop.main.add(timer, forMode: .common)
         record(channel: "context", phase: "started", code: "lab-window", source: .context,
-               details: ["scope": "lab-window", "os": UIDevice.current.systemVersion, "physicalBackConfirmed": "false", "candidateRevision": "LiveFeedback-r2"])
+               details: ["scope": "lab-window", "os": UIDevice.current.systemVersion, "physicalBackConfirmed": "false", "candidateRevision": "MultiEndpoint-r1"])
         snapshotContext(); save()
     }
     private func updateScreenAwake() {
@@ -738,6 +757,7 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
     private let liveSummary = UILabel(), liveLatest = UILabel()
     private let quickFinish = UIButton(type: .system), quickMedia = UIButton(type: .system)
     private let liveChannels = UILabel(), liveStage = UILabel()
+    private let liveModeButton = UIButton(type: .system), liveReactionButton = UIButton(type: .system)
     private var quickClosing = false
     private let sound = UISwitch()
     private let setup = UIStackView()
@@ -792,10 +812,26 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
         liveStage.accessibilityIdentifier = "returnLab.liveStage"; quickPanel.addArrangedSubview(liveStage)
         liveChannels.numberOfLines = 0; liveChannels.font = .preferredFont(forTextStyle: .caption1); liveChannels.adjustsFontForContentSizeCategory = true
         quickPanel.addArrangedSubview(liveChannels)
+        liveModeButton.configuration = .tinted(); liveModeButton.configuration?.title = "仪表画面：不确定"
+        liveModeButton.showsMenuAsPrimaryAction = true; liveModeButton.accessibilityIdentifier = "returnLab.liveDashboardMode"
+        liveModeButton.menu = UIMenu(children: ReturnLabModel.liveModes.map { entry in
+            UIAction(title: entry.1) { [weak self] _ in
+                guard let self, self.quickMode, !self.quickClosing, !self.exporting else { return }
+                self.model.setLiveDashboardMode(entry.0); self.focusQuickSurface()
+            }
+        }); quickPanel.addArrangedSubview(liveModeButton)
         quickPanel.addArrangedSubview(label("停车测试：先标记已知键，再按确认键三次。收到回调会短震；若无回调但仪表有反应，请保留同轮系统蓝牙日志。再标记返回键测试。", style: .subheadline))
         quickPanel.addArrangedSubview(makeButton("标记：无操作基线", id: "returnLab.liveBaseline", action: #selector(quickBaselinePressed)))
         quickPanel.addArrangedSubview(makeButton("标记：已知键（确认/方向）", id: "returnLab.liveKnown", action: #selector(quickKnownPressed)))
         quickPanel.addArrangedSubview(makeButton("标记：即将按返回键", id: "returnLab.liveBack", action: #selector(quickBackPressed)))
+        liveReactionButton.configuration = .tinted(); liveReactionButton.configuration?.title = "标记仪表反应（可选）"
+        liveReactionButton.showsMenuAsPrimaryAction = true; liveReactionButton.accessibilityIdentifier = "returnLab.liveDashboardReaction"
+        liveReactionButton.menu = UIMenu(children: ReturnLabModel.liveReactions.map { entry in
+            UIAction(title: entry.1) { [weak self] _ in
+                guard let self, self.quickMode, !self.quickClosing, !self.exporting else { return }
+                self.model.markLiveDashboardReaction(entry.0); self.focusQuickSurface()
+            }
+        }); quickPanel.addArrangedSubview(liveReactionButton)
         configure(quickMedia, "媒体对照（可选）", id: "returnLab.liveMedia", action: #selector(mediaPressed)); quickPanel.addArrangedSubview(quickMedia)
         let options = UIButton(type: .system); options.configuration = .tinted(); options.configuration?.title = "其他观察方式 / 反馈设置"; options.showsMenuAsPrimaryAction = true
         options.accessibilityIdentifier = "returnLab.liveOptions"
@@ -1233,6 +1269,11 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
             quickFinish.isHidden = !recording && !model.saveFailed
             quickFinish.isEnabled = !quickClosing && !model.finalWritePending && !exporting && !closing
             for case let button as UIButton in quickPanel.arrangedSubviews where button !== quickFinish { button.isEnabled = observing && !quickClosing && !exporting }
+            let modeName = ReturnLabModel.liveModes.first(where: { $0.0 == model.liveDashboardMode })?.1 ?? "不确定"
+            let reactionName = ReturnLabModel.liveReactions.first(where: { $0.0 == model.liveDashboardReaction })?.1 ?? "不确定"
+            liveModeButton.configuration?.title = "仪表画面：\(modeName)"
+            liveReactionButton.configuration?.title = "仪表反应（人工）：\(reactionName)"
+            liveReactionButton.isEnabled = observing && !quickClosing && !exporting && (model.report.lastLiveMarker.map { ["knownKey", "physicalBack"].contains($0.code) } ?? false)
             quickMedia.configuration?.title = model.mediaActive ? "停止媒体对照（\(Int(model.mediaRemaining)) 秒）" : "开启媒体对照（可选）"
         } else { stepTitle.isHidden = false }
     }
