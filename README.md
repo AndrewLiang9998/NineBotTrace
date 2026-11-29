@@ -1,4 +1,4 @@
-> **MultiEndpoint-r1 候选分支（B72 / LiveFeedback-r2 基线）**：首页一键自由采集保留真实输入短震及分级反馈。本轮增加仪表模式、独立人工仪表反应标记、GATT 模式边界，以及两个桌面分析器的模式分组支持。人工标记不等于物理按键；换模式需重新建立基线。新记录包含 `candidateRevision: MultiEndpoint-r1`。配套 Mac/Vehicle 联合分析器为另行交付的本地工具包，支持 PKLG、PCAP/PCAPNG、Trace/Play 与授权导出文件。Root 实际服务和厂商 SDK 未接入；尚未完整 Xcode 编译、签名、安装及实车验证。保留 B72 构建号，不把历史验证报告当作此分支已通过验收。
+> **MultiEndpoint-r2-buildfix 候选分支（B72 基线）**：保留一键采集、输入震动、仪表模式及人工反应标记。使用共享强类型仪表模式，修复后台恢复显示状态、停止/导出互斥及旧版 UI 验收入口，补充回归测试与源码校验清单。构建号仍为 B72，采集记录标识 `MultiEndpoint-r2-buildfix`。正式验收必须以本次提交的 Apple SDK 构建、签名安装和实车结果为准；历史验证报告不是本分支的验收。配套 Mac/Vehicle 工具另行提供；未接入厂商 SDK 或 Root 服务，不宣称实体返回键已确认。
 
 <div align="center">
   <img src="Documentation/images/00-cover.jpg" width="100%" alt="NineBotTrace：电动车车把、仪表、蓝牙与 iPhone 诊断数据的概念插画（非真机截图）">
