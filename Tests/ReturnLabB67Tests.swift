@@ -13,6 +13,38 @@ final class ReturnLabB67Tests: XCTestCase {
                     pattern: pattern, projection: "unknown", media: false,
                     epoch: value.clockAnchor.epoch(at: uptime), uptime: uptime)
     }
+    func testMultiEndpointDashboardIdentifiersRemainStable() {
+        XCTAssertEqual(Set(ReturnLabDashboardMode.allCases.map(\.rawValue)),
+                       Set(["unknown", "home", "settings", "music", "officialProjection", "ninebotPlay", "carplay", "projectionEnded"]))
+        XCTAssertEqual(Set(ReturnLabDashboardMode.allCases.map(\.id)).count, ReturnLabDashboardMode.allCases.count)
+        XCTAssertEqual(ReturnLabDashboardMode(rawValue: "music")?.title, "音乐页")
+        XCTAssertNil(ReturnLabDashboardMode(rawValue: "not-a-mode"))
+        XCTAssertEqual(ReturnLabDashboardReaction(rawValue: "returned")?.title, "返回上一页")
+        XCTAssertEqual(Set(ReturnLabDashboardReaction.allCases.map(\.id)).count, ReturnLabDashboardReaction.allCases.count)
+    }
+    func testLiveFeedbackSeparatesPhysicalEvidenceAndFallbackTime() {
+        var value = report()
+        value.append(channel: "manual", phase: "marker", code: "physicalBack", source: .manual,
+                     epoch: 1_700_000_001, uptime: 101, details: ["scope": "freeCapture", "dashboardMode": "music"])
+        value.append(channel: "manual", phase: "dashboardReaction", code: "home", source: .manual,
+                     epoch: 1_700_000_002, uptime: 102, details: ["markerID": "1"])
+        value.append(channel: "context", phase: "selfTest", code: "hapticRequested", source: .softwareSelfTest,
+                     epoch: 1_700_000_003, uptime: 103)
+        value.append(channel: "media", phase: "callback", code: "volume", source: .observedInput,
+                     epoch: 1_700_000_004, uptime: 104)
+        value.append(channel: "webkit", phase: "keydown", code: "Escape", source: .observedInput,
+                     epoch: 1_700_000_005, uptime: 105, details: ["timeBasis": "callbackArrival"])
+        value.append(channel: "webkit", phase: "popstate", code: "popstate", source: .context,
+                     epoch: 1_700_000_006, uptime: 106, details: ["isTrusted": "true"])
+        value.append(channel: "responder", phase: "began", code: "Escape", source: .observedInput,
+                     epoch: 1_700_000_007, uptime: 107, dispatchID: "test")
+        value.append(channel: "windowDispatch", phase: "began", code: "Escape", source: .observedInput,
+                     epoch: 1_700_000_007, uptime: 107, dispatchID: "test")
+        XCTAssertEqual(value.liveEvents.map(\.liveKind), [.indirect, .navigation, .input])
+        XCTAssertEqual(value.liveEvents.filter(\.liveFeedbackEligible).count, 1)
+        XCTAssertEqual(value.lastLiveMarker?.code, "physicalBack")
+        XCTAssertEqual(value.backCandidateWindowCount, 0)
+    }
     func testConfirmationRequiresThreeCompleteWindows() {
         var value = report(); XCTAssertTrue(begin(&value)); XCTAssertFalse(value.confirm(true))
         value.advance(uptime: 105, foregroundReady: true, schedulerContinuous: true)
