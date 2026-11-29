@@ -261,15 +261,13 @@ private final class ReturnLabModel {
     var freeCapture = true { didSet { updateScreenAwake() } }
     private(set) var liveDashboardMode = "unknown"
     private(set) var liveDashboardReaction = "unknown"
-    static let liveModes: [(String, String)] = [("unknown", "不确定"), ("home", "原车主页"), ("settings", "原车设置"), ("music", "音乐页"), ("officialProjection", "官方导航"), ("ninebotPlay", "NineBotPlay"), ("carplay", "CarPlay"), ("projectionEnded", "投屏退出后")]
-    static let liveReactions: [(String, String)] = [("returned", "返回上一页"), ("home", "回到原车主页"), ("projectionEnded", "退出投屏"), ("changed", "其他变化"), ("noChange", "未看到变化"), ("unknown", "不确定")]
     func setLiveDashboardMode(_ value: String) {
-        guard freeCapture, canObserve, !finished, Self.liveModes.contains(where: { $0.0 == value }), value != liveDashboardMode else { return }
+        guard freeCapture, canObserve, !finished, ReturnLabDashboardMode(rawValue: value) != nil, value != liveDashboardMode else { return }
         liveDashboardMode = value; liveDashboardReaction = "unknown"
         markFreeAction("observationChange")
     }
     func markLiveDashboardReaction(_ value: String) {
-        guard freeCapture, canObserve, !finished, Self.liveReactions.contains(where: { $0.0 == value }),
+        guard freeCapture, canObserve, !finished, ReturnLabDashboardReaction(rawValue: value) != nil,
               let marker = report.lastLiveMarker, ["knownKey", "physicalBack"].contains(marker.code) else { return }
         flushInput(); liveDashboardReaction = value
         record(channel: "manual", phase: "dashboardReaction", code: value, source: .manual,
@@ -352,7 +350,7 @@ private final class ReturnLabModel {
         }
         self.timer = timer; RunLoop.main.add(timer, forMode: .common)
         record(channel: "context", phase: "started", code: "lab-window", source: .context,
-               details: ["scope": "lab-window", "os": UIDevice.current.systemVersion, "physicalBackConfirmed": "false", "candidateRevision": "MultiEndpoint-r1"])
+               details: ["scope": "lab-window", "os": UIDevice.current.systemVersion, "physicalBackConfirmed": "false", "candidateRevision": "MultiEndpoint-r2-buildfix"])
         snapshotContext(); save()
     }
     private func updateScreenAwake() {
@@ -814,10 +812,10 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
         quickPanel.addArrangedSubview(liveChannels)
         liveModeButton.configuration = .tinted(); liveModeButton.configuration?.title = "仪表画面：不确定"
         liveModeButton.showsMenuAsPrimaryAction = true; liveModeButton.accessibilityIdentifier = "returnLab.liveDashboardMode"
-        liveModeButton.menu = UIMenu(children: ReturnLabModel.liveModes.map { entry in
-            UIAction(title: entry.1) { [weak self] _ in
+        liveModeButton.menu = UIMenu(children: ReturnLabDashboardMode.allCases.map { entry in
+            UIAction(title: entry.title) { [weak self] _ in
                 guard let self, self.quickMode, !self.quickClosing, !self.exporting else { return }
-                self.model.setLiveDashboardMode(entry.0); self.focusQuickSurface()
+                self.model.setLiveDashboardMode(entry.rawValue); self.focusQuickSurface()
             }
         }); quickPanel.addArrangedSubview(liveModeButton)
         quickPanel.addArrangedSubview(label("停车测试：先标记已知键，再按确认键三次。收到回调会短震；若无回调但仪表有反应，请保留同轮系统蓝牙日志。再标记返回键测试。", style: .subheadline))
@@ -826,10 +824,10 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
         quickPanel.addArrangedSubview(makeButton("标记：即将按返回键", id: "returnLab.liveBack", action: #selector(quickBackPressed)))
         liveReactionButton.configuration = .tinted(); liveReactionButton.configuration?.title = "标记仪表反应（可选）"
         liveReactionButton.showsMenuAsPrimaryAction = true; liveReactionButton.accessibilityIdentifier = "returnLab.liveDashboardReaction"
-        liveReactionButton.menu = UIMenu(children: ReturnLabModel.liveReactions.map { entry in
-            UIAction(title: entry.1) { [weak self] _ in
+        liveReactionButton.menu = UIMenu(children: ReturnLabDashboardReaction.allCases.map { entry in
+            UIAction(title: entry.title) { [weak self] _ in
                 guard let self, self.quickMode, !self.quickClosing, !self.exporting else { return }
-                self.model.markLiveDashboardReaction(entry.0); self.focusQuickSurface()
+                self.model.markLiveDashboardReaction(entry.rawValue); self.focusQuickSurface()
             }
         }); quickPanel.addArrangedSubview(liveReactionButton)
         configure(quickMedia, "媒体对照（可选）", id: "returnLab.liveMedia", action: #selector(mediaPressed)); quickPanel.addArrangedSubview(quickMedia)
@@ -1018,6 +1016,7 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
         guard !groupControlsLocked, model.report.status == "recording" else { return }
         if quickMode {
             model.markFreeAction("observationChange"); quickMode = false; model.freeCapture = false
+            advancedButton.configuration?.title = "手动诊断（可选）"
             destroyWeb(); model.surface = .uikit; model.priority = false; priority.isOn = false
             surface.selectedSegmentIndex = 0; responder.isHidden = false; _ = responder.becomeFirstResponder()
             model.record(channel: "manual", phase: "mode", code: "advancedGuide", source: .manual)
@@ -1118,7 +1117,7 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
         render()
     }
     @objc private func exportPressed() {
-        guard !model.busy, !pendingStart, !finalSaving, !exporting, !closing else { return }
+        guard !model.busy, !pendingStart, !finalSaving, !exporting, !closing, !quickClosing, !model.finalWritePending else { return }
         exporting = true; render()
         model.export { [weak self] url in
             guard let self else { if let url { ReturnLabStore.removeExport(url) }; return }
@@ -1132,7 +1131,7 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
         }
     }
     @objc private func closePressed() {
-        guard !closing, !finalSaving, !model.finalWritePending, !exporting else { return }
+        guard !closing, !quickClosing, !finalSaving, !model.finalWritePending, !exporting else { return }
         if model.busy || pendingStart {
             let alert = UIAlertController(title: "结束本轮？", message: "尚未完成的测试会标记为中断，已记录的数据仍会保存。", preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "继续测试", style: .cancel))
@@ -1157,7 +1156,7 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
         }
         let running = model.busy || pendingStart
         let recording = model.report.status == "recording"
-        let blocked = running || finalSaving || model.finalWritePending || exporting || closing
+        let blocked = running || finalSaving || model.finalWritePending || exporting || closing || quickClosing
         let done = guidedPlan?.done == true || !recording
         setup.isHidden = guidedPlan != nil || !recording
         intro.isHidden = guidedPlan != nil || manualMode || !recording
@@ -1263,14 +1262,14 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
             guidePanel.isHidden = true; startButton.isHidden = true; confirmButton.isHidden = true; cancelButton.isHidden = true; skipButton.isHidden = true; resultLabel.isHidden = true
             responder.isHidden = !recording || model.surface == .webkit; web?.isHidden = !recording || model.surface != .webkit; focusLabel.isHidden = !recording
             focusLabel.text = model.ready ? "输入观察区已就绪" : model.surface == .webkit ? "网页准备中/无焦点；轻点网页观察区" : "未取得输入焦点；轻点观察区"
-            advancedButton.isHidden = !recording; advancedButton.isEnabled = observing && !quickClosing && !exporting
+            advancedButton.isHidden = !recording; advancedButton.isEnabled = observing && !quickClosing && !exporting && !model.saveFailed
             advancedButton.configuration?.title = "高级定时实验（可选）"
             exportButton.isHidden = false; exportButton.isEnabled = !quickClosing && !model.finalWritePending && !exporting && !closing
             quickFinish.isHidden = !recording && !model.saveFailed
             quickFinish.isEnabled = !quickClosing && !model.finalWritePending && !exporting && !closing
             for case let button as UIButton in quickPanel.arrangedSubviews where button !== quickFinish { button.isEnabled = observing && !quickClosing && !exporting }
-            let modeName = ReturnLabModel.liveModes.first(where: { $0.0 == model.liveDashboardMode })?.1 ?? "不确定"
-            let reactionName = ReturnLabModel.liveReactions.first(where: { $0.0 == model.liveDashboardReaction })?.1 ?? "不确定"
+            let modeName = (ReturnLabDashboardMode(rawValue: model.liveDashboardMode) ?? .unknown).title
+            let reactionName = (ReturnLabDashboardReaction(rawValue: model.liveDashboardReaction) ?? .unknown).title
             liveModeButton.configuration?.title = "仪表画面：\(modeName)"
             liveReactionButton.configuration?.title = "仪表反应（人工）：\(reactionName)"
             liveReactionButton.isEnabled = observing && !quickClosing && !exporting && (model.report.lastLiveMarker.map { ["knownKey", "physicalBack"].contains($0.code) } ?? false)
