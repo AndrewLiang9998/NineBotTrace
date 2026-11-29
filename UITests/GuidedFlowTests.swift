@@ -8,9 +8,36 @@ final class GuidedFlowTests:XCTestCase {
         XCTAssertTrue(open.waitForExistence(timeout: 8)); visible(open, in: app); open.tap()
         XCTAssertTrue(app.staticTexts["returnLab.status"].waitForExistence(timeout: 8))
     }
+    private func openTimedGuide(_ app: XCUIApplication, manual: Bool = false) {
+        let advanced = app.buttons["returnLab.advanced"]
+        visible(advanced, in: app); enabled(advanced); advanced.tap()
+        if manual { visible(advanced, in: app); enabled(advanced); advanced.tap() }
+    }
+    func testReturnLabFreeCaptureDefaultAndDashboardMarkers() {
+        let app = XCUIApplication(); app.launchArguments = ["--ui-testing", "--wizard-test-id=" + UUID().uuidString]; app.launch()
+        returnLab(app)
+        let summary = app.staticTexts["returnLab.liveSummary"]
+        visible(summary, in: app)
+        XCTAssertTrue(summary.label.contains("直接输入回调：0"))
+        XCTAssertFalse(app.buttons["returnLab.start"].exists)
+        let mode = app.buttons["returnLab.liveDashboardMode"]; visible(mode, in: app); enabled(mode); mode.tap()
+        let music = app.buttons["音乐页"]; XCTAssertTrue(music.waitForExistence(timeout: 5)); music.tap()
+        XCTAssertTrue(mode.label.contains("音乐页"))
+        let back = app.buttons["returnLab.liveBack"]; visible(back, in: app); enabled(back); back.tap()
+        let reaction = app.buttons["returnLab.liveDashboardReaction"]; visible(reaction, in: app); enabled(reaction); reaction.tap()
+        let home = app.buttons["回到原车主页"]; XCTAssertTrue(home.waitForExistence(timeout: 5)); home.tap()
+        XCTAssertTrue(reaction.label.contains("回到原车主页"))
+        XCTAssertTrue(summary.label.contains("直接输入回调：0"), "Manual markers must not create physical input callbacks")
+        let stop = app.buttons["returnLab.liveFinish"]; visible(stop, in: app); enabled(stop); stop.tap()
+        let stopped = NSPredicate(format: "label CONTAINS %@", "已停止 · 已保存")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: stopped, object: summary)], timeout: 12), .completed)
+        let export = app.buttons["returnLab.export"]; visible(export, in: app); enabled(export)
+        let close = app.buttons["returnLab.close"]; visible(close, in: app); close.tap()
+    }
     func testReturnLabSimpleDefaultAndCancel() {
         let app = XCUIApplication(); app.launchArguments = ["--ui-testing", "--wizard-test-id=" + UUID().uuidString]; app.launch()
         returnLab(app)
+        openTimedGuide(app)
         XCTAssertFalse(app.segmentedControls["returnLab.surface"].exists)
         let start=app.buttons["returnLab.start"]; visible(start,in:app); XCTAssertFalse(start.isEnabled)
         let dashboard=app.buttons["returnLab.dashboard"]; visible(dashboard,in:app); dashboard.tap()
@@ -26,6 +53,7 @@ final class GuidedFlowTests:XCTestCase {
     func testReturnLabCompletedGroupSurvivesTemporaryBackground() {
         let app = XCUIApplication(); app.launchArguments = ["--ui-testing", "--wizard-test-id=" + UUID().uuidString]; app.launch()
         returnLab(app)
+        openTimedGuide(app)
         let dashboard = app.buttons["returnLab.dashboard"]; visible(dashboard,in:app); dashboard.tap()
         app.buttons["未投屏 · 音乐页"].tap()
         let start = app.buttons["returnLab.start"]; visible(start,in:app); enabled(start); start.tap()
@@ -50,7 +78,7 @@ final class GuidedFlowTests:XCTestCase {
     func testReturnLabWebSelfTestRequiresResetAndIsLabeled() {
         let app = XCUIApplication(); app.launchArguments = ["--ui-testing", "--wizard-test-id=" + UUID().uuidString]; app.launch()
         returnLab(app)
-        let advanced = app.buttons["returnLab.advanced"]; visible(advanced, in: app); advanced.tap()
+        openTimedGuide(app, manual: true)
         let surface = app.segmentedControls["returnLab.surface"]; visible(surface, in: app)
         surface.buttons["WebKit 返回"].tap()
         let selfTest = app.buttons["returnLab.webSelfTest"]; visible(selfTest, in: app); enabled(selfTest, timeout: 12); selfTest.tap()
@@ -67,6 +95,7 @@ final class GuidedFlowTests:XCTestCase {
     func testReturnLabExternalScheduleCannotBeConfirmedEarly() {
         let app = XCUIApplication(); app.launchArguments = ["--ui-testing", "--wizard-test-id=" + UUID().uuidString]; app.launch()
         returnLab(app)
+        openTimedGuide(app)
         let dashboard = app.buttons["returnLab.dashboard"]; visible(dashboard,in:app); dashboard.tap()
         app.buttons["九号导航已出画"].tap()
         let scope = app.segmentedControls["returnLab.scope"]; visible(scope, in: app); scope.buttons["需切到九号出行"].tap()
