@@ -578,7 +578,7 @@ def analyze_gatt_jsonl(path: Path, max_timeline_events: int = 5000) -> dict:
         if obj.get("type") != "operator_marker":
             continue
         t = obj.get("elapsedSeconds")
-        if (obj.get("marker") not in ("baseline", "knownKey", "physicalBack")
+        if (obj.get("marker") not in ("baseline", "knownKey", "physicalBack", "observationChange")
                 or obj.get("meaning") != "operatorIntentionOnly"
                 or not _is_num(t) or t < 0
                 or not _is_int(obj.get("notificationCountAtMarker"))
@@ -589,11 +589,20 @@ def analyze_gatt_jsonl(path: Path, max_timeline_events: int = 5000) -> dict:
         if free_markers and t < free_markers[-1][1]:
             free_marker_anomalies += 1
             continue
-        free_markers.append((idx, float(t), obj["marker"]))
+        free_markers.append((idx, float(t), obj["marker"], obj.get("dashboardMode", "unknown")))
     ranges = []
     reference = None
+    previous_mode = None
     bounds = {"operator_marker", "baseline_start", "group_start", "restoration_gap", "session_end"}
-    for idx, lo, tag in free_markers:
+    for idx, lo, tag, mode in free_markers:
+        if mode not in ("unknown", "home", "settings", "music", "officialProjection", "ninebotPlay", "carplay", "projectionEnded"):
+            free_marker_anomalies += 1
+            mode = "unknown"
+        if tag == "observationChange" or mode != previous_mode:
+            reference = None
+        previous_mode = mode
+        if tag == "observationChange":
+            continue
         patterns = collections.Counter()
         end_t = None
         count = 0
@@ -615,7 +624,7 @@ def analyze_gatt_jsonl(path: Path, max_timeline_events: int = 5000) -> dict:
         if tag == "baseline":
             reference = keys
             novel = None
-        ranges.append({"marker": tag, "startElapsed": lo, "endElapsed": end_t,
+        ranges.append({"marker": tag, "dashboardMode": mode, "startElapsed": lo, "endElapsed": end_t,
                        "validPayloadRecords": count, "distinctPatterns": len(keys),
                        "newVsLastMarkedBaseline": novel,
                        "markerIsPhysicalInputProof": False, "physicalBackConfirmed": False,
