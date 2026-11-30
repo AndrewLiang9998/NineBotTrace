@@ -1,0 +1,22 @@
+{
+  "revision": "MultiEndpoint-r9-stability",
+  "patchedFiles": 14,
+  "cumulativePatchOperations": 190,
+  "localTests": 133,
+  "legacyTests": 17,
+  "newTests": 35,
+  "retainedBrowserPathsPassed": 108,
+  "retainedBrowserPathsPlanned": 110,
+  "retainedBrowserRun": "timeoutAfter108",
+  "realBundleOriginalsVerified": 5,
+  "rawPKLGRecords": 63642,
+  "confirmedMappedHIDReports": 226,
+  "unassociatedHIDShapedReports": 22,
+  "physicalBackConfirmed": false,
+  "fullSourcePatchApplied": false,
+  "appleSDKBuild": false,
+  "nativeUITests": false,
+  "deviceTest": false,
+  "githubUploads": 0,
+  "githubBuilds": 0
+}

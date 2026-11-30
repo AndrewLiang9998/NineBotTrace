@@ -593,12 +593,15 @@ def analyze_gatt_jsonl(path: Path, max_timeline_events: int = 5000) -> dict:
     ranges = []
     reference = None
     previous_mode = None
-    bounds = {"operator_marker", "baseline_start", "group_start", "restoration_gap", "session_end"}
+    previous_end_idx = None
+    bounds = {"operator_marker", "baseline_start", "group_start", "restoration_gap", "session_end", "subscription_coverage_lost", "gatt_services_invalidated"}
     for idx, lo, tag, mode in free_markers:
         if mode not in ("unknown", "home", "settings", "music", "officialProjection", "ninebotPlay", "carplay", "projectionEnded"):
             free_marker_anomalies += 1
             mode = "unknown"
         if tag == "observationChange" or mode != previous_mode:
+            reference = None
+        if previous_end_idx is not None and any(o.get("type") in ("baseline_start", "group_start", "restoration_gap", "subscription_coverage_lost", "gatt_services_invalidated") for o in records[previous_end_idx:idx]):
             reference = None
         previous_mode = mode
         if tag == "observationChange":
@@ -606,11 +609,12 @@ def analyze_gatt_jsonl(path: Path, max_timeline_events: int = 5000) -> dict:
         patterns = collections.Counter()
         end_t = None
         count = 0
-        for obj in records[idx + 1:]:
+        for j, obj in enumerate(records[idx + 1:], idx + 1):
             typ = obj.get("type")
             t = obj.get("elapsedSeconds")
             if typ in bounds:
                 end_t = float(t) if _is_num(t) and t >= lo else None
+                previous_end_idx = j
                 break
             if typ != "notification" or not _is_num(t) or t < lo:
                 continue
@@ -620,9 +624,9 @@ def analyze_gatt_jsonl(path: Path, max_timeline_events: int = 5000) -> dict:
                 count += 1
                 patterns[(inst, canonical)] += 1
         keys = set(patterns)
-        novel = len(keys - reference) if reference is not None else None
+        novel = len(keys - reference) if reference is not None and file_complete and end_t is not None else None
         if tag == "baseline":
-            reference = keys
+            reference = keys if file_complete and end_t is not None else None
             novel = None
         ranges.append({"marker": tag, "dashboardMode": mode, "startElapsed": lo, "endElapsed": end_t,
                        "validPayloadRecords": count, "distinctPatterns": len(keys),

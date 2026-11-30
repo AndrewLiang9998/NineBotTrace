@@ -16,13 +16,58 @@ import GameController
 }
 // Shared presentation tokens. System surfaces remain adaptive to light/dark mode.
 enum TraceAppearance {
-    static let primaryBlue = Color(red: 0.04, green: 0.32, blue: 0.76)
+    static let primaryBlue = Color(red: 0.09, green: 0.33, blue: 0.87)
+    static let panelUI = UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(red: 0.085, green: 0.113, blue: 0.162, alpha: 1) : .white
+    }
+    static let canvasUI = UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(red: 0.045, green: 0.060, blue: 0.090, alpha: 1) : UIColor(red: 0.95, green: 0.96, blue: 0.98, alpha: 1)
+    }
+    static let hairlineUI = UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.10) : UIColor.black.withAlphaComponent(0.065)
+    }
+    static let panel = Color(uiColor: panelUI)
+    static let canvas = Color(uiColor: canvasUI)
+    static let hairline = Color(uiColor: hairlineUI)
     static let accent = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 0.47, green: 0.68, blue: 1, alpha: 1)
             : UIColor(red: 0.04, green: 0.32, blue: 0.76, alpha: 1)
     })
     static let ink = Color(red: 0.055, green: 0.10, blue: 0.18)
+}
+// R5: procedural feedback is distinct from observations. No audio session is
+// opened here, so feedback cannot take Now Playing ownership from a test.
+@MainActor enum TraceUXFeedback {
+    static var enabled: Bool { UserDefaults.standard.object(forKey: "trace.stepFeedback") as? Bool ?? true }
+    static var dataEnabled: Bool { UserDefaults.standard.object(forKey: "trace.dataFeedback") as? Bool ?? true }
+    static func step() { if enabled && UIApplication.shared.applicationState == .active { UISelectionFeedbackGenerator().selectionChanged() } }
+    static func saved() { if enabled && UIApplication.shared.applicationState == .active { UINotificationFeedbackGenerator().notificationOccurred(.success) } }
+    static func issue() { if enabled && UIApplication.shared.applicationState == .active { UINotificationFeedbackGenerator().notificationOccurred(.warning) } }
+    private static var lastDataFeedback: TimeInterval = -100
+    static func data() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard dataEnabled, UIApplication.shared.applicationState == .active, now - lastDataFeedback >= 0.25 else { return }
+        lastDataFeedback = now; UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+}
+struct TraceUXGuide: View {
+    let title: String
+    let detail: String
+    var symbol = "arrow.right.circle.fill"
+    var tint: Color = TraceAppearance.accent
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: symbol).font(.headline.weight(.semibold)).foregroundStyle(tint)
+                .frame(width: 44, height: 44)
+                .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 12, style: .continuous)).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title).font(.headline).foregroundStyle(.primary)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }.padding(.vertical, 12).accessibilityElement(children: .combine)
+    }
 }
 private struct TraceFeatureRow: View {
     let title: String
@@ -40,7 +85,7 @@ private struct TraceFeatureRow: View {
                 .font(.system(.title3, design: .default, weight: .semibold))
                 .foregroundStyle(TraceAppearance.accent)
                 .frame(width: min(iconSize, 58), height: min(iconSize, 58))
-                .background(TraceAppearance.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+                .background(TraceAppearance.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(.body.weight(.semibold)).foregroundStyle(.primary)
@@ -49,7 +94,7 @@ private struct TraceFeatureRow: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 12)
     }
 }
 
@@ -63,36 +108,53 @@ struct TraceHome: View {
 // Specialist pages are intentionally not collection shortcuts. Keep legacy
 // stores reachable without listing their overlapping workflows on this screen.
 struct UnifiedAdvancedTools: View {
+    @AppStorage("trace.stepFeedback") private var stepFeedback = true
+    @AppStorage("trace.dataFeedback") private var dataFeedback = true
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("按需补充诊断").font(.title2.bold())
-                        Text("只测返回键？回首页即可，不需要配置这里。")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }.padding(.vertical, 8)
-                }
                 Section("补充采集") {
-                    NavigationLink { GATTHandlebarLabView() } label: {
-                        TraceFeatureRow(title: "车辆蓝牙直连", subtitle: "仅在需要检查车辆公开蓝牙数据时使用", icon: "antenna.radiowaves.left.and.right")
-                    }.accessibilityIdentifier("home.gattLab")
+                    ForEach([StudioRoute.fullCapture, .buttons, .bluetooth, .projection]) { route in
+                        NavigationLink { route.destination } label: {
+                            TraceFeatureRow(title: route.title, subtitle: route == .fullCapture ? "连接、按键与投屏的完整对照" : route == .buttons ? "逐键与媒体回调" : route == .bluetooth ? "广播或只读通知" : "仪表出画与连接变化", icon: route.symbol)
+                        }.accessibilityIdentifier("studio." + route.rawValue)
+                    }
                 }
-                Section("检查与分析") {
+                Section("离线分析") {
                     NavigationLink { PKLGQuickFilterView() } label: {
-                        TraceFeatureRow(title: "系统蓝牙日志", subtitle: "选择已经保存的蓝牙日志，离线检查", icon: "doc.text.magnifyingglass")
+                        TraceFeatureRow(title: "检查蓝牙日志", subtitle: "选择 PKLG，查看 HID 与完整性", icon: "doc.text.magnifyingglass")
                     }.accessibilityIdentifier("home.pklgFilter")
                     NavigationLink { DashboardLANProbeView() } label: {
-                        TraceFeatureRow(title: "投屏网络检查", subtitle: "已知目标地址时，检查单个网络端点", icon: "network")
+                        TraceFeatureRow(title: "网络检查", subtitle: "仅测试已授权的单个端点", icon: "network")
                     }.accessibilityIdentifier("home.lanProbe")
                 }
-                Section("帮助与兼容") {
+                Section("反馈") {
+                    Toggle("步骤提示震动", isOn: $stepFeedback)
+                    Toggle("收到数据时震动", isOn: $dataFeedback)
+                    Text("两种震动独立设置，跨采集保留。媒体测试不额外播放提示音。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section("记录管理") {
+                    NavigationLink { ReturnKeyLabEntryView(historyOnly: true) } label: {
+                        TraceFeatureRow(title: "管理车把记录", subtitle: "查看或删除已备份的旧记录", icon: "archivebox")
+                    }.accessibilityIdentifier("home.returnHistory")
+                }
+                Section("其他") {
+                    Link(destination: URL(string: "https://developer.apple.com/videos/play/wwdc2019/901/")!) {
+                        TraceFeatureRow(title: "Mac 实时蓝牙采集", subtitle: "PacketLogger 实时记录；与本机标记配合", icon: "laptopcomputer")
+                    }
+                    Link(destination: URL(string: "https://developer.apple.com/documentation/network/recording-a-packet-trace")!) {
+                        TraceFeatureRow(title: "Mac 网络采集", subtitle: "通过 USB 记录本人 iPhone 的网络诊断", icon: "network")
+                    }
+                    NavigationLink { StudioGuideView() } label: {
+                        Label("使用帮助", systemImage: "questionmark.circle").frame(minHeight: 44)
+                    }.accessibilityIdentifier("studio.help")
                     Link(destination: URL(string: "https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios")!) {
-                        TraceFeatureRow(title: "系统日志获取说明", subtitle: "查看 Apple 官方诊断指引", icon: "questionmark.circle")
+                        Label("Apple 日志说明", systemImage: "doc.text").frame(minHeight: 44)
                     }
                     NavigationLink { TraceLegacyTools() } label: {
-                        TraceFeatureRow(title: "旧版工具与记录", subtitle: "仅用于补充旧流程或读取旧版报告", icon: "archivebox")
+                        Label("旧版兼容工具", systemImage: "archivebox").frame(minHeight: 44)
                     }.accessibilityIdentifier("home.legacyTools")
                 }
             }
@@ -196,6 +258,8 @@ struct GuidedTrace:View {
                         .clipShape(Capsule())
                     }
                 }
+                TraceUXGuide(title: trace.saveFailed ? "需要保存" : trace.systemReferenceOpen ? "跟随当前测试" : trace.report == nil ? "准备并开始" : "补充日志并导出",
+                             detail: trace.systemReferenceOpen ? "仅记录操作时间，实际协议由系统日志核对。" : trace.report == nil ? "确认停车和日志准备状态。" : "可从记录或分享入口保留本轮文件。")
                 Text(trace.status).font(.footnote).foregroundStyle(.secondary)
                 if trace.saveFailed {
                     Text("报告还没保存好，请先重新保存。").foregroundStyle(.orange)
@@ -209,6 +273,8 @@ struct GuidedTrace:View {
             }
         }
         .navigationTitle(projection ? "投屏测试":"按键测试").navigationBarTitleDisplayMode(.inline)
+        .onChange(of: trace.saveFailed) { _, failed in if failed { TraceUXFeedback.issue() } }
+        .onChange(of: trace.systemReferenceOpen) { old, new in if old && !new && !trace.saveFailed { TraceUXFeedback.step() } }
         .onAppear {
             if let lastButton {chosen=lastButton}
         }
@@ -445,6 +511,8 @@ struct TraceView:View {
     var body:some View {
         List {
             Section {
+                TraceUXGuide(title: legacy ? "旧版记录" : trace.recording || trace.systemReferenceOpen ? "正在观察" : "准备诊断",
+                             detail: legacy ? "查阅或分享已有记录，不会自动开始。" : "按下方提示操作；已有数据可在结束后保存。")
                 Text(trace.method.title).font(.headline)
                 Text(trace.status).font(.callout)
                 if trace.saveFailed {Button("重新保存"){trace.retrySave()}.buttonStyle(.borderedProminent)}

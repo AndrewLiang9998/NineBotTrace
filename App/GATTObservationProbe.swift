@@ -502,6 +502,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
     private let stateBox = GATTCallbackStateBox()
     private var sessionActive = false
     private var nextWindowID = 0
+    private var scanTimeoutTask: Task<Void, Never>?
     private var connectTimeoutTask: Task<Void, Never>?
     private var discoveryTimeoutTask: Task<Void, Never>?
     private var sessionTimeoutTask: Task<Void, Never>?
@@ -532,7 +533,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
 
     private func triggerThrottledHaptic() {
         let now = ProcessInfo.processInfo.systemUptime
-        guard UIApplication.shared.applicationState == .active, now - lastHapticUptime >= 0.75 else { return }
+        guard TraceUXFeedback.dataEnabled, UIApplication.shared.applicationState == .active, now - lastHapticUptime >= 0.75 else { return }
         lastHapticUptime = now
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
@@ -586,26 +587,44 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
     }
 
     func startScan() {
+        switch phase { case .idle, .disconnected: break; default: return }
         stopAll(reason: "restart_scan")
-        restorationNotice = nil
-        devices.removeAll()
-        peripherals.removeAll()
+        restorationNotice = nil; lastExportClean = false
+        exportedFileURL = nil; exportedSidecarURL = nil; lastFileSHA256 = nil
+        totalNotifications = 0; candidateCount = 0; writeErrors = 0
+        devices.removeAll(); peripherals.removeAll(); characteristics.removeAll()
         phase = .scanning
         activateRestorationCentralIfNeeded()
-        if central?.state == .poweredOn {
-            beginScanningAndRetrieveConnected()
+        if let central {
+            switch central.state {
+            case .poweredOn: beginScanningAndRetrieveConnected()
+            case .poweredOff, .unauthorized, .unsupported:
+                phase = .disconnected("蓝牙不可用，请检查系统蓝牙与 App 权限后重试")
+                stopAll(reason: "scan_unavailable"); return
+            default: break
+            }
+        }
+        let sid = activeSessionID
+        scanTimeoutTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: 20_000_000_000) } catch { return }
+            guard let self, self.activeSessionID == sid, self.phase == .scanning else { return }
+            let found = !self.devices.isEmpty
+            self.stopAll(reason: "scan_timeout")
+            if found { self.restorationNotice = "搜索结束，请选择下方设备或重新搜索。" }
+            else { self.phase = .disconnected("20 秒内未发现可选设备。检查通电、蓝牙权限和距离后重试。") }
         }
     }
 
     private func beginScanningAndRetrieveConnected() {
         guard let central else { return }
+        let sid = activeSessionID
         bleQueue.async { [weak self] in
             guard central.state == .poweredOn else { return }
             let standardServices = ["1812", "6E400001-B5A3-F393-E0A9-E50E24DCCA9E", "180A", "180F"].map { CBUUID(string: $0) }
             let connectedList = central.retrieveConnectedPeripherals(withServices: standardServices)
-            central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+            if !central.isScanning { central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false]) }
             Task { @MainActor [weak self] in
-                guard let self, self.phase == .scanning else { return }
+                guard let self, self.phase == .scanning, self.activeSessionID == sid else { return }
                 for peripheral in connectedList {
                     self.peripherals[peripheral.identifier] = peripheral
                     let name = peripheral.name ?? "已连接蓝牙设备(\(peripheral.identifier.uuidString.prefix(6)))"
@@ -626,7 +645,8 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
     }
 
     func connect(device: GATTDiscoveredDevice) {
-        guard let central, central.state == .poweredOn, let peripheral = peripherals[device.id] else { return }
+        guard phase == .scanning || phase == .idle, let central, central.state == .poweredOn,
+              let peripheral = peripherals[device.id] else { return }
         stopAll(reason: "switch_device")
         bleQueue.async { central.stopScan() }
 
@@ -674,7 +694,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         writer.append([
             "type": "session_start",
             "tool": "NineBotTrace-GATT-0.9.38-B66",
-            "candidateRevision": "MultiEndpoint-r2-buildfix",
+            "candidateRevision": "MultiEndpoint-r9-stability",
             "epochSeconds": Date().timeIntervalSince1970,
             "deviceName": device.name,
             "rssi": device.rssi,
@@ -783,6 +803,8 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
     }
 
     func startBaselineWindow() {
+        guard sessionActive, characteristics.contains(where: { $0.subscribed }) else { return }
+        switch phase { case .subscribing, .observing, .baseline: break; default: return }
         cancelGuidedKeyTest()
         baselineTimer?.invalidate()
         activeTag = .idle
@@ -860,7 +882,8 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
     }
 
     func startGuidedKeyTest(_ tag: GATTKeyTag) {
-        guard phase == .observing, guidedWindow == .idle else { return }
+        guard phase == .observing, guidedWindow == .idle, sessionActive, activeGuidedGroupID == nil,
+              characteristics.contains(where: { $0.subscribed }) else { return }
         let sid = activeSessionID
         let gid = UUID()
         let gidStr = gid.uuidString
@@ -1022,6 +1045,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
 
         if activeGuidedGroupID != nil { cancelGuidedKeyTest() }
         activeSessionID = UUID()
+        scanTimeoutTask?.cancel(); scanTimeoutTask = nil
         connectTimeoutTask?.cancel(); connectTimeoutTask = nil
         discoveryTimeoutTask?.cancel(); discoveryTimeoutTask = nil
         sessionTimeoutTask?.cancel(); sessionTimeoutTask = nil
@@ -1054,9 +1078,8 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         }
         // Pull exact authoritative final counters from stateBox (guaranteed 100% match with JSONL file!)
         let finalSnap = stateBox.makeCurrentUISnapshot()
-        applyUISnapshot(finalSnap)
-
         if sessionActive {
+            applyUISnapshot(finalSnap)
             let finalRecord: [String: Any] = [
                 "type": "session_end",
                 "elapsedSeconds": elapsedNow(),
@@ -1208,7 +1231,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         writer.append([
             "type": "session_start",
             "tool": "NineBotTrace-GATT-0.9.38-B66",
-            "candidateRevision": "MultiEndpoint-r2-buildfix",
+            "candidateRevision": "MultiEndpoint-r9-stability",
             "epochSeconds": Date().timeIntervalSince1970,
             "deviceName": deviceName,
             "restored": true,
@@ -1261,10 +1284,21 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
                 self.phase = .discovering
                 self.armDiscoveryTimeout(sessionID: sid)
                 self.bleQueue.async { peripheral.discoverServices(nil) }
+            } else if finalSubCount > 0 {
+                self.startBaselineAfterRestoration()
+            } else if finalChars.isEmpty {
+                self.phase = .discovering
+                self.armDiscoveryTimeout(sessionID: sid)
+                self.bleQueue.async { peripheral.discoverServices(nil) }
             } else {
-                self.phase = .observing
+                self.phase = .readyToSubscribe
             }
         }
+    }
+
+    private func startBaselineAfterRestoration() {
+        phase = .observing
+        startBaselineWindow()
     }
 
     nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
@@ -1293,6 +1327,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
                 self.stopAll(reason: "bluetooth_unauthorized")
             case .unsupported:
                 self.bluetoothStateText = "设备不支持 BLE"
+                if self.phase != .idle { self.phase = .disconnected("此设备不支持 BLE 采集"); self.stopAll(reason: "bluetooth_unsupported") }
             default:
                 self.bluetoothStateText = "蓝牙初始化中…"
             }
@@ -1369,12 +1404,39 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
 
     // MARK: - CBPeripheralDelegate (runs on bleQueue)
 
+    // Service cache invalidation is a coverage boundary, not a normal packet.
+    // Do not keep using characteristic objects from a changed database.
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
+        let snapshot = stateBox.snapshot()
+        guard snapshot.sessionActive else { return }
+        let sid = snapshot.sessionID
+        let serviceIDs = invalidatedServices.map { $0.uuid.uuidString }
+        let elapsed = stateBox.elapsedNow()
+        // Close data acceptance immediately on the Bluetooth callback queue.
+        // The controller's final-save path remains responsible for the close record.
+        stateBox.update { state in
+            if state.sessionID == sid { state.sessionActive = false }
+        }
+        writer.append(["type": "gatt_services_invalidated", "elapsedSeconds": elapsed,
+                       "serviceUUIDs": Array(serviceIDs.prefix(256)), "invalidatedCount": serviceIDs.count])
+        Task { @MainActor [weak self] in
+            guard let self, self.sessionActive, self.activeSessionID == sid,
+                  self.connectedPeripheral === peripheral else { return }
+            self.phase = .disconnected("仪表蓝牙服务已变化；已结束本轮，请重新连接")
+            self.stopAll(reason: "gatt_services_invalidated")
+        }
+    }
+
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         let services = peripheral.services ?? []
         let errText = error?.localizedDescription
+        let snapshot = stateBox.snapshot()
+        guard snapshot.sessionActive else { return }
+        let sid = snapshot.sessionID
         let elapsed = stateBox.elapsedNow()
         Task { @MainActor [weak self] in
-            guard let self, self.connectedPeripheral === peripheral, self.phase == .discovering else { return }
+            guard let self, self.sessionActive, self.activeSessionID == sid, self.stateBox.snapshot().sessionActive,
+                  self.connectedPeripheral === peripheral, self.phase == .discovering else { return }
             if let errText {
                 self.writer.append(["type": "discover_services_error", "elapsedSeconds": elapsed, "error": errText])
             }
@@ -1394,15 +1456,30 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         let svcObjID = ObjectIdentifier(service)
         let chars = service.characteristics ?? []
         let errText = error?.localizedDescription
+        let snapshot = stateBox.snapshot()
+        guard snapshot.sessionActive else { return }
+        let sid = snapshot.sessionID
         let elapsed = stateBox.elapsedNow()
         Task { @MainActor [weak self] in
-            guard let self, self.connectedPeripheral === peripheral, self.phase == .discovering else { return }
+            guard let self, self.sessionActive, self.activeSessionID == sid, self.stateBox.snapshot().sessionActive,
+                  self.connectedPeripheral === peripheral, self.phase == .discovering,
+                  self.pendingServiceDiscoveries.contains(svcObjID) else { return }
             if let errText {
                 self.writer.append(["type": "discover_chars_error", "elapsedSeconds": elapsed, "serviceUUID": svcID, "error": errText])
             }
-            for ch in chars {
+            // Metadata of already discovered characteristics, including non-notifiable Report Maps.
+            // No value read, descriptor read, pairing attempt or additional write is performed.
+            self.writer.append(["type": "gatt_service_inventory", "elapsedSeconds": elapsed,
+                                "serviceUUID": svcID, "characteristicsDiscovered": chars.count,
+                                "discoveryError": errText ?? ""])
+            for (position, ch) in chars.enumerated() {
                 let notify = ch.properties.contains(.notify)
                 let indicate = ch.properties.contains(.indicate)
+                self.writer.append(["type": "gatt_characteristic_inventory", "elapsedSeconds": elapsed,
+                                    "serviceUUID": svcID, "characteristicUUID": ch.uuid.uuidString,
+                                    "serviceCallbackPosition": position, "propertiesRaw": Int(ch.properties.rawValue),
+                                    "readable": ch.properties.contains(.read), "notify": notify, "indicate": indicate,
+                                    "alreadyNotifying": ch.isNotifying, "valueRead": false])
                 guard notify || indicate else { continue }
                 let oid = ObjectIdentifier(ch)
                 guard self.characteristicObjects[oid] == nil else { continue }
@@ -1448,8 +1525,10 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         let charID = characteristic.uuid.uuidString
         let isNotifying = characteristic.isNotifying
         let errMsg = error?.localizedDescription
+        let snapshot = stateBox.snapshot()
+        guard snapshot.sessionActive, let instID = snapshot.instanceByObject[oid] else { return }
+        let sid = snapshot.sessionID
         let elapsed = stateBox.elapsedNow()
-        let instID = stateBox.snapshot().instanceByObject[oid] ?? "unknown_instance"
         writer.append([
             "type": "subscription",
             "elapsedSeconds": elapsed,
@@ -1460,15 +1539,22 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
             "error": errMsg ?? ""
         ])
         Task { @MainActor [weak self] in
-            guard let self, self.connectedPeripheral === peripheral else { return }
+            guard let self, self.connectedPeripheral === peripheral, self.sessionActive, self.activeSessionID == sid else { return }
             if let idx = self.characteristics.firstIndex(where: { $0.objectID == oid }) {
                 self.characteristics[idx].subscribed = isNotifying
                 self.characteristics[idx].errorMessage = errMsg
             }
             if self.phase == .subscribing {
                 self.pendingSubscriptionIDs.remove(oid)
-                if self.pendingSubscriptionIDs.isEmpty {
-                    self.finishSubscriptionPhase()
+                if self.pendingSubscriptionIDs.isEmpty { self.finishSubscriptionPhase() }
+            } else if self.sessionActive && !self.characteristics.contains(where: { $0.subscribed }) {
+                // An established notification channel can be lost after setup.
+                switch self.phase {
+                case .baseline, .observing:
+                    self.writer.append(["type": "subscription_coverage_lost", "elapsedSeconds": elapsed])
+                    self.phase = .disconnected("全部通知订阅已停止；已保留本轮数据，请重新连接")
+                    self.stopAll(reason: "subscription_coverage_lost")
+                default: break
                 }
             }
         }
@@ -1542,7 +1628,13 @@ struct GATTHandlebarLabView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
-                guideCard
+                Label("停车 · 单独进行蓝牙实验", systemImage: "parkingsign.circle").font(.footnote).foregroundStyle(.secondary)
+                DisclosureGroup("连接说明") { guideCard }
+                TraceUXGuide(title: phaseGuideTitle, detail: phaseGuideDetail,
+                             symbol: phaseGuideSymbol, tint: phaseGuideTint)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+                    .accessibilityIdentifier("gatt.next")
                 statusAndActionsCard
                 if controller.phase == .scanning || (controller.phase == .idle && !controller.devices.isEmpty) {
                     deviceListCard
@@ -1553,8 +1645,10 @@ struct GATTHandlebarLabView: View {
                 if controller.phase == .observing || isBaselinePhase {
                     liveNotificationCard
                     DisclosureGroup("高级逐键定时对照（可选）") { guidedKeyPadCard }
-                    candidateFeedCard
-                    characteristicsDisclosure
+                    DisclosureGroup("原始数据详情") {
+                        candidateFeedCard
+                        characteristicsDisclosure
+                    }
                 }
                 if !controller.savedHistoryFiles.isEmpty {
                     historyFilesDisclosure
@@ -1565,13 +1659,63 @@ struct GATTHandlebarLabView: View {
             }
             .padding(16)
         }
-        .navigationTitle("车把蓝牙直连探测")
+        .background(TraceAppearance.canvas)
+        .navigationTitle("GATT 通知采集")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { controller.refreshHistory() }
         .onReceive(Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()) { _ in controller.refreshLiveFeedback() }
+        .onChange(of: phaseStep) { old, new in
+            guard old != new else { return }
+            if new == 7 { TraceUXFeedback.step() }
+            else if new == 4 || new == 6 { TraceUXFeedback.step() }
+            else if new == 8 && controller.writeErrors > 0 { TraceUXFeedback.issue() }
+        }
+        .onChange(of: controller.lastExportClean) { _, clean in if clean { TraceUXFeedback.saved() } }
+        .onChange(of: controller.totalNotifications) { old, new in
+            if old == 0 && new > 0 && !controller.rawNotificationHaptics { TraceUXFeedback.data() }
+        }
         .onDisappear { controller.stopAll(reason: "view_disappeared") }
     }
 
+    private var phaseStep: Int {
+        switch controller.phase {
+        case .idle: return 0
+        case .scanning: return 1
+        case .connecting: return 2
+        case .discovering: return 3
+        case .readyToSubscribe: return 4
+        case .subscribing: return 5
+        case .baseline: return 6
+        case .observing: return 7
+        case .disconnected: return 8
+        }
+    }
+    private var phaseGuideTitle: String {
+        switch phaseStep {
+        case 0: return controller.lastExportClean ? "本轮已保存" : "1 · 搜索自己的车辆"
+        case 1: return "1 · 选择车辆"
+        case 2, 3: return "2 · 准备通知通道"
+        case 4: return "2 · 确认订阅范围"
+        case 5: return "2 · 等待订阅回应"
+        case 6: return "3 · 静置对照"
+        case 7: return "4 · 操作车把"
+        default: return controller.lastExportClean ? "记录已保存" : "检查本轮状态"
+        }
+    }
+    private var phaseGuideDetail: String {
+        switch phaseStep {
+        case 0: return controller.lastExportClean ? "原件与校验文件已就绪。先分享，再开始新一轮。" : "停车通电，结束其他车辆连接实验后开始。"
+        case 1: return "在下方选择已确认属于自己的设备。"
+        case 2, 3: return "正在准备，无需重复点击搜索。"
+        case 4: return "勾选获准观察的通知特征，再确认。"
+        case 5: return "等待车辆确认；失败会显示原因。"
+        case 6: return "保持不操作，倒计时结束会自动进入采集。"
+        case 7: return controller.totalNotifications == 0 ? "订阅不等于有信号。先按确认键，再按返回键。" : "已收到原始通知，不等于识别按键。完成本轮后断开并保存。"
+        default: return controller.lastExportClean ? "分享原件与校验文件，供联合分析。" : "查看下方原因；有原件先导出，再重新搜索。"
+        }
+    }
+    private var phaseGuideSymbol: String { (phaseStep == 0 && controller.lastExportClean) ? "checkmark.circle.fill" : phaseStep == 8 ? (controller.lastExportClean ? "checkmark.circle.fill" : "exclamationmark.circle") : phaseStep == 7 ? "waveform" : "arrow.right.circle.fill" }
+    private var phaseGuideTint: Color { (phaseStep == 0 && controller.lastExportClean) ? .green : phaseStep == 8 ? (controller.lastExportClean ? .green : .orange) : .blue }
     private var isBaselinePhase: Bool {
         if case .baseline = controller.phase { return true }
         return false
@@ -1623,24 +1767,26 @@ struct GATTHandlebarLabView: View {
                     copyFeedback = ""
                     controller.startScan()
                 } label: {
-                    Label(controller.phase == .scanning ? "重新搜索" : "搜索车辆", systemImage: "dot.radiowaves.left.and.right")
+                    Label(controller.phase == .scanning ? "搜索中…" : "搜索车辆", systemImage: "dot.radiowaves.left.and.right")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(![0, 8].contains(phaseStep))
+                .accessibilityIdentifier("gatt.search")
 
-                if controller.phase != .idle {
+                if ![0, 8].contains(phaseStep) {
                     Button(role: .destructive) {
                         controller.stopAll(reason: "user_stopped")
                     } label: {
-                        Text("断开并保存")
+                        Text(phaseStep == 1 ? "停止搜索" : "断开并保存")
                     }
                     .buttonStyle(.bordered)
                 }
             }
             if controller.totalNotifications > 0 || !controller.exportBundleURLs.isEmpty {
-                HStack(spacing: 10) {
+                VStack(spacing: 8) {
                     Button {
-                        if controller.phase == .observing || isBaselinePhase { controller.stopAll(reason: "export_requested") }
+                        guard controller.phase == .idle || isDisconnected else { return }
                         let text = controller.summaryJSONForWeChat()
                         UIPasteboard.general.string = text
                         copyFeedback = controller.lastExportClean
@@ -1651,13 +1797,14 @@ struct GATTHandlebarLabView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(.green)
+                    .tint(TraceAppearance.accent)
+                    .disabled(![0, 8].contains(phaseStep))
 
                     if !controller.exportBundleURLs.isEmpty, controller.phase == .idle || isDisconnected {
                         ShareLink(items: controller.exportBundleURLs) {
                             Label("导出原件与校验", systemImage: "square.and.arrow.up")
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.borderedProminent)
                     }
                 }
                 if controller.exportedFileURL != nil, !controller.lastExportClean, controller.phase == .idle || isDisconnected {
@@ -1808,7 +1955,7 @@ struct GATTHandlebarLabView: View {
             Text("实时 GATT 原始数据").font(.headline)
             Text("通知 \(controller.totalNotifications) · 订阅 \(controller.characteristics.filter(\.subscribed).count)")
                 .font(.title2.monospacedDigit().bold())
-                .foregroundStyle(controller.totalNotifications == 0 ? Color.orange : Color.primary)
+                .foregroundStyle(controller.totalNotifications == 0 ? Color.orange : Color.green)
             if let elapsed = controller.lastNotificationElapsed {
                 Text("最近通知：采集 +\(elapsed, specifier: "%.2f") 秒").font(.caption)
             } else { Text("尚未收到非空通知。订阅成功不代表有数据，也不代表返回键走 GATT。").font(.caption).foregroundStyle(.orange) }
@@ -1828,7 +1975,7 @@ struct GATTHandlebarLabView: View {
                 Button("返回键") { controller.markLiveObservation("physicalBack") }
             }.buttonStyle(.bordered).disabled(isBaselinePhase || controller.guidedWindow != .idle)
             Toggle("原始通知 / 候选短震（限频，可关闭）", isOn: $controller.rawNotificationHaptics).font(.subheadline)
-            Text("震动和通知计数只表示数据到达，不证明实体键。高级定时指令不震动。")
+            Text("启用反馈时首条通知短震；可开启后续限频震动。通知不是已确认按键。蓝色为操作指引。")
                 .font(.caption2).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))

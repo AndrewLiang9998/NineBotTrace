@@ -14,10 +14,10 @@ struct BluetoothSurveyView: View {
     var body: some View {
         List {
             Section {
-                Label("记录一台设备的蓝牙广播", systemImage: "dot.radiowaves.left.and.right")
-                    .font(.headline)
-                Text("先查找设备，确认目标后再记录。采集时保持本页打开，停车后操作。")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                TraceUXGuide(title: model.isSaving ? "保存中" : model.saveFailed ? "需要重试保存" : model.selected == nil ? "1 · 查找车辆" : model.isRunning ? "3 · 正在观察" : model.savedURL != nil ? "记录已保存" : "2 · 开始记录",
+                             detail: model.saveFailed ? "样本仍在本页，先重试。" : model.isSaving ? "请勿离开。" : model.selected == nil ? "停车通电，选中自己的设备。" : model.isRunning ? "保持本页打开，按需停止并保存。" : model.savedURL != nil ? "分享本轮文件，或重新记录。" : "已选设备，选择时长并开始。",
+                             symbol: model.saveFailed ? "exclamationmark.circle" : "dot.radiowaves.left.and.right",
+                             tint: model.saveFailed ? .orange : TraceAppearance.accent)
                 Text(model.status)
                     .font(.subheadline).foregroundStyle(model.saveFailed ? .red : .primary)
                     .accessibilityIdentifier("survey.bluetooth.status")
@@ -99,6 +99,8 @@ struct BluetoothSurveyView: View {
                     if model.phase == .preparing { ProgressView("正在准备本机记录…") }
                     if model.phase != .ready && model.phase != .preparing {
                         LabeledContent("已保留样本", value: "\(model.retainedSamples) 条")
+                            .foregroundStyle(model.retainedSamples == 0 ? Color.orange : Color.primary)
+                        if model.retainedSamples == 0 && model.phase == .recording { Text("正在等待广播；可检查距离与车辆电源。").font(.caption).foregroundStyle(.orange) }
                         LabeledContent("原始字段字节", value: ByteCountFormatter.string(fromByteCount: Int64(model.capturedBytes), countStyle: .file))
                     }
                     if model.hasLoss {
@@ -181,7 +183,7 @@ struct BluetoothSurveyView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.insetGrouped).scrollContentBackground(.hidden).background(TraceAppearance.canvas)
         .navigationTitle("原始蓝牙广播")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
@@ -195,12 +197,16 @@ struct BluetoothSurveyView: View {
         }
         .onAppear { model.appear() }
         .onDisappear { model.leave() }
-        .onChange(of: scenePhase) { _, phase in if phase != .active { model.sceneBecameInactive() } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { model.sceneBecameInactive() } else { model.refreshPermission() }
+        }
+        .onChange(of: model.retainedSamples) { old, new in if old == 0 && new > 0 { TraceUXFeedback.data() } }
+        .onChange(of: model.savedURL) { old, new in if new != nil && new != old { TraceUXFeedback.saved() } }
         .onChange(of: model.hasUnsavedReport) { _, unsaved in
             if pendingDismiss && !unsaved { pendingDismiss = false; dismiss() }
         }
         .onChange(of: model.saveFailed) { _, failed in
-            if pendingDismiss && failed && !model.isSaving { pendingDismiss = false; showSaveFailure = true }
+            if failed { TraceUXFeedback.issue() }; if pendingDismiss && failed && !model.isSaving { pendingDismiss = false; showSaveFailure = true }
         }
         .onChange(of: model.phase) { _, phase in
             // A failed retry keeps saveFailed == true, so observe completion too.

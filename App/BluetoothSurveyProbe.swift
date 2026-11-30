@@ -158,6 +158,10 @@ final class BluetoothSurveyController: NSObject, ObservableObject, CBCentralMana
     @Published private(set) var records: [RadioSurveySavedRecord] = []
     @Published private(set) var unreadableRecords = 0
     @Published private(set) var permissionDenied = false
+    @Published private(set) var deletingRecord = false
+    func refreshPermission() {
+        permissionDenied = CBManager.authorization == .denied || CBManager.authorization == .restricted
+    }
     private var candidates: [UUID: BluetoothSurveyDevice] = [:]
     private var manager: CBCentralManager?
     private var mode: ScanMode?
@@ -178,7 +182,7 @@ final class BluetoothSurveyController: NSObject, ObservableObject, CBCentralMana
 
     var isRunning: Bool { [.waiting, .discovering, .preparing, .recording].contains(phase) }
     var isSaving: Bool { phase == .saving }
-    var canStart: Bool { !isRunning && !isSaving && !hasUnsavedReport && !savePending && !finalWritePending }
+    var canStart: Bool { !isRunning && !isSaving && !hasUnsavedReport && !savePending && !finalWritePending && !deletingRecord }
     var canSelect: Bool { [.idle, .discovering, .ready].contains(phase) && report == nil }
     private var gattBusy: Bool {
         switch GATTObservationController.shared.phase { case .idle, .disconnected: return false; default: return true }
@@ -405,10 +409,12 @@ final class BluetoothSurveyController: NSObject, ObservableObject, CBCentralMana
     }
     func delete(_ record: RadioSurveySavedRecord) {
         guard canStart else { return }
+        deletingRecord = true
         let root = base
         RadioSurveyStore.delete(record.url, base: root) { [weak self] success in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                self.deletingRecord = false
                 if success {
                     if self.savedURL == record.url { self.savedURL = nil }
                     self.refreshRecords()

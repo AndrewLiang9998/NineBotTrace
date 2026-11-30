@@ -231,6 +231,7 @@ private final class ProjectionSurveyModel: ObservableObject {
             let nextStore = try ProjectionSurveyStore(report: initial)
             store = nextStore; report = initial; starting = true; saving = true; saveFailed = false
             finalURL = nil; savedEvents = 0; lastSnapshots = [:]; status = "正在准备本机记录"
+            network = "等待新一轮网络状态"; screen = "等待新一轮屏幕状态"; audio = "等待新一轮音频状态"
             let token = UUID(); launchID = token
             nextStore.save(initial) { [weak self] success in
                 DispatchQueue.main.async { [weak self] in
@@ -339,8 +340,10 @@ private final class ProjectionSurveyModel: ObservableObject {
         guard recording, foreground, sceneActive, UIApplication.shared.applicationState == .active, checkClock() else { return }
         let allowed = ["notStarted", "starting", "visible", "notVisible", "stopping", "ended", "unknown"]
         guard allowed.contains(state) else { return }
-        _ = report?.append(kind: "manual", source: "manual", details: ["dashboardState": state, "label": title], uptime: ProcessInfo.processInfo.systemUptime)
-        status = "已标记：\(title)"; requestSave()
+        let appended = report?.append(kind: "manual", source: "manual", details: ["dashboardState": state, "label": title], uptime: ProcessInfo.processInfo.systemUptime) ?? false
+        if appended { status = "已标记：\(title)"; TraceUXFeedback.step() }
+        else { status = "记录达到上限或不可写；本次操作未确认保存。"; TraceUXFeedback.issue() }
+        requestSave()
     }
     func finish(reason: String = "userFinished") {
         guard report != nil, !finalSaveQueued, !deleting else { return }
@@ -416,10 +419,9 @@ struct ProjectionSurveyView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                StudioPathIllustration(kind: .projection)
-                Text("记录投屏前后的变化").font(.title2.bold())
-                Text("先开始观察，再打开九号出行投屏。回来后标记仪表是否出画；离开前台的时段会单独保留。")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                TraceUXGuide(title: model.saveFailed ? "保存未完成" : model.saving ? "正在保存" : model.recording ? "2 · 操作投屏并记录结果" : model.finalURL != nil ? "3 · 分享记录" : "1 · 开始观察",
+                             detail: model.saveFailed ? "先重试保存。" : model.saving ? "请保持本页打开。" : model.recording ? "切换到九号出行开启投屏，返回后选择仪表实际画面。" : model.finalURL != nil ? "可直接分享，也可在记录中与系统日志合并。" : "停车后开始；此页只观察，不替你启动投屏。",
+                             symbol: model.saveFailed ? "exclamationmark.circle" : "display", tint: model.saveFailed ? .orange : TraceAppearance.accent)
                 StudioStepStrip(titles: ["开始观察", "操作投屏", "标记并保存"], current: model.recording ? 1 : (model.finalURL == nil ? 0 : 2))
                 VStack(alignment: .leading, spacing: 12) {
                     Label(model.status, systemImage: model.recording ? "record.circle" : "checkmark.circle")
@@ -446,9 +448,19 @@ struct ProjectionSurveyView: View {
                 if model.recording {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("你看到的仪表画面").font(.headline)
-                        Picker("仪表状态", selection: $dashboard) { ForEach(states, id: \.0) { Text($0.1).tag($0.0) } }.pickerStyle(.menu)
-                        Button("记录这个状态") { model.mark(state: dashboard, title: states.first { $0.0 == dashboard }?.1 ?? "暂不确定") }
-                            .buttonStyle(.bordered).disabled(!model.foreground)
+                        Button { dashboard = "visible"; model.mark(state: dashboard, title: "仪表已经出画") } label: {
+                            Label("已出画", systemImage: "checkmark.circle").frame(maxWidth: .infinity, minHeight: 44)
+                        }.buttonStyle(.borderedProminent).disabled(!model.foreground || model.saving || model.saveFailed)
+                        Button { dashboard = "notVisible"; model.mark(state: dashboard, title: "仍未出画") } label: {
+                            Label("未出画", systemImage: "exclamationmark.circle").frame(maxWidth: .infinity, minHeight: 44)
+                        }.buttonStyle(.bordered).tint(.orange).disabled(!model.foreground || model.saving || model.saveFailed)
+                        Text("以上记录的是你的观察，不代表协议成功。选择后可结束并保存。")
+                            .font(.caption).foregroundStyle(.secondary)
+                        DisclosureGroup("其他仪表状态") {
+                            Picker("仪表状态", selection: $dashboard) { ForEach(states, id: \.0) { Text($0.1).tag($0.0) } }.pickerStyle(.menu)
+                            Button("记录状态") { model.mark(state: dashboard, title: states.first { $0.0 == dashboard }?.1 ?? "暂不确定") }
+                                .buttonStyle(.bordered).disabled(!model.foreground || model.saving || model.saveFailed)
+                        }
                     }.studioCard()
                 }
                 VStack(alignment: .leading, spacing: 12) {
@@ -498,7 +510,7 @@ struct ProjectionSurveyView: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }.padding(20).frame(maxWidth: 600).frame(maxWidth: .infinity)
         }
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background(TraceAppearance.canvas)
         .navigationTitle("投屏与网络").navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(model.recording || model.saving || model.saveFailed)
         .toolbar {
@@ -526,6 +538,10 @@ struct ProjectionSurveyView: View {
         .onAppear { model.appear(active: scenePhase == .active) }
         .onDisappear { model.leave() }
         .onChange(of: scenePhase) { _, value in model.sceneChanged(value) }
-        .onChange(of: model.finalURL) { _, value in if returnAfterSave && value != nil && !model.saveFailed { dismiss() } }
+        .onChange(of: model.finalURL) { old, value in
+            if value != nil && value != old && !model.saveFailed { TraceUXFeedback.saved() }
+            if returnAfterSave && value != nil && !model.saveFailed { dismiss() }
+        }
+        .onChange(of: model.saveFailed) { _, failed in if failed { TraceUXFeedback.issue() } }
     }
 }

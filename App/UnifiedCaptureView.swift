@@ -93,7 +93,7 @@ struct OneButtonWizardView: View {
         switch engine.step {
         case .readyBefore: return mediaFocused ? "先记录初始状态，再跟随逐键三次提示操作。" : "先记录初始状态，再操作按键与投屏，最后整理保存。"
         case .scanningBefore, .scanningAfter: return "蓝牙就绪后观察约8秒，请保持本页打开。"
-        case .switchToNinebot: return "先打开测试音，再跟提示逐键按三次。完成后点蓝圈结束。"
+        case .switchToNinebot: return "按当前提示操作。测试音仅作可选对照；完成后点结束。"
         case .done: return "点击圆圈，选择本轮系统日志并统一导出。"
         }
     }
@@ -153,7 +153,8 @@ struct OneButtonWizardView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(18)
-                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
+                    .background(TraceAppearance.panel, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(TraceAppearance.hairline, lineWidth: 1))
                     if gattBusy {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("另一个蓝牙直连实验正在运行，请先结束并保存。")
@@ -242,23 +243,24 @@ struct OneButtonWizardView: View {
         .onChange(of: gatt.phase) { _, _ in engine.gattPhaseChanged() }
         .onChange(of: engine.draft.vehicleProfile) { _, saved in if let saved, saved != vehicleProfile { vehicleProfile = saved } }
         .onChange(of: engine.lastLiveSignal) { _, signal in
-            if signal != nil { UISelectionFeedbackGenerator().selectionChanged() }
+            if let signal, !["系统音量", "音频路由/HFP", "音频中断/语音"].contains(signal.channel) { TraceUXFeedback.data() }
         }
         .onChange(of: engine.guidedPreview?.groups.last?.phase) { oldPhase, newPhase in
             guard oldPhase != newPhase, let newPhase else { return }
             switch newPhase {
-            case .pressing: UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            case .gap: UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            case .awaitingConfirmation: UINotificationFeedbackGenerator().notificationOccurred(.success)
+            // Instructions are shown visually, not with the same pulse as received data.
+            case .pressing, .gap, .awaitingConfirmation: break
             default: break
             }
         }
-        .onChange(of: engine.step) { _, newStep in
+        .onChange(of: engine.step) { oldStep, newStep in
+            if oldStep != newStep && newStep == .done && !engine.saveError { TraceUXFeedback.saved() }
             if newStep == .switchToNinebot {
                 if engine.draft.buttonOnly == true { mediaExpanded = false; marksExpanded = true }
                 inputFocus = true
             }
         }
+        .onChange(of: engine.saveError) { _, failed in if failed { TraceUXFeedback.issue() } }
         .onDisappear { leaveView() }
         .onChange(of: phase) { _, value in engine.sceneChanged(value); if value == .active && engine.step == .switchToNinebot { inputFocus = true } }
         .onChange(of: inputFocus) { _, value in engine.setFocusedInputAvailable(value) }

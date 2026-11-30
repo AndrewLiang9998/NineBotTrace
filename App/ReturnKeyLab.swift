@@ -66,6 +66,7 @@ private extension Notification.Name {
 }
 struct ReturnLabLaunchButton: UIViewRepresentable {
     var enabled = true
+    var circular = false
     @MainActor final class Coordinator: NSObject {
         @objc func open(_ sender: UIButton) {
             guard sender.isEnabled, let window = sender.window else { return }
@@ -76,11 +77,15 @@ struct ReturnLabLaunchButton: UIViewRepresentable {
     func makeUIView(context: Context) -> UIButton {
         let button = UIButton(type: .system)
         var configuration = UIButton.Configuration.filled()
-        configuration.title = "一键车把信号采集"
+        configuration.title = circular ? "开始采集" : "一键车把信号采集"
         configuration.titleLineBreakMode = .byWordWrapping
-        configuration.image = UIImage(systemName: "arrow.uturn.backward.circle")
-        configuration.imagePadding = 8
-        configuration.cornerStyle = .large
+        configuration.image = UIImage(systemName: circular ? "waveform" : "arrow.uturn.backward.circle")
+        configuration.imagePadding = circular ? 12 : 8
+        configuration.cornerStyle = circular ? .capsule : .large
+        if circular {
+            configuration.imagePlacement = .top
+            configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 38, weight: .medium)
+        }
         configuration.buttonSize = .large
         configuration.baseBackgroundColor = UIColor(TraceAppearance.primaryBlue)
         configuration.baseForegroundColor = .white
@@ -158,7 +163,7 @@ private final class ReturnLabStore: @unchecked Sendable {
     private let queue = DispatchQueue(label: "ninebottrace.returnlab.files", qos: .utility)
     let url: URL
     static func directory() throws -> URL {
-        let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let base = StudioStorage.applicationSupport
         var directory = base.appendingPathComponent("ReturnKeyLab-v2", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
         var values = URLResourceValues(); values.isExcludedFromBackup = true
@@ -189,20 +194,26 @@ private final class ReturnLabStore: @unchecked Sendable {
             } catch { completion(false) }
         }
     }
-    func export(_ report: ReturnLabReport, completion: @escaping @Sendable (URL?) -> Void) {
+    func export(_ report: ReturnLabReport, completion: @escaping @Sendable (URL?, Bool) -> Void) {
         let stored = url
         queue.async {
+            var directory: URL?
+            var originalSaved = false
             do {
                 let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                 let data = try encoder.encode(report)
-                guard data.count <= 8 * 1024 * 1024 else { completion(nil); return }
+                guard data.count <= 8 * 1024 * 1024 else { completion(nil, false); return }
                 try data.write(to: stored, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-                let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ReturnLabExport-" + UUID().uuidString, isDirectory: true)
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                let destination = directory.appendingPathComponent(stored.lastPathComponent)
+                originalSaved = true
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ReturnLabExport-" + UUID().uuidString, isDirectory: true)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false); directory = folder
+                let destination = folder.appendingPathComponent(stored.lastPathComponent)
                 try data.write(to: destination, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-                completion(destination) // An immutable snapshot; timer saves use another URL.
-            } catch { completion(nil) }
+                completion(destination, true)
+            } catch {
+                if let directory { try? FileManager.default.removeItem(at: directory) }
+                completion(nil, originalSaved)
+            }
         }
     }
     static func removeExport(_ url: URL) {
@@ -257,18 +268,22 @@ private final class ReturnLabModel {
     var webSelfTest = false
     private(set) var saveFailed = false
     private(set) var finalWritePending = false
-    private(set) var notice = "停车通电，正在等待输入回调。"
+    private(set) var notice = "公开输入 · 系统日志事后导入"
     var freeCapture = true { didSet { updateScreenAwake() } }
     private(set) var liveDashboardMode = "unknown"
     private(set) var liveDashboardReaction = "unknown"
+    var currentLiveMarker: ReturnLabEvent? {
+        guard let marker = report.lastLiveMarker, marker.uptime >= coverageStart.uptime else { return nil }
+        return marker
+    }
     func setLiveDashboardMode(_ value: String) {
-        guard freeCapture, canObserve, !finished, ReturnLabDashboardMode(rawValue: value) != nil, value != liveDashboardMode else { return }
+        guard freeCapture, canObserve, !finished, !saveFailed, !finalWritePending, ReturnLabDashboardMode(rawValue: value) != nil, value != liveDashboardMode else { return }
         liveDashboardMode = value; liveDashboardReaction = "unknown"
         markFreeAction("observationChange")
     }
     func markLiveDashboardReaction(_ value: String) {
-        guard freeCapture, canObserve, !finished, ReturnLabDashboardReaction(rawValue: value) != nil,
-              let marker = report.lastLiveMarker, ["knownKey", "physicalBack"].contains(marker.code) else { return }
+        guard freeCapture, canObserve, !finished, !saveFailed, !finalWritePending, ReturnLabDashboardReaction(rawValue: value) != nil,
+              let marker = currentLiveMarker, ["knownKey", "physicalBack"].contains(marker.code) else { return }
         flushInput(); liveDashboardReaction = value
         record(channel: "manual", phase: "dashboardReaction", code: value, source: .manual,
                details: ["meaning": "operatorReportedDashboardState", "scope": "freeCapture",
@@ -277,7 +292,10 @@ private final class ReturnLabModel {
     }
     private var lastFeedback: Double = -100
     private let liveHaptic = UIImpactFeedbackGenerator(style: .light)
-    var hapticsEnabled = true
+    var hapticsEnabled: Bool {
+        get { TraceUXFeedback.dataEnabled }
+        set { UserDefaults.standard.set(newValue, forKey: "trace.dataFeedback") }
+    }
     private(set) var mediaObservationAvailable = false
     var liveInputAvailable: Bool { canObserve && input.isRunning }
     var liveDevices: [String: String] { liveInputAvailable ? input.liveAvailability : [:] }
@@ -288,7 +306,7 @@ private final class ReturnLabModel {
         liveHaptic.impactOccurred(); liveHaptic.prepare(); notice = "已请求软件测试震动；这不是车把信号。"; save(); onUpdate?()
     }
     func markFreeAction(_ action: String) {
-        guard freeCapture, canObserve, !finished else { return }
+        guard freeCapture, canObserve, !finished, !saveFailed, !finalWritePending else { return }
         flushInput(); liveDashboardReaction = "unknown"
         record(channel: "manual", phase: "marker", code: action, source: .manual,
                details: ["meaning": "operatorIntentionOnly", "scope": "freeCapture", "surface": surface.rawValue,
@@ -350,7 +368,7 @@ private final class ReturnLabModel {
         }
         self.timer = timer; RunLoop.main.add(timer, forMode: .common)
         record(channel: "context", phase: "started", code: "lab-window", source: .context,
-               details: ["scope": "lab-window", "os": UIDevice.current.systemVersion, "physicalBackConfirmed": "false", "candidateRevision": "MultiEndpoint-r2-buildfix"])
+               details: ["scope": "lab-window", "os": UIDevice.current.systemVersion, "physicalBackConfirmed": "false", "candidateRevision": "MultiEndpoint-r9-stability"])
         snapshotContext(); save()
     }
     private func updateScreenAwake() {
@@ -367,10 +385,10 @@ private final class ReturnLabModel {
         guard !finished else { return }
         let next = value && window?.windowScene?.activationState == .foregroundActive && window?.isKeyWindow == true
         guard foreground != next else { return }
-        flushInput()
         let now = traceNow
         report.cover(from: coverageStart, to: now, active: foreground, reason: foreground ? "foregroundWindow" : "appInactive")
         coverageStart = now; foreground = next; lastTick = nil
+        flushInput()
         updateScreenAwake()
         lastMask = 0
         record(channel: "context", phase: "reset", code: "pointerBaseline", source: .context)
@@ -417,7 +435,7 @@ private final class ReturnLabModel {
                       nativeTimestamp: native, dispatchID: dispatchID, details: details)
         // Only direct, fresh observed callbacks can trigger the live pulse.
         // Volume, navigation side effects, manual marks and self-tests never do.
-        if freeCapture, hapticsEnabled, canObserve, !finalWritePending, now.uptime - time <= 1,
+        if freeCapture, hapticsEnabled, canObserve, !finalWritePending, time >= coverageStart.uptime, now.uptime - time <= 1,
            time <= now.uptime + 0.1, let event = report.events.last, event.id == report.totalEvents,
            event.liveFeedbackEligible, now.uptime - lastFeedback >= 0.20 {
             lastFeedback = now.uptime
@@ -585,7 +603,8 @@ private final class ReturnLabModel {
     private func flushInput() {
         let batch = input.drain()
         for sample in batch.samples {
-            let source: ReturnLabSource = sample.channel == "context" || sample.phase == "move" || sample.phase == "scroll" ? .context : .observedInput
+            let isDirect = sample.channel != "context" && sample.phase != "move" && sample.phase != "scroll" && observedForeground(at: sample.uptime)
+            let source: ReturnLabSource = isDirect ? .observedInput : .context
             record(channel: sample.channel, phase: sample.phase, code: sample.code,
                    source: source, uptime: sample.uptime, details: sample.details)
         }
@@ -623,21 +642,24 @@ private final class ReturnLabModel {
         savePending = true; lastSave = Self.now.uptime
         store.write(snapshot()) { [weak self] success in
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }; self.savePending = false; self.saveFailed = !success
+                guard let self else { return }; self.savePending = false
+                guard !self.finished else { return }
+                self.saveFailed = !success
                 if !success { self.notice = "记录保存失败，请检查空间；恢复保存前不能开始新的组。" }
                 if self.saveAgain { self.saveAgain = false; self.save() }
                 self.onUpdate?()
             }
         }
     }
+    func noteExport(_ message: String) { notice = message; onUpdate?() }
     func export(completion: @escaping (URL?) -> Void) {
         guard !busy, !finalWritePending else { notice = "请先确认或取消当前组，或等待保存完成。"; onUpdate?(); completion(nil); return }
         flushInput()
-        store.export(snapshot()) { [weak self] url in
+        store.export(snapshot()) { [weak self] url, originalSaved in
             DispatchQueue.main.async { [weak self] in
-                guard let self else { completion(nil); return }
-                self.saveFailed = url == nil
-                if url == nil { self.notice = "导出失败，请检查手机空间后重试。" }
+                guard let self else { if let url { ReturnLabStore.removeExport(url) }; completion(nil); return }
+                self.saveFailed = !originalSaved
+                if url == nil { self.notice = originalSaved ? "记录已保存，分享副本生成失败，请重试或到记录页导出。" : "本机记录写入失败，请检查空间后重试。" }
                 self.onUpdate?(); completion(url)
             }
         }
@@ -756,7 +778,21 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
     private let quickFinish = UIButton(type: .system), quickMedia = UIButton(type: .system)
     private let liveChannels = UILabel(), liveStage = UILabel()
     private let liveModeButton = UIButton(type: .system), liveReactionButton = UIButton(type: .system)
+    private let quickDetails = UIStackView()
+    private let liveMarkerControls = UIStackView()
+    private let quickDetailsButton = UIButton(type: .system)
+    private let liveClock = UILabel()
+    private let liveState = UILabel()
+    private let liveCoverage = UILabel()
+    private let liveSignalProgress = UIProgressView(progressViewStyle: .default)
+    private let liveNext = UILabel()
+    private var quickKnownButton: UIButton?
+    private var quickBackButton: UIButton?
+    private let liveOptionsButton = UIButton(type: .system)
+    private var quickDetailControls: [UIButton] = []
+    private var quickDetailsExpanded = false
     private var quickClosing = false
+    private var liveWasObserving = false
     private let sound = UISwitch()
     private let setup = UIStackView()
     private let manualOptions = UIStackView()
@@ -771,7 +807,7 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
     override func viewDidLoad() {
-        super.viewDidLoad(); view.backgroundColor = .systemGroupedBackground; view.tintColor = UIColor(TraceAppearance.accent)
+        super.viewDidLoad(); view.backgroundColor = TraceAppearance.canvasUI; view.tintColor = UIColor(TraceAppearance.accent)
         scroll.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(scroll)
         stack.axis = .vertical; stack.spacing = 16; stack.translatesAutoresizingMaskIntoConstraints = false; scroll.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -781,10 +817,10 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
             stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 16), stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -16),
             stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -32)
         ])
-        let title = label("车把信号采集", style: .title1)
+        let title = label("车把采集", style: .title1)
         title.font = UIFontMetrics(forTextStyle: .title1).scaledFont(for: .systemFont(ofSize: 27, weight: .bold))
         let close = makeButton("保存并关闭", id: "returnLab.close", action: #selector(closePressed))
-        var closeStyle = UIButton.Configuration.plain(); closeStyle.title = "保存并关闭"; closeStyle.titleLineBreakMode = .byWordWrapping; close.configuration = closeStyle
+        var closeStyle = UIButton.Configuration.plain(); closeStyle.title = "关闭"; closeStyle.titleLineBreakMode = .byWordWrapping; close.configuration = closeStyle
         let header = UIStackView(arrangedSubviews: [title, close])
         header.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
         header.alignment = .center; header.spacing = 8
@@ -801,46 +837,88 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
         counts.font = .preferredFont(forTextStyle: .caption1); counts.numberOfLines = 0
         stack.addArrangedSubview(status)
         quickPanel.axis = .vertical; quickPanel.spacing = 12; stylePanel(quickPanel)
-        quickPanel.addArrangedSubview(label("实时输入 · 打开即采集", style: .headline))
-        liveSummary.numberOfLines = 0; liveSummary.font = .preferredFont(forTextStyle: .title2); liveSummary.adjustsFontForContentSizeCategory = true
+        liveClock.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .monospacedDigitSystemFont(ofSize: 17, weight: .semibold))
+        liveState.font = .preferredFont(forTextStyle: .headline); liveState.adjustsFontForContentSizeCategory = true
+        liveState.textAlignment = .center; liveState.numberOfLines = 0
+        liveState.accessibilityIdentifier = "returnLab.liveState"
+        liveCoverage.font = .preferredFont(forTextStyle: .caption1); liveCoverage.adjustsFontForContentSizeCategory = true
+        liveCoverage.textAlignment = .center; liveCoverage.numberOfLines = 0; liveCoverage.textColor = .secondaryLabel
+        liveCoverage.accessibilityIdentifier = "returnLab.liveCoverage"
+        liveClock.textAlignment = .center; liveClock.textColor = .secondaryLabel
+        liveClock.adjustsFontForContentSizeCategory = true
+        quickPanel.addArrangedSubview(liveClock)
+        liveSummary.numberOfLines = 0
+        liveSummary.font = UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: .monospacedDigitSystemFont(ofSize: 34, weight: .bold))
+        liveSummary.textAlignment = .center; liveSummary.adjustsFontForContentSizeCategory = true
+        liveSummary.font = UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: .monospacedDigitSystemFont(ofSize: 52, weight: .bold))
         liveSummary.accessibilityIdentifier = "returnLab.liveSummary"; quickPanel.addArrangedSubview(liveSummary)
-        liveLatest.numberOfLines = 0; liveLatest.font = .preferredFont(forTextStyle: .subheadline); liveLatest.adjustsFontForContentSizeCategory = true
+        let countCaption = label("公开输入回调 · 非物理按键计数", style: .caption1)
+        countCaption.textColor = .secondaryLabel; countCaption.textAlignment = .center
+        quickPanel.addArrangedSubview(countCaption)
+        quickPanel.addArrangedSubview(liveState)
+        quickPanel.addArrangedSubview(liveCoverage)
+        liveLatest.numberOfLines = 0; liveLatest.font = .preferredFont(forTextStyle: .subheadline)
+        liveLatest.textAlignment = .center; liveLatest.adjustsFontForContentSizeCategory = true
         liveLatest.accessibilityIdentifier = "returnLab.liveLatest"; quickPanel.addArrangedSubview(liveLatest)
-        liveStage.numberOfLines = 0; liveStage.font = .preferredFont(forTextStyle: .headline); liveStage.adjustsFontForContentSizeCategory = true
+        liveNext.numberOfLines = 0; liveNext.font = .preferredFont(forTextStyle: .body)
+        liveNext.adjustsFontForContentSizeCategory = true; liveNext.textColor = .label
+        liveNext.accessibilityIdentifier = "returnLab.liveNext"; quickPanel.addArrangedSubview(liveNext)
+        let markerCaption = label("对照测试 · 可跳过，直接按车把", style: .caption1); markerCaption.textColor = .secondaryLabel
+        liveMarkerControls.axis = .vertical; liveMarkerControls.spacing = 6
+        liveMarkerControls.addArrangedSubview(markerCaption)
+        let known = makeButton("测确认键", id: "returnLab.liveKnown", action: #selector(quickKnownPressed))
+        let back = makeButton("测返回键", id: "returnLab.liveBack", action: #selector(quickBackPressed))
+        quickKnownButton = known; quickBackButton = back
+        let markerRow = UIStackView(arrangedSubviews: [known, back]); markerRow.spacing = 8
+        markerRow.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
+        markerRow.distribution = .fillEqually; liveMarkerControls.addArrangedSubview(markerRow)
+        quickPanel.addArrangedSubview(liveMarkerControls)
+        liveStage.numberOfLines = 0; liveStage.font = .preferredFont(forTextStyle: .caption1); liveStage.adjustsFontForContentSizeCategory = true
         liveStage.accessibilityIdentifier = "returnLab.liveStage"; quickPanel.addArrangedSubview(liveStage)
-        liveChannels.numberOfLines = 0; liveChannels.font = .preferredFont(forTextStyle: .caption1); liveChannels.adjustsFontForContentSizeCategory = true
-        quickPanel.addArrangedSubview(liveChannels)
+        liveSignalProgress.progressTintColor = UIColor(TraceAppearance.accent)
+        liveSignalProgress.accessibilityLabel = "本阶段已观察的时间（不是按键完成进度）"
+        quickPanel.addArrangedSubview(liveSignalProgress)
+        configure(quickDetailsButton, "采集详情", id: "returnLab.liveDetails", action: #selector(quickDetailsPressed))
+        quickDetailsButton.configuration?.image = UIImage(systemName: "chevron.down")
+        quickPanel.addArrangedSubview(quickDetailsButton)
+        quickDetails.axis = .vertical; quickDetails.spacing = 9; quickDetails.isHidden = true
+        liveChannels.numberOfLines = 0; liveChannels.font = .preferredFont(forTextStyle: .caption1)
+        liveChannels.textColor = .secondaryLabel; liveChannels.adjustsFontForContentSizeCategory = true
+        quickDetails.addArrangedSubview(liveChannels)
         liveModeButton.configuration = .tinted(); liveModeButton.configuration?.title = "仪表画面：不确定"
         liveModeButton.showsMenuAsPrimaryAction = true; liveModeButton.accessibilityIdentifier = "returnLab.liveDashboardMode"
+        liveModeButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         liveModeButton.menu = UIMenu(children: ReturnLabDashboardMode.allCases.map { entry in
             UIAction(title: entry.title) { [weak self] _ in
                 guard let self, self.quickMode, !self.quickClosing, !self.exporting else { return }
                 self.model.setLiveDashboardMode(entry.rawValue); self.focusQuickSurface()
             }
-        }); quickPanel.addArrangedSubview(liveModeButton)
-        quickPanel.addArrangedSubview(label("停车测试：先标记已知键，再按确认键三次。收到回调会短震；若无回调但仪表有反应，请保留同轮系统蓝牙日志。再标记返回键测试。", style: .subheadline))
-        quickPanel.addArrangedSubview(makeButton("标记：无操作基线", id: "returnLab.liveBaseline", action: #selector(quickBaselinePressed)))
-        quickPanel.addArrangedSubview(makeButton("标记：已知键（确认/方向）", id: "returnLab.liveKnown", action: #selector(quickKnownPressed)))
-        quickPanel.addArrangedSubview(makeButton("标记：即将按返回键", id: "returnLab.liveBack", action: #selector(quickBackPressed)))
-        liveReactionButton.configuration = .tinted(); liveReactionButton.configuration?.title = "标记仪表反应（可选）"
+        }); if let index = quickPanel.arrangedSubviews.firstIndex(of: liveMarkerControls) { quickPanel.insertArrangedSubview(liveModeButton, at: index) } else { quickPanel.addArrangedSubview(liveModeButton) }
+        let baseline = makeButton("标记静置", id: "returnLab.liveBaseline", action: #selector(quickBaselinePressed))
+        quickDetails.addArrangedSubview(baseline)
+        liveReactionButton.configuration = .tinted(); liveReactionButton.configuration?.title = "仪表反应（人工）"
         liveReactionButton.showsMenuAsPrimaryAction = true; liveReactionButton.accessibilityIdentifier = "returnLab.liveDashboardReaction"
+        liveReactionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         liveReactionButton.menu = UIMenu(children: ReturnLabDashboardReaction.allCases.map { entry in
             UIAction(title: entry.title) { [weak self] _ in
                 guard let self, self.quickMode, !self.quickClosing, !self.exporting else { return }
                 self.model.markLiveDashboardReaction(entry.rawValue); self.focusQuickSurface()
             }
-        }); quickPanel.addArrangedSubview(liveReactionButton)
-        configure(quickMedia, "媒体对照（可选）", id: "returnLab.liveMedia", action: #selector(mediaPressed)); quickPanel.addArrangedSubview(quickMedia)
-        let options = UIButton(type: .system); options.configuration = .tinted(); options.configuration?.title = "其他观察方式 / 反馈设置"; options.showsMenuAsPrimaryAction = true
-        options.accessibilityIdentifier = "returnLab.liveOptions"
-        options.menu = UIMenu(children: [
+        }); if let index = quickPanel.arrangedSubviews.firstIndex(of: liveStage) { quickPanel.insertArrangedSubview(liveReactionButton, at: index + 1) } else { quickPanel.addArrangedSubview(liveReactionButton) }
+        configure(quickMedia, "媒体对照", id: "returnLab.liveMedia", action: #selector(mediaPressed)); quickDetails.addArrangedSubview(quickMedia)
+        liveOptionsButton.configuration = .tinted(); liveOptionsButton.configuration?.title = "观察与反馈设置"
+        liveOptionsButton.showsMenuAsPrimaryAction = true; liveOptionsButton.accessibilityIdentifier = "returnLab.liveOptions"
+        liveOptionsButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        liveOptionsButton.menu = UIMenu(children: [
             UIAction(title: "切换 UIKit / 网页观察") { [weak self] _ in self?.quickWebPressed() },
             UIAction(title: "切换优先键盘命令") { [weak self] _ in self?.quickPriorityPressed() },
             UIAction(title: "开关输入震动") { [weak self] _ in self?.quickHapticPressed() },
             UIAction(title: "体验震动（软件自检）") { [weak self] _ in self?.quickHapticTestPressed() }
-        ]); quickPanel.addArrangedSubview(options)
-        configure(quickFinish, "停止采集并保存", id: "returnLab.liveFinish", action: #selector(quickFinishPressed))
-        quickFinish.configuration = prominent("停止采集并保存"); quickPanel.addArrangedSubview(quickFinish)
+        ]); quickDetails.addArrangedSubview(liveOptionsButton)
+        quickDetailControls = [known, back, liveModeButton, baseline, liveReactionButton, quickMedia, liveOptionsButton]
+        quickPanel.addArrangedSubview(quickDetails)
+        configure(quickFinish, "停止并保存", id: "returnLab.liveFinish", action: #selector(quickFinishPressed))
+        quickFinish.configuration = prominent("停止并保存")
         stack.addArrangedSubview(quickPanel)
         guidePanel.axis = .vertical; guidePanel.spacing = 8
         stylePanel(guidePanel)
@@ -885,11 +963,11 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
         let priorityRow = UIStackView(arrangedSubviews: [priorityLabel, priority]); priorityRow.spacing = 10
         priority.addTarget(self, action: #selector(settingsChanged), for: .valueChanged); manualOptions.addArrangedSubview(priorityRow)
         responder.model = model; responder.backgroundColor = .secondarySystemGroupedBackground; responder.layer.cornerRadius = 20
-        let responderHeight = responder.heightAnchor.constraint(equalToConstant: 110); responderHeight.priority = .defaultHigh; responderHeight.isActive = true
+        let responderHeight = responder.heightAnchor.constraint(greaterThanOrEqualToConstant: 48); responderHeight.priority = .defaultHigh; responderHeight.isActive = true
         responder.accessibilityIdentifier = "returnLab.focusSurface"
-        let hint = label("保持本页打开\n需要时轻点这里", style: .headline); hint.textAlignment = .center; hint.translatesAutoresizingMaskIntoConstraints = false
+        let hint = label("轻点恢复输入焦点", style: .subheadline); hint.textAlignment = .center; hint.translatesAutoresizingMaskIntoConstraints = false
         responder.addSubview(hint)
-        NSLayoutConstraint.activate([hint.centerXAnchor.constraint(equalTo: responder.centerXAnchor), hint.centerYAnchor.constraint(equalTo: responder.centerYAnchor), hint.widthAnchor.constraint(lessThanOrEqualTo: responder.widthAnchor, constant: -20)])
+        NSLayoutConstraint.activate([hint.centerXAnchor.constraint(equalTo: responder.centerXAnchor), hint.centerYAnchor.constraint(equalTo: responder.centerYAnchor), hint.widthAnchor.constraint(lessThanOrEqualTo: responder.widthAnchor, constant: -20), hint.topAnchor.constraint(greaterThanOrEqualTo: responder.topAnchor, constant: 8), hint.bottomAnchor.constraint(lessThanOrEqualTo: responder.bottomAnchor, constant: -8)])
         responder.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(focusPressed)))
         stack.addArrangedSubview(responder)
         focusLabel.font = .preferredFont(forTextStyle: .footnote); focusLabel.numberOfLines = 0; stack.addArrangedSubview(focusLabel)
@@ -913,6 +991,7 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
         configure(skipButton, "跳过这一组", id: "returnLab.skip", action: #selector(skipPressed)); stack.addArrangedSubview(skipButton)
         resultLabel.numberOfLines = 0; resultLabel.font = .preferredFont(forTextStyle: .subheadline); resultLabel.adjustsFontForContentSizeCategory = true
         resultLabel.accessibilityIdentifier = "returnLab.result"; stack.addArrangedSubview(resultLabel)
+        stack.addArrangedSubview(quickFinish)
         configure(exportButton, "导出本轮全部记录", id: "returnLab.export", action: #selector(exportPressed)); stack.addArrangedSubview(exportButton)
         configure(advancedButton, "手动诊断（可选）", id: "returnLab.advanced", action: #selector(advancedPressed))
         var advancedStyle = UIButton.Configuration.plain(); advancedStyle.title = "手动诊断（可选）"; advancedStyle.titleLineBreakMode = .byWordWrapping; advancedButton.configuration = advancedStyle
@@ -935,7 +1014,7 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
     private func stylePanel(_ panel: UIStackView) {
         panel.isLayoutMarginsRelativeArrangement = true
         panel.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 18, leading: 18, bottom: 18, trailing: 18)
-        panel.backgroundColor = .secondarySystemGroupedBackground
+        panel.backgroundColor = TraceAppearance.panelUI
         panel.layer.cornerRadius = 22
         panel.layer.cornerCurve = .continuous
     }
@@ -976,8 +1055,17 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
         else { focusWeb { _ in } }; render()
     }
     private func focusQuickSurface() {
-        if model.surface == .webkit { focusWeb { _ in } }
-        else { _ = responder.becomeFirstResponder() }
+        guard quickMode, model.canObserve, !quickClosing, !exporting, !closing, presentedViewController == nil else { return }
+        if model.surface == .webkit {
+            if model.webReady, let web, web.window != nil, !web.isHidden { focusWeb { _ in } }
+        } else if responder.window != nil, !responder.isHidden {
+            if !responder.isFirstResponder { _ = responder.becomeFirstResponder() }
+            model.focusChanged(responder.isFirstResponder)
+        }
+    }
+    @objc private func quickDetailsPressed() {
+        guard quickMode, !quickClosing, !exporting, !closing else { return }
+        quickDetailsExpanded.toggle(); render(); focusQuickSurface()
     }
     @objc private func quickBaselinePressed() { model.markFreeAction("baseline"); focusQuickSurface() }
     @objc private func quickKnownPressed() { model.markFreeAction("knownKey"); focusQuickSurface() }
@@ -1009,8 +1097,12 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
     }
     @objc private func quickFinishPressed() {
         guard quickMode, !quickClosing, !closing, !exporting, !model.finalWritePending else { return }
-        quickClosing = true; render()
-        model.finish { [weak self] _ in self?.quickClosing = false; self?.render() }
+        quickDetailsExpanded = false; quickClosing = true; render()
+        model.finish { [weak self] success in
+            guard let self else { return }
+            self.quickClosing = false; self.render()
+            if success { TraceUXFeedback.saved() } else { TraceUXFeedback.issue() }
+        }
     }
     @objc private func advancedPressed() {
         guard !groupControlsLocked, model.report.status == "recording" else { return }
@@ -1118,15 +1210,31 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
     }
     @objc private func exportPressed() {
         guard !model.busy, !pendingStart, !finalSaving, !exporting, !closing, !quickClosing, !model.finalWritePending else { return }
-        exporting = true; render()
+        exporting = true; model.noteExport("正在准备分享文件…"); render()
         model.export { [weak self] url in
             guard let self else { if let url { ReturnLabStore.removeExport(url) }; return }
-            self.exporting = false; self.render()
-            guard let url else { return }
-            guard self.view.window != nil, self.presentedViewController == nil else { ReturnLabStore.removeExport(url); return }
+            guard let url else {
+                self.exporting = false; self.model.noteExport("未能生成分享文件。检查空间后重试；已有记录可从记录页查看。")
+                TraceUXFeedback.issue(); self.render(); return
+            }
+            guard !self.disposing, self.view.window != nil, self.presentedViewController == nil,
+                  UIApplication.shared.applicationState == .active else {
+                ReturnLabStore.removeExport(url); self.exporting = false
+                self.model.noteExport("分享窗口未打开。请返回本页后重试，已保存记录仍在本机。"); self.render(); return
+            }
             let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
             activity.popoverPresentationController?.sourceView = self.exportButton
-            activity.completionWithItemsHandler = { _, _, _, _ in ReturnLabStore.removeExport(url) }
+            activity.popoverPresentationController?.sourceRect = self.exportButton.bounds
+            activity.completionWithItemsHandler = { [weak self] _, completed, _, error in
+                ReturnLabStore.removeExport(url)
+                let message = error != nil ? "分享未完成，可重新分享或从记录页生成证据包。" : completed ? "系统分享操作已完成。原记录仍保留。" : "已取消分享，可再次尝试。"
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.exporting = false; self.model.noteExport(message)
+                    if error != nil { TraceUXFeedback.issue() }
+                    self.render()
+                }
+            }
             self.present(activity, animated: true)
         }
     }
@@ -1158,14 +1266,17 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
         let recording = model.report.status == "recording"
         let blocked = running || finalSaving || model.finalWritePending || exporting || closing || quickClosing
         let done = guidedPlan?.done == true || !recording
+        status.text = model.saveFailed ? "保存失败，请检查空间后重试导出或关闭。" : ((finalSaving || model.finalWritePending) ? "正在保存本轮记录…" : model.notice)
+        status.textColor = model.saveFailed ? .systemRed : .secondaryLabel
+        counts.text = "已记录 \(model.report.totalEvents) 条；保留 \(model.report.events.count) 条；丢弃 \(model.report.droppedEvents) 条"
+        // The live and timed renderers must not alternately hide the first responder.
+        // Hiding it resigns input focus, even if it is immediately shown again.
+        if !quickMode {
         setup.isHidden = guidedPlan != nil || !recording
         intro.isHidden = guidedPlan != nil || manualMode || !recording
         manualOptions.isHidden = !manualMode || !recording
         advancedButton.isHidden = guidedPlan != nil || !recording
         advancedButton.isEnabled = !blocked
-        status.text = model.saveFailed ? "保存失败，请检查空间后重试导出或关闭。" : ((finalSaving || model.finalWritePending) ? "正在保存本轮记录…" : model.notice)
-        status.textColor = model.saveFailed ? .systemRed : .secondaryLabel
-        counts.text = "已记录 \(model.report.totalEvents) 条；保留 \(model.report.events.count) 条；丢弃 \(model.report.droppedEvents) 条"
         for control in controls { control.isEnabled = !blocked && recording && (manualMode || guidedPlan == nil) }
         priority.isEnabled = manualMode && !blocked && model.surface == .uikit && recording
         progress.isHidden = manualMode || guidedPlan == nil
@@ -1229,6 +1340,7 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
         }
         guidePanel.isHidden = guide.text?.isEmpty != false
         eventLog.text = model.report.events.suffix(10).map { "#\($0.id) \($0.channel) · \($0.phase) · \($0.code) [\($0.source.rawValue)]" }.joined(separator: "\n")
+        }
         quickPanel.isHidden = !quickMode
         if quickMode {
             let signals = model.report.liveEvents
@@ -1237,44 +1349,109 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
             let nav = signals.filter { $0.liveKind == .navigation }
             let availability = model.liveDevices
             let observing = recording && model.canObserve
+            let liveEnabled = observing && !blocked && !model.saveFailed
             let state = !recording ? (model.finalWritePending ? "正在保存" : model.saveFailed ? "保存失败，可重试" : "已停止 · 已保存") : observing ? "前台观察中" : "前台输入已暂停"
-            let deviceState = model.liveInputAvailable ? "系统公开设备：手柄 \(availability["controllers"] ?? "?") · 键盘 \(availability["keyboards"] ?? "?") · 鼠标 \(availability["mice"] ?? "?")\n已绑定按钮 \(availability["boundButtons"] ?? "?")；占用/不可监听 \(availability["blockedButtons"] ?? "?")" : "公开设备监听不可用或暂停"
-            liveSummary.text = "\(state)\n直接输入回调：\(direct.count)\n间接变化：\(indirect.count) · 导航候选：\(nav.count)"
+            let deviceState = model.liveInputAvailable ? "手柄 \(availability["controllers"] ?? "?") · 键盘 \(availability["keyboards"] ?? "?") · 鼠标 \(availability["mice"] ?? "?")" : "公开设备监听不可用或暂停"
             let now = ProcessInfo.processInfo.systemUptime
-            let recent = direct.contains { now >= $0.uptime && now - $0.uptime <= 2 }
-            liveSummary.textColor = !observing ? .secondaryLabel : recent ? .systemGreen : .systemOrange
-            let latest = signals.max { $0.uptime < $1.uptime }.map { "\($0.channel) / \($0.code) / \($0.phase)" } ?? "尚未收到输入或变化"
-            let loss = model.report.droppedEvents > 0 ? "\n有丢弃记录：\(model.report.droppedEvents)，计数仅为保留部分。" : ""
-            let mediaStatus = !observing ? "暂停" : model.mediaActive ? "测试音运行（非独占证明）" : model.mediaObservationAvailable ? "观察音量/路由；媒体命令未主动测试" : "不可用"
-            liveLatest.text = "最近：\(latest)\n媒体：\(mediaStatus)\n震动：\(model.hapticsEnabled ? "开启" : "关闭")（设备设置可能禁用）\n输入回调来源未确认；原始 HID 需事后导入。" + loss
-            let markers: [String: String] = ["baseline":"无操作基线", "knownKey":"已知键对照", "physicalBack":"返回键", "observationChange":"观察方式已改变"]
-            if let marker = model.report.lastLiveMarker {
-                let inStage = model.report.liveEventsSinceMarker(marker)
-                let hits = inStage.filter { $0.liveFeedbackEligible }.count
-                let elapsed = max(0, Int(now - marker.uptime))
-                let stage = markers[marker.code] ?? marker.code
-                let result = !observing ? "前台暂停/已结束" : hits > 0 ? "收到 \(hits) 个输入开始/命令候选（非物理键计数）" : elapsed >= 5 ? "尚无直接输入。请检查已知键及仪表反应，勿盲目重复。" : "等待输入…"
-                liveStage.text = "\(stage) · \(elapsed) 秒\n\(result)"
+            let recent = direct.contains { now >= $0.uptime && now - $0.uptime <= 2 && $0.liveFeedbackEligible }
+            let elapsed = max(0, Int(now - model.report.clockAnchor.uptime))
+            let endTime = model.report.coverage.map(\.endUptime).max() ?? now
+            let displayedTime = recording ? elapsed : max(0, Int(endTime - model.report.clockAnchor.uptime))
+            liveClock.text = String(format: "%02d:%02d", displayedTime / 60, displayedTime % 60)
+            liveSummary.text = String(direct.count)
+            liveState.text = state
+            liveState.textColor = model.saveFailed ? .systemRed : model.finalWritePending ? .secondaryLabel : !recording ? .systemGreen : !observing ? .systemOrange : recent ? .systemGreen : .label
+            let covered = model.report.coverage.filter(\.active).reduce(0.0) { $0 + max(0, $1.endUptime - $1.startUptime) }
+            // Only closed coverage spans are counted here; current open interval is not fabricated.
+            liveCoverage.text = "已登记前台覆盖 \(Int(covered)) 秒 · \(observing ? (model.ready ? "输入焦点就绪" : "焦点待恢复") : "未实时观察")"
+            if model.report.droppedEvents > 0 { liveCoverage.text = (liveCoverage.text ?? "") + " · 有遗漏" }
+            liveSummary.accessibilityLabel = "\(state) · 直接输入回调：\(direct.count)"
+            liveSummary.textColor = .label
+            let latest = direct.max { $0.uptime < $1.uptime }
+            liveLatest.text = latest.map { "最近：\($0.code) · \($0.phase)" } ?? "尚未收到公开输入"
+            if observing, let latest, now - latest.uptime >= 2 { liveLatest.text = (liveLatest.text ?? "") + " · \(Int(max(0, now - latest.uptime))) 秒前" }
+            if observing && direct.isEmpty && !indirect.isEmpty { liveLatest.text = "收到 \(indirect.count) 次间接变化 · 尚无直接输入" }
+            if observing && direct.isEmpty && indirect.isEmpty && !nav.isEmpty { liveLatest.text = "收到 \(nav.count) 次导航候选 · 尚无直接输入" }
+            liveLatest.textColor = recent ? .systemGreen : .secondaryLabel
+            let loss = model.report.droppedEvents > 0 ? "\n部分事件丢失：\(model.report.droppedEvents)" : ""
+            let mediaStatus = !observing ? "暂停" : model.mediaActive ? "测试音运行" : model.mediaObservationAvailable ? "观察可用" : "不可用"
+            let markers: [String: String] = ["baseline":"静置", "knownKey":"已知键", "physicalBack":"返回键"]
+            let currentMarker = model.currentLiveMarker
+            let stageHits = currentMarker.map { model.report.liveEventsSinceMarker($0).filter { $0.liveFeedbackEligible }.count } ?? 0
+            if recording, let marker = currentMarker, let stage = markers[marker.code] {
+                let hits = stageHits
+                let seconds = max(0, Int(now - marker.uptime))
+                let result = !observing ? "已暂停" : hits > 0 ? "\(hits) 个回调候选" : seconds >= 5 ? "尚无回调 · 检查连接" : "等待输入"
+                liveStage.text = "\(stage) · \(result)（非实体确认）"
                 liveStage.textColor = hits > 0 && observing ? .systemGreen : .secondaryLabel
-            } else { liveStage.text = "请先按已知键，或标记本轮操作。"; liveStage.textColor = .secondaryLabel }
-            liveChannels.text = deviceState + "\n观察方式：\(model.surface == .webkit ? "网页" : "UIKit") · 优先键盘命令 \(model.priority ? "开启" : "关闭")\n经典 HID 原始链路：本 App 无法实时确认"
+                liveStage.isHidden = false
+            } else { liveStage.text = nil; liveStage.isHidden = true }
+            let stageCode = currentMarker?.code ?? ""
+            let stageSeconds = currentMarker.map { max(0, Int(now - $0.uptime)) } ?? 0
+            let timedHint = recording && observing && ["knownKey", "physicalBack"].contains(stageCode) && stageHits == 0
+            liveSignalProgress.isHidden = !timedHint
+            if timedHint { liveSignalProgress.setProgress(Float(min(5, stageSeconds)) / 5, animated: false) }
+            let prompt: String
+            if model.saveFailed { prompt = "保存未完成。重试保存，或导出当前记录。" }
+            else if model.finalWritePending { prompt = "正在保存，请勿关闭。" }
+            else if !recording { prompt = direct.isEmpty ? "记录已保存。没有公开输入时，补导同轮系统蓝牙日志。" : "记录已保存。分享本轮文件，再补导系统日志。" }
+            else if !observing { prompt = "输入观察已暂停。回到此页后重新标记。" }
+            else if !model.ready { prompt = "轻点下方观察区恢复输入焦点。" }
+            else if stageCode == "knownKey" { prompt = stageHits > 0 ? "收到回调候选。下一步测试返回键。" : stageSeconds >= 5 ? "未收到直接回调。可打开详情做媒体对照，或继续测试返回键。" : "现在按车把确认键，重复三次，每次松开。" }
+            else if stageCode == "physicalBack" { prompt = stageHits > 0 ? "收到回调候选。记录仪表实际反应，再停止保存。" : stageSeconds >= 5 ? "未收到直接回调。请记录仪表反应，然后保存；不要反复盲测。" : "现在按实体返回键，重复三次，每次松开。" }
+            else if stageCode == "baseline" { prompt = "保持不操作，完成后测确认键。" }
+            else { prompt = "先测确认键建立对照，也可直接操作车把。" }
+            liveNext.text = prompt
+            let waitingTooLong = stageSeconds >= 5 && stageHits == 0 && ["knownKey", "physicalBack"].contains(stageCode)
+            let needsAttention = recording && (!observing || !model.ready || waitingTooLong)
+            liveNext.textColor = model.saveFailed ? .systemRed : (needsAttention ? .systemOrange : .label)
+            liveModeButton.isHidden = !recording
+            liveReactionButton.isHidden = !recording || !["knownKey", "physicalBack"].contains(stageCode)
+            if let known = quickKnownButton, let back = quickBackButton {
+                known.configuration?.baseBackgroundColor = stageCode == "knownKey" ? UIColor.systemBlue.withAlphaComponent(0.2) : nil
+                back.configuration?.baseBackgroundColor = stageCode == "physicalBack" || stageCode == "knownKey" && stageHits > 0 ? UIColor.systemBlue.withAlphaComponent(0.2) : nil
+            }
+            liveChannels.text = "\(deviceState)\n绑定 \(availability["boundButtons"] ?? "?") · 占用 \(availability["blockedButtons"] ?? "?")\n间接变化 \(indirect.count) · 导航候选 \(nav.count)\n媒体：\(mediaStatus) · 震动：\(model.hapticsEnabled ? "开" : "关")\n观察：\(model.surface == .webkit ? "网页" : "UIKit") · 优先命令 \(model.priority ? "开" : "关")\n回调来源未确认；经典 HID 原件需 Mac / 系统日志。" + loss
+            liveMarkerControls.isHidden = !recording
+            quickDetails.isHidden = !quickDetailsExpanded
+            quickDetailsButton.configuration?.title = quickDetailsExpanded ? "收起详情" : recording && stageCode == "knownKey" && stageSeconds >= 5 && stageHits == 0 ? "检查通道 / 媒体对照" : "采集详情"
+            quickDetailsButton.configuration?.image = UIImage(systemName: quickDetailsExpanded ? "chevron.up" : "chevron.down")
+            // Critical save/coverage status is never hidden in the details panel.
+            status.text = model.saveFailed ? "保存失败 · 请重试" : model.finalWritePending ? "正在保存…" : recording && !observing ? "前台采集已暂停" : model.report.droppedEvents > 0 ? "有事件丢失 · 查看详情" : model.notice
             setup.isHidden = true; intro.isHidden = true; manualOptions.isHidden = true; progress.isHidden = true; stepTitle.isHidden = true
             guidePanel.isHidden = true; startButton.isHidden = true; confirmButton.isHidden = true; cancelButton.isHidden = true; skipButton.isHidden = true; resultLabel.isHidden = true
-            responder.isHidden = !recording || model.surface == .webkit; web?.isHidden = !recording || model.surface != .webkit; focusLabel.isHidden = !recording
-            focusLabel.text = model.ready ? "输入观察区已就绪" : model.surface == .webkit ? "网页准备中/无焦点；轻点网页观察区" : "未取得输入焦点；轻点观察区"
-            advancedButton.isHidden = !recording; advancedButton.isEnabled = observing && !quickClosing && !exporting && !model.saveFailed
+            let hideResponder = !recording || model.surface == .webkit
+            if responder.isHidden != hideResponder { responder.isHidden = hideResponder }
+            if let web {
+                let hideWeb = !recording || model.surface != .webkit
+                if web.isHidden != hideWeb { web.isHidden = hideWeb }
+            }
+            focusLabel.isHidden = !recording
+            if observing && model.surface == .uikit { model.focusChanged(responder.isFirstResponder) }
+            let restoreFocus = observing && !liveWasObserving
+            liveWasObserving = observing
+            if restoreFocus {
+                DispatchQueue.main.async { [weak self] in self?.focusQuickSurface() }
+            }
+            focusLabel.text = model.ready ? "输入观察已就绪" : model.surface == .webkit ? "请轻点网页观察区" : "请轻点观察区恢复焦点"
+            focusLabel.textColor = model.ready ? .secondaryLabel : .systemOrange
+            advancedButton.isHidden = !recording || !quickDetailsExpanded; advancedButton.isEnabled = liveEnabled
             advancedButton.configuration?.title = "高级定时实验（可选）"
-            exportButton.isHidden = false; exportButton.isEnabled = !quickClosing && !model.finalWritePending && !exporting && !closing
+            exportButton.isHidden = recording && !model.saveFailed && !quickDetailsExpanded; exportButton.isEnabled = !blocked
+            let liveExportTitle = exporting ? "正在准备分享…" : recording ? "导出当前记录" : "分享记录"
+            if exportButton.configuration?.title != liveExportTitle { exportButton.configuration = prominent(liveExportTitle) }
             quickFinish.isHidden = !recording && !model.saveFailed
             quickFinish.isEnabled = !quickClosing && !model.finalWritePending && !exporting && !closing
-            for case let button as UIButton in quickPanel.arrangedSubviews where button !== quickFinish { button.isEnabled = observing && !quickClosing && !exporting }
+            quickFinish.configuration?.title = model.saveFailed ? "重试保存" : "停止并保存"
+            for button in quickDetailControls { button.isEnabled = liveEnabled }
+            quickDetailsButton.isEnabled = !quickClosing && !exporting && !closing
             let modeName = (ReturnLabDashboardMode(rawValue: model.liveDashboardMode) ?? .unknown).title
             let reactionName = (ReturnLabDashboardReaction(rawValue: model.liveDashboardReaction) ?? .unknown).title
             liveModeButton.configuration?.title = "仪表画面：\(modeName)"
             liveReactionButton.configuration?.title = "仪表反应（人工）：\(reactionName)"
-            liveReactionButton.isEnabled = observing && !quickClosing && !exporting && (model.report.lastLiveMarker.map { ["knownKey", "physicalBack"].contains($0.code) } ?? false)
+            liveReactionButton.isEnabled = liveEnabled && (model.currentLiveMarker.map { ["knownKey", "physicalBack"].contains($0.code) } ?? false)
             quickMedia.configuration?.title = model.mediaActive ? "停止媒体对照（\(Int(model.mediaRemaining)) 秒）" : "开启媒体对照（可选）"
-        } else { stepTitle.isHidden = false }
+        } else { liveWasObserving = false; quickFinish.isHidden = true; stepTitle.isHidden = false }
     }
     private func prepareWeb() {
         guard !model.busy else { return }

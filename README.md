@@ -1,131 +1,83 @@
-> **MultiEndpoint-r2-buildfix 候选分支（B72 基线）**：保留一键采集、输入震动、仪表模式及人工反应标记。使用共享强类型仪表模式，修复后台恢复显示状态、停止/导出互斥及旧版 UI 验收入口，补充回归测试与源码校验清单。构建号仍为 B72，采集记录标识 `MultiEndpoint-r2-buildfix`。正式验收必须以本次提交的 Apple SDK 构建、签名安装和实车结果为准；历史验证报告不是本分支的验收。配套 Mac/Vehicle 工具另行提供；未接入厂商 SDK 或 Root 服务，不宣称实体返回键已确认。
-
 <div align="center">
-  <img src="Documentation/images/00-cover.jpg" width="100%" alt="NineBotTrace：电动车车把、仪表、蓝牙与 iPhone 诊断数据的概念插画（非真机截图）">
+<img src="Documentation/images/00-cover.jpg" width="100%" alt="NineBotTrace 概念封面，非真机截图">
 
-  # NineBotTrace · DataStudio
-  **不越狱的 iPhone 车辆输入与蓝牙诊断研究工具**
+# NineBotTrace · MultiEndpoint R9
 
-  `NoRoot` · `iOS 17+` · `v0.9.44 / Build 72` · `SwiftUI` · `按来源保留原件`
+**让复杂的车辆诊断，变成简单、可核验的数据采集。**
 
-  [📖 图文使用指南](Documentation/图文使用指南.md) · [🧩 详细功能介绍](Documentation/功能全览.md) · [🧬 架构与证据链](Documentation/架构与数据能力.md) · [📎 引用与署名](ATTRIBUTION.md)
+iOS NoRoot · SwiftUI / UIKit · Mac 联合分析 · R9 Stability
+
+[English](README.en.md) · [功能介绍](Documentation/功能全览.md) · [使用指南](Documentation/图文使用指南.md) · [引用与署名](ATTRIBUTION.md)
 </div>
 
-> **项目定位**：面向车主与研究者，尽可能收集 iOS 公开接口交付的车把输入、媒体遥控、蓝牙广播、可访问的 GATT 通知、投屏状态和用户提供的系统诊断原件，再统一整理为可核验的数据包。并不是九号官方软件，也不是在手机上抓取全部无线空口报文的工具。
->
-> **实车验证与功能实现必须区分**：2026-11-28，**B65** 在测试车辆上已获得五个车把键的经典蓝牙 HID 报告与相应媒体／音量观察；实体**返回键尚未捕获**。本仓库当前的 **B72** 是功能整合及源码测试版，**尚未通过 Xcode 完整编译、iPhone 安装或 B72 的实车验收**。不得将后续实验入口视为已经破解了返回键。
+## 项目介绍
 
-## 🧭 看图快速了解
+NineBotTrace 是面向九号电动车车主、开发者及协议研究人员的非越狱 iPhone 诊断工具。它观察 iOS 公开接口交付的输入、媒体事件、蓝牙广播、GATT 通知和投屏上下文，将独立记录与用户提供的系统日志整合为可核验的证据包，供电脑进一步分析。
 
-![三大页面设计示意：采集台、数据中心、操作指南](Documentation/images/01-navigation.svg)
+当前主分支整合 **v0.9.44 / Build 72 + MultiEndpoint-r9-stability** 的完整源码。无需重复应用旧版补丁。R9 为源码候选版，并非已签名、完成实车验证的 IPA。
 
-只保留三个清楚的主页面：**采集台**负责开始任务，**数据中心**负责核对、导入与导出，**操作指南**负责告诉你应该按什么顺序做。专业字段在详情中，普通操作不需要懂 HID、GATT 或 PacketLogger。
+## 核心功能
 
-### 六类采集任务
-
-![六大采集板块示意图](Documentation/images/02-capture-modules.svg)
-
-| 板块 | 核心用途 | 典型输出／范围 |
-|---|---|---|
-| **综合采集** | 一次性建立连接前后、车把操作、媒体及投屏上下文 | 引导测试、操作窗口、会话及诊断报告 |
-| **按键与媒体** | 记录系统真正交付的键盘、手柄、鼠标与媒体输入 | 公共输入事件、17 类媒体命令、音量与音频路由 |
-| **返回键实验** | 以已知有效键作对照，检查特殊键、WebKit 与前后台条件 | 按键窗口、UI 事件、软件自检与覆盖缺口（不冒充实车成功） |
-| **蓝牙数据** | 选目标后采集 BLE 广播字段；独立进行公开 GATT 通知实验 | 广播字段的 Hex／Base64、通知 JSONL／校验文件 |
-| **投屏与网络** | 记录手机公开的网络／屏幕／音频／前后台状态 | 状态时间线与人工确认的仪表画面 |
-| **系统日志** | 保存并导入本人取得的系统诊断或网络捕获原件 | `.pklg`、`sysdiagnose`、`.pcap`、`.pcapng` 等文件 |
-
-> **重要边界**：蓝牙广播回调不等于全部无线报文；GATT 成功订阅不保证有通知；WebKit 历史回退、App 自检、屏幕捕获状态及手动标记，均不能单独证明物理返回键成功。
-
-## 🚀 六步完成第一次采集
-
-![第一次采集的六步流程示意](Documentation/images/03-first-capture.svg)
-
-1. **停车通电**：在安全环境下测试，保持本人车辆的正常连接状态。升级前先导出旧版记录，尽量使用相同的签名 Team 和 Bundle ID。
-2. **选择任务**：打开 **采集台** → **综合采集**（第一次推荐），按页面提示确认车型、仪表状态。
-3. **照提示按键**：先按已知有效键，再按返回键；每次按下后松开，三次独立操作后再确认。缺失信号也正常保存，不为了“有数据”重复点确认。
-4. **补充同轮系统日志**：如果要研究普通 App 看不到的经典蓝牙通道，在 **系统日志** 导入同一次取得的 PKLG 或 sysdiagnose；系统文件由车主自行合法获取。
-5. **到数据中心核对**：查看来源、时间、大小、是否完成、是否发生数据裁剪；未知数量不当成零。
-6. **统一导出 ZIP**：保留原始文件、`manifest`、各文件长度及 SHA-256 校验；把文件包交给研究者，而不是只发送截图或一句“采到了”。
-
-完整操作截图式流程图、各模块操作顺序和常见错误，请看 **[《图文使用指南》](Documentation/图文使用指南.md)**。
-
-## 🔍 返回键：当前最需要解决的问题
-
-![已知有效键与返回键的对照实验示意](Documentation/images/05-return-lab.svg)
-
-**已得到实车证据的 B65 按键映射（不是 B72 实测结果）：**
-
-| 车把物理键 | 真实观察到的经典 HID 报告（按下） | iOS 侧相关表现 | 证据等级 |
-|---|---|---|---|
-| 上 | `A1 01 20` | 音量增加 | 实车观测 |
-| 下 | `A1 01 10` | 音量降低 | 实车观测 |
-| 左 | `A1 01 08` | 上一曲 | 实车观测 |
-| 右 | `A1 01 04` | 下一曲 | 实车观测 |
-| 确认 | `A1 01 01` | 播放／暂停 | 实车观测 |
-| 松开 | `A1 01 00` | HID 输入释放 | 实车观测 |
-| **返回** | **`A1 01 80`（根据设备描述符推导）** | AC Back / Consumer 0x0224 | **尚未出现实体返回的实测报告** |
-
-这个研究结果来自同轮车把操作记录和系统 PacketLogger／HID 证据对照：不同事件来源之间仍有身份、时间和覆盖度约束。**不应使用 B65 的实车成绩给 B72 的新增返回实验背书。** 在 B65 的另一组 GATT 探测中，三个特征值成功订阅，但通知数为零；因此也不能宣称车把键已由 GATT 解码。
-
-## 🧬 数据如何保留并核验
-
-![来自各来源的证据在数据中心汇总并生成可核验 ZIP](Documentation/images/04-evidence-flow.svg)
-
-原来的 GATT JSONL／sidecar 格式和用户日志原件不会被“统一分析”重新写坏。数据中心独立盘点并复制，保存 **原始字节、来源位置、时间、完整性、遗漏提示、SHA-256**。对旧版 B58 `NineBotTraceGATT` 目录提供兼容读取；不把旧格式硬套到现代通知分析器。
-
-统一证据包可由桌面工具验证：
-
-```bash
-python3 Tools/analyze_evidence_bundle.py /path/to/NineBotTrace-Evidence.zip \
-  --analyze-return-lab --analyze-gatt --output /path/to/report.json
-```
-
-**哈希一致只能证明被核验副本没有发生字节变化，不代表车辆身份、来源真实性或按键含义已证实。** 具体架构、数据上限和保存失败处理见 [架构说明](Documentation/架构与数据能力.md)。
-
-## 📱 安装与本地验证
-
-这是 **完整源码项目**，不是 App Store 版本或已签名 IPA。需要 Mac、可用的完整 Xcode、合适的 iOS SDK，以及你自己的 Apple 签名身份。最低系统 iOS 17。
-
-1. 用 Xcode 打开 `NineBotTrace.xcodeproj`，选择 **NineBotTrace** scheme。
-2. 将 Signing & Capabilities 的 Team 调整为自己的团队，检查 Bundle Identifier 是否与当前手机旧版一致；**升级安装前先备份原始数据，不要直接卸载旧版**。
-3. 连接 iPhone 运行，允许实际使用所需的权限。第一次先检查 **采集台** 能打开、各板块能正常退出与保存，再进行车辆测试。
-
-Mac 端可单独运行检查（**本次 GitHub 上传不主动执行编译**）：
-
-```bash
-bash Tools/verify_macos_release.sh    # Apple 编译／模拟器及项目验收
-bash Tools/build_iphoneos.sh          # 未签名 iPhoneOS 构建
-```
-
-离线 Python／Swift 测试以及逐项真机检查见 [Mac 本地验证](Verification/Mac本地验证.md) 和 [真机验收表](Verification/真机验收.md)。源码包已有的回归报告不应视作本次 GitHub 上传后的真机验收。
-
-## 🔐 数据安全与适用范围
-
-- **默认本地保存**。统一证据包不会自动上传；旧版 GitHub 上传工具需要本人主动配置与确认。
-- 本仓库只发布程序、可公开的说明和人工绘制的示意图，**不附带个人 sysdiagnose、车辆蓝牙地址、设备 ID、录音、Token 或私人实车日志**。
-- 非 Root App **不能保证跨 App 完整 HCI 抓取、解密其他 App 的会话、破解私有配对流程，或独立唤醒九号仪表**。
-- 本项目与 Segway-Ninebot 及 Apple 均无隶属或官方授权关系。请只在本人拥有或获授权的设备上停车测试。
-
-## 📚 文档导航
-
-| 文档 | 推荐读者 |
+| 板块 | 用途 |
 |---|---|
-| [图文使用指南](Documentation/图文使用指南.md) | 第一次使用，按图操作 |
-| [六大功能详细介绍](Documentation/功能全览.md) | 想知道每个板块采什么、有什么限制 |
-| [手机采集与 Mac 分析](MMAX2_手机采集与Mac分析.md) | 需要导入系统日志、电脑分析原件 |
-| [架构与数据能力](Documentation/架构与数据能力.md) | 开发者、协议研究人员 |
-| [真机验收表](Verification/真机验收.md) | Xcode 安装、升级和实车回归 |
-| [引用和署名规则](ATTRIBUTION.md) | 转载、二次开发、文章／视频引用 |
+| 一键车把采集 | 公开输入及媒体回调，实时计数、前台覆盖、震动反馈 |
+| 返回键及仪表模式对照 | 已知键、返回键、静置与人工仪表反应独立记录 |
+| GATT | 服务、特征发现、用户确认通知订阅、原始通知与会话边界 |
+| 蓝牙广播 | 所选设备的公开广播字段及时间记录 |
+| 综合采集 / 按键与媒体 | 分阶段观察连接、输入、媒体及投屏 |
+| 投屏与网络 | 手机可见的状态、人工出画结果、授权单端点连通性对照 |
+| 数据中心 | 搜索、筛选、导入、持久 ZIP、SHA-256 校验及重复分享 |
+| Mac / Vehicle 离线分析 | PKLG、PCAP、PCAPNG、应用日志和授权外部记录 |
 
-## 📎 使用与引用（Source attribution）
+[查看详细功能](Documentation/功能全览.md)
 
-**本项目要求在获得授权的转载、修改、二次开发、论文、视频及公开技术分享中明确标出原项目来源和使用版本**：
+## 快速开始
 
-> **NineBotTrace · DataStudio**，维护者 **AndrewLiang9998**，v0.9.44 / B72，源代码仓库：<https://github.com/AndrewLiang9998/NineBotTrace>（访问日期按实际填写）。
+1. 停车通电、保持本人车辆正常连接，点击蓝色「开始采集」。
+2. 先测试确认键或方向键，再测试返回键，观察实际回调、颜色与短震；需要时标记仪表模式及反应。
+3. 点击「停止并保存」，进入「记录」，按需导入同轮系统日志。
+4. 勾选文件，生成 ZIP 证据包，校验后「存储到文件」或「分享证据包」。
 
-- GitHub 主仓库根目录包含 [`CITATION.cff`](CITATION.cff)，方便 GitHub 显示 **Cite this repository** 并提供格式化引文。
-- 再发布或改编时，请保留项目署名及源仓库链接，注明更改及版本；不要宣称本项目属于九号官方。
-- **引用并不自动获得复制／改编／再分发的许可**。本仓库目前没有另行发布通用开源许可证；涉及公开再发布，请先获得权利人授权。第三方依赖保留各自许可与权利。
-- 完整中文及英文示例见 [`ATTRIBUTION.md`](ATTRIBUTION.md)。
+[完整使用及故障处理指南](Documentation/图文使用指南.md)
 
-> 图片说明：README 的封面是**概念插画**，所有 SVG 是**操作与数据流程示意图**；并非真实 iPhone 截图，也不表示对应车型或功能已经实测成功。
+## 安装
+
+需要 Mac、完整 Xcode、iOS 17+ 设备及自己的有效签名身份。下载 main 源码，打开 NineBotTrace.xcodeproj，选择 NineBotTrace scheme 并配置签名。升级前先备份原始记录，不要直接卸载旧版。
+
+用户自行选择本地构建时可执行：
+
+```bash
+bash Tools/build_iphoneos.sh
+bash Tools/verify_macos_release.sh
+```
+
+本次源码提交不执行编译，不生成 IPA。
+
+## Mac 证据分析
+
+从仓库根目录运行（输出目录须为新目录）：
+
+```bash
+python3 MultiEndpoint/tools/audit_bundle.py "/path/to/evidence.zip" --out "/path/to/audit"
+python3 MultiEndpoint/tools/audit_bundle.py "/path/to/evidence.zip" --out "/path/to/verify" --verify-only
+```
+
+[MultiEndpoint](MultiEndpoint/) 包含离线工具、测试、合成示例及原 R9 补丁包参考。其旧补丁安装说明不适用于已整合的 main 工程。
+
+## 研究证据与安全边界
+
+历史实车日志观察到五类经典 HID 按键报告。A1 01 80 是根据描述符推导的 AC Back 候选，实体返回键尚未确认。哈希一致、GATT 订阅、软件自检或人工标记都不能独立证明物理按键。普通 iOS App 也不等于系统全量抓包器，可使用 [Apple Bluetooth 诊断工具](https://developer.apple.com/bluetooth/) 和 [RVI 网络诊断](https://developer.apple.com/documentation/network/recording-a-packet-trace) 补充。
+
+Root 后台服务、厂商 SDK 和 Vehicle 实时硬件采集尚未接入；本项目不是 CarPlay 接收器，不发送车辆控制指令，不绕过认证。仅在本人拥有或获授权的车辆上停车测试。默认本地保存，由用户主动选择分享；原始日志可能含敏感信息。
+
+原 R9 记录的本地及历史回归为 150/150，原型复跑 108/110（两条超时）。这不是本次提交重新执行的编译或真机验收。[发布状态](Verification/R9-source-publication.md)
+
+## 必须引用与署名
+
+**任何经授权使用本项目的人员必须保留项目名称、维护者、使用版本及源仓库链接；在二次开发、授权再分发、文章、论文、教程、视频及公开研究成果中须明确引用：**
+
+> AndrewLiang9998. *NineBotTrace · MultiEndpoint R9*, v0.9.44 (B72), R9 Stability. https://github.com/AndrewLiang9998/NineBotTrace
+
+修改版须注明来源和修改内容，不得冒充原项目。详见 [ATTRIBUTION.md](ATTRIBUTION.md) 与 [CITATION.cff](CITATION.cff)。引用不等于授权；仓库未另行授予通用开源许可证。
+
+本项目为独立研究工具，与 Apple、Segway-Ninebot 无官方隶属关系。封面为概念插画；旧 B72 图文及报告仅属历史记录。

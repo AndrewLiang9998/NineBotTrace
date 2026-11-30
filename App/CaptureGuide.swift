@@ -37,7 +37,8 @@ struct CaptureGuide:View {
         List {
             Section {
                 Text("MMAX2 三步采集").font(.title2.bold())
-                Text("① 第一次按 Apple 说明准备系统日志\n② 选诊断目标，跟着按钮操作\n③ 选择本机日志，查看或分享脱敏摘要")
+                TraceUXGuide(title: capture.failed ? "需要恢复记录" : capture.running ? "跟随当前步骤" : capture.session == nil ? "选择目标并准备系统日志" : "补充本轮系统日志",
+                             detail: capture.failed ? "重试保存或读取，旧文件保留。" : capture.running ? "操作后按屏幕提示记录实际结果。" : capture.session == nil ? "按 Apple 指引开启诊断；停车后开始。" : "先导入原件，或通过其他方式导出时间线。")
                 Button("可选：设置脱敏摘要上传"){activeSheet = .uploadSettings}.disabled(capture.running || capture.copying || transferBusy)
                     .accessibilityIdentifier("capture.settings")
                 Link("第一次：打开 Apple 蓝牙日志设置说明",destination:URL(string:"https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios")!)
@@ -65,10 +66,13 @@ struct CaptureGuide:View {
                     }
                 }
             }
-            help
+            Section { DisclosureGroup("系统日志获取与保存说明") { help } }
         }
+        .scrollContentBackground(.hidden).background(TraceAppearance.canvas)
         .navigationTitle("认证 / 启动 / 保活")
         .navigationBarBackButtonHidden(capture.running || capture.copying)
+        .onChange(of: capture.failed) { _, failed in if failed { TraceUXFeedback.issue() } }
+        .onChange(of: capture.running) { old, new in if old && !new && !capture.failed { TraceUXFeedback.step() } }
         .onDisappear { transferTask?.cancel(); transferSelection = nil }
         .onChange(of:phase){_,value in if value == .active{capture.activate()}}
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.protectedDataDidBecomeAvailableNotification)){_ in if capture.failed{capture.retry()}}
@@ -142,12 +146,13 @@ struct CaptureGuide:View {
         }
     }
     private func instruction(_ s:CaptureSession)->String {
-        switch s.marks.last!.action {
+        guard let last = s.marks.last else { return "此轮没有有效操作标记，请结束并保留记录。" }
+        switch last.action {
         case .baseline:return capture.seconds<10 ? "先静止10秒，不进行新的操作。":"基线完成，按下方按钮继续。"
         case .connectRequested:return "现在按平时方式让自己的车辆可连接，打开九号出行完成连接，再回来记录结果。若它早已连上，本轮可能没有完整认证。"
         case .startRequested:return "切到九号出行，正常开启导航投屏，回来记录仪表是否出画。"
         case .holdStarted:
-            let remaining=max(0,300-Int(capture.seconds-Double(s.marks.last!.elapsedMs)/1000))
+            let remaining=max(0,300-Int(capture.seconds-Double(last.elapsedMs)/1000))
             return remaining>0 ? "回到九号出行，静置观察。再过约 \(remaining) 秒返回；期间保持官方 App 运行，别划掉。发生黑屏或断开可随时回来记录。":"已达到5分钟，请按实际情况记录画面是否一直正常。"
         case .stopRequested:return "切到九号出行正常结束导航投屏，再返回记录结果。不要通过锁车、断电或强制关闭 App 来代替。"
         case .alreadyConnected:return "已保留‘开始前已连接’记录。此轮不算完整认证采集；完成后在正常未连接状态另做一轮。"
@@ -156,7 +161,7 @@ struct CaptureGuide:View {
     }
     @ViewBuilder private func finished(_ s:CaptureSession)->some View {
         Section((capture.failed ? "本轮记录待保存 · " : "本轮已保存 · ")+s.kind.title) {
-            Text(s.marks.last!.action.title).accessibilityIdentifier("capture.result")
+            Text(s.marks.last?.action.title ?? "没有有效操作标记").accessibilityIdentifier("capture.result")
             if !s.clockValid{Text("手机时间变化或重启使时间关联失效；原始文件仍可保留，但需重新采集用于精确对照。").foregroundStyle(.orange)}
             Text("接下来：按 Apple 说明保存系统日志 → 选择本机文件 → 保存。下面有找文件步骤。")
             Button(capture.copying ? "正在保存，请稍等…":"第1步：选择这次系统日志"){importing=true}
@@ -187,7 +192,7 @@ struct CaptureGuide:View {
         }
     }
     private var help:some View {
-        Section("第一次设置与日志导出") {
+        VStack(alignment: .leading, spacing: 10) {
             Link("Apple 官方蓝牙日志 Profile / Instructions",destination:URL(string:"https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios")!)
             Text("第一次：打开上面的 Apple 页面，找到「Bluetooth for iOS/iPadOS」。下载 Profile（日志配置文件），到 iPhone「设置」按提示安装。是否需要重启、如何开始记录，以旁边 Instructions 为准。")
             Text("每轮做完：同时短按音量加、音量减、侧边键，然后松开，触发系统日志。Apple 的说明为约0.25秒；不要持续长按，若出现关机或紧急呼叫界面就松开取消。成功时通常会短震一次。以当前 Bluetooth Instructions 为准。")

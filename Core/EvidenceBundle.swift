@@ -66,7 +66,7 @@ extension EvidenceCatalog {
         guard limits.valid else { throw Failure.invalidLimits }
         try Task.checkCancellation()
         let suffix = source.lastPathComponent.lowercased().hasSuffix(".tar.gz") ? "tar.gz" : source.pathExtension.lowercased()
-        guard ["pklg", "tar.gz", "tar", "gz", "zip", "json", "jsonl", "nbtsdk", "pcap", "pcapng", "logarchive"].contains(suffix) else { throw Failure.invalidSource }
+        guard ["pklg", "tar.gz", "tar", "gz", "zip", "json", "jsonl", "nbtsdk", "pcap", "pcapng", "logarchive", "txt", "csv", "log"].contains(suffix) else { throw Failure.invalidSource }
         let input = try EvidenceFileIO.openExternal(source)
         defer { try? input.close() }
         let snapshot = try EvidenceFileIO.snapshot(input)

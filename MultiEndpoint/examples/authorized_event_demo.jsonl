@@ -1,0 +1,2 @@
+{"schema":"NineBotTrace-AuthorizedEvent-v1","epochSeconds":100.1,"kind":"context","code":"synthetic_provider_ready","channel":"demo_only"}
+{"schema":"NineBotTrace-AuthorizedEvent-v1","epochSeconds":101.2,"kind":"sdk_event","code":"synthetic_observation","channel":"demo_only","payloadHex":"AA"}

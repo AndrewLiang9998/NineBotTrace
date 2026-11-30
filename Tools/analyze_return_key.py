@@ -358,7 +358,7 @@ def _live_kind(e):
     source, channel, phase, code = (e[k] for k in ('source','channel','phase','code'))
     details = e['details']
     if source == 'observedInput':
-        if details.get('isTrusted') == 'false':
+        if details.get('isTrusted') == 'false' or details.get('timeBasis') == 'callbackArrival':
             return None
         if (channel == 'media' and code == 'volume') or phase in ('move','scroll','stationary','changed','cancelled','pointermove','pointercancel'):
             return 'indirect'

@@ -3,12 +3,14 @@ final class GuidedFlowTests:XCTestCase {
     // Real UIKit/WKWebView integration gates. These require an Apple Simulator;
     // they never represent a successful physical vehicle key capture.
     private func returnLab(_ app: XCUIApplication) {
-        if !app.buttons["returnLab.open"].exists { openStudioCard("studio.returnLab", in: app) }
+        studioTab("studio.tab.capture", label: "采集", in: app)
         let open = app.buttons["returnLab.open"]
         XCTAssertTrue(open.waitForExistence(timeout: 8)); visible(open, in: app); open.tap()
         XCTAssertTrue(app.staticTexts["returnLab.status"].waitForExistence(timeout: 8))
     }
     private func openTimedGuide(_ app: XCUIApplication, manual: Bool = false) {
+        let details = app.buttons["returnLab.liveDetails"]
+        visible(details, in: app); details.tap()
         let advanced = app.buttons["returnLab.advanced"]
         visible(advanced, in: app); enabled(advanced); advanced.tap()
         if manual { visible(advanced, in: app); enabled(advanced); advanced.tap() }
@@ -20,6 +22,19 @@ final class GuidedFlowTests:XCTestCase {
         visible(summary, in: app)
         XCTAssertTrue(summary.label.contains("直接输入回调：0"))
         XCTAssertFalse(app.buttons["returnLab.start"].exists)
+        XCTAssertTrue(app.staticTexts["returnLab.liveState"].exists)
+        XCTAssertTrue(app.staticTexts["returnLab.liveCoverage"].exists)
+        // The real UI must keep the observation area visible across timer refreshes.
+        let focusSurface = app.descendants(matching: .any)["returnLab.focusSurface"].firstMatch
+        visible(focusSurface, in: app)
+        focusSurface.tap()
+        let ready = app.staticTexts.containing(NSPredicate(format: "label == %@", "输入观察已就绪")).firstMatch
+        XCTAssertTrue(ready.waitForExistence(timeout: 5))
+        let lost = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !ready.exists }, object: nil)
+        lost.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [lost], timeout: 2), .completed, "Live refresh lost the input responder")
+        XCTAssertFalse(app.buttons["returnLab.export"].exists && app.buttons["returnLab.export"].isHittable)
+        let details = app.buttons["returnLab.liveDetails"]; visible(details, in: app); details.tap()
         let mode = app.buttons["returnLab.liveDashboardMode"]; visible(mode, in: app); enabled(mode); mode.tap()
         let music = app.buttons["音乐页"]; XCTAssertTrue(music.waitForExistence(timeout: 5)); music.tap()
         XCTAssertTrue(mode.label.contains("音乐页"))
@@ -33,6 +48,58 @@ final class GuidedFlowTests:XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: stopped, object: summary)], timeout: 12), .completed)
         let export = app.buttons["returnLab.export"]; visible(export, in: app); enabled(export)
         let close = app.buttons["returnLab.close"]; visible(close, in: app); close.tap()
+    }
+    func testR5FiveLiveJourneysPreserveZeroAndNextAction() {
+        let app = XCUIApplication(); app.launchArguments = ["--ui-testing", "--wizard-test-id=" + UUID().uuidString]; app.launch()
+        for _ in 0..<5 {
+            returnLab(app)
+            let next = app.staticTexts["returnLab.liveNext"]
+            visible(next, in: app)
+            let known = app.buttons["returnLab.liveKnown"]; visible(known, in: app); enabled(known); known.tap()
+            XCTAssertTrue(next.label.contains("确认键") || next.label.contains("焦点"))
+            let back = app.buttons["returnLab.liveBack"]; visible(back, in: app); enabled(back); back.tap()
+            let reaction = app.buttons["returnLab.liveDashboardReaction"]; visible(reaction, in: app); enabled(reaction)
+            reaction.tap(); app.buttons["未看到变化"].tap()
+            let summary = app.staticTexts["returnLab.liveSummary"]
+            XCTAssertTrue(summary.label.contains("直接输入回调：0"))
+            let stop = app.buttons["returnLab.liveFinish"]; visible(stop, in: app); enabled(stop); stop.tap()
+            let saved = NSPredicate(format: "label CONTAINS %@", "已停止 · 已保存")
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: saved, object: summary)], timeout: 12), .completed)
+            let export = app.buttons["returnLab.export"]; visible(export, in: app); enabled(export)
+            let close = app.buttons["returnLab.close"]; visible(close, in: app); enabled(close); close.tap()
+        }
+    }
+    func testR6ExportPersistsAcrossNavigationAndRelaunch() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--wizard-test-id=" + UUID().uuidString]
+        app.launch(); returnLab(app)
+        let stop = app.buttons["returnLab.liveFinish"]
+        visible(stop, in: app); enabled(stop); stop.tap()
+        let summary = app.staticTexts["returnLab.liveSummary"]
+        let stopped = NSPredicate(format: "label CONTAINS %@", "已停止 · 已保存")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: stopped, object: summary)], timeout: 12), .completed)
+        let close = app.buttons["returnLab.close"]
+        visible(close, in: app); enabled(close); close.tap()
+        studioTab("studio.tab.records", label: "记录", in: app)
+        let select = app.buttons["studio.records.selectAll"]
+        visible(select, in: app); enabled(select); select.tap()
+        let export = app.buttons["studio.records.export"]
+        visible(export, in: app); enabled(export); export.tap()
+        let ready = app.buttons["studio.records.saveToFiles"]
+        XCTAssertTrue(ready.waitForExistence(timeout: 60), app.debugDescription)
+        enabled(ready, timeout: 30)
+        XCTAssertFalse(select.isEnabled, "A prepared package must not silently change with the selection")
+        studioTab("studio.tab.capture", label: "采集", in: app)
+        studioTab("studio.tab.records", label: "记录", in: app)
+        XCTAssertTrue(ready.waitForExistence(timeout: 15))
+        app.terminate(); app.launch()
+        studioTab("studio.tab.records", label: "记录", in: app)
+        XCTAssertTrue(ready.waitForExistence(timeout: 15))
+        let clear = app.buttons["studio.records.clearExport"]
+        visible(clear, in: app); clear.tap()
+        app.buttons["清除导出副本"].tap()
+        XCTAssertTrue(select.waitForExistence(timeout: 10)); enabled(select)
+        XCTAssertFalse(app.descendants(matching: .any)["studio.records.empty"].firstMatch.exists, "Clearing export must not delete originals")
     }
     func testReturnLabSimpleDefaultAndCancel() {
         let app = XCUIApplication(); app.launchArguments = ["--ui-testing", "--wizard-test-id=" + UUID().uuidString]; app.launch()
@@ -131,7 +198,8 @@ final class GuidedFlowTests:XCTestCase {
         return tab
     }
     private func openStudioCard(_ identifier: String, in app: XCUIApplication) {
-        studioTab("studio.tab.capture", label: "采集台", in: app)
+        studioTab("studio.tab.capture", label: "采集", in: app)
+        openTools(app)
         let card = app.buttons[identifier].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 8), app.debugDescription)
         visible(card, in: app); enabled(card); card.tap()
@@ -162,13 +230,17 @@ final class GuidedFlowTests:XCTestCase {
     }
     func testB72HomeAndToolsStaySeparated() {
         let app=XCUIApplication();app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString];app.launch()
+        visible(app.buttons["returnLab.open"], in: app)
         for id in ["studio.fullCapture", "studio.buttons", "studio.returnLab", "studio.bluetooth", "studio.projection", "studio.logs"] {
-            visible(app.buttons[id],in:app)
+            XCTAssertFalse(app.buttons[id].exists, "Home should not duplicate advanced routes")
         }
-        XCTAssertFalse(app.buttons["wizard.begin"].exists, "The home screen presents modules, not an active wizard")
+        XCTAssertFalse(app.buttons["wizard.begin"].exists)
         XCTAssertFalse(app.staticTexts["returnLab.status"].exists)
         openTools(app)
         XCTAssertTrue(app.navigationBars["高级工具"].waitForExistence(timeout:5))
+        for id in ["studio.fullCapture", "studio.buttons", "studio.bluetooth", "studio.projection"] {
+            visible(app.buttons[id], in: app)
+        }
         XCTAssertFalse(app.descendants(matching:.any)["home.capture"].firstMatch.exists)
         XCTAssertFalse(app.descendants(matching:.any)["home.buttons"].firstMatch.exists)
         let legacy=app.descendants(matching:.any)["home.legacyTools"].firstMatch
@@ -177,8 +249,7 @@ final class GuidedFlowTests:XCTestCase {
     }
     func testB72ModuleNavigationDoesNotAutomaticallyStartCapture() {
         let modules = [("studio.fullCapture", "wizard.begin"), ("studio.buttons", "wizard.begin"),
-                       ("studio.returnLab", "returnLab.open"), ("studio.bluetooth", "survey.bluetooth.start"),
-                       ("studio.projection", "survey.projection.start"), ("studio.logs", "studio.logs.import")]
+                       ("studio.bluetooth", "survey.bluetooth.start"), ("studio.projection", "survey.projection.start")]
         for (module, action) in modules {
             let app=XCUIApplication();app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString];app.launch()
             openStudioCard(module, in: app)
@@ -198,15 +269,20 @@ final class GuidedFlowTests:XCTestCase {
     }
     func testB72RecordsEmptyStateAndTabNavigation() {
         let app=XCUIApplication();app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString];app.launch()
-        studioTab("studio.tab.records", label:"数据中心", in:app)
+        studioTab("studio.tab.records", label:"记录", in:app)
         let empty=app.descendants(matching:.any)["studio.records.empty"].firstMatch
         XCTAssertTrue(empty.waitForExistence(timeout:10), app.debugDescription)
+        XCTAssertTrue(app.buttons["studio.records.import"].exists)
         XCTAssertFalse(app.buttons["wizard.end"].exists)
-        let guide=studioTab("studio.tab.guide", label:"操作指南", in:app)
-        XCTAssertTrue(guide.isSelected)
-        studioTab("studio.tab.capture", label:"采集台", in:app)
-        XCTAssertTrue(app.buttons["studio.fullCapture"].waitForExistence(timeout:5))
-        studioTab("studio.tab.records", label:"数据中心", in:app)
+        XCTAssertFalse(app.tabBars.buttons["操作指南"].exists)
+        studioTab("studio.tab.capture", label:"采集", in:app)
+        XCTAssertTrue(app.buttons["returnLab.open"].waitForExistence(timeout:5))
+        openTools(app)
+        let help = app.buttons["studio.help"]; visible(help, in: app); help.tap()
+        XCTAssertTrue(app.navigationBars["操作指南"].waitForExistence(timeout:5))
+        app.navigationBars.buttons["高级工具"].tap()
+        app.buttons["advanced.close"].tap()
+        studioTab("studio.tab.records", label:"记录", in:app)
         XCTAssertTrue(empty.waitForExistence(timeout:5))
     }
     func testAdvancedDiagnosticsVisibleAndInactiveByDefault() {

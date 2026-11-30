@@ -1,0 +1,8 @@
+epochSeconds,channel,kind,code,payloadHex
+100,bench,bus_frame,synthetic_frame,AA
+101.5,bench,bus_frame,synthetic_frame,AA
+103.5,bench,bus_frame,synthetic_frame,BB
+105.5,bench,bus_frame,synthetic_frame,AA
+106,bench,bus_frame,synthetic_frame,CC
+107,bench,bus_frame,synthetic_frame,CC
+109,bench,bus_frame,synthetic_frame,AA

@@ -1,0 +1,16 @@
+{
+  "schema": "NineBotTrace-Fusion-v1",
+  "experimentId": "synthetic-demo",
+  "sources": [
+    {
+      "id": "vehicle-demo", "endpoint": "Vehicle", "format": "vehicle_csv",
+      "path": "vehicle_demo.csv", "targetScope": "operator_selected",
+      "clock": {"offsetSecondsAdded": 0, "verified": true, "basis": "Synthetic fixture on a shared reference clock; NOT a real capture"}
+    }
+  ],
+  "manualWindows": [
+    {"source": "vehicle-demo", "startEpoch": 101, "endEpoch": 103, "mode": "music", "action": "baseline"},
+    {"source": "vehicle-demo", "startEpoch": 103, "endEpoch": 105, "mode": "music", "action": "knownKey"},
+    {"source": "vehicle-demo", "startEpoch": 105, "endEpoch": 108, "mode": "music", "action": "physicalBack"}
+  ]
+}
