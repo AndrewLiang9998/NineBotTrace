@@ -8,6 +8,8 @@ import CoreBluetooth
 import NetworkExtension
 import Darwin
 import GameController
+import CoreLocation
+import CoreMotion
 
 private final class WiFiLookupCompletion: @unchecked Sendable {
     private let lock = NSLock()
@@ -243,6 +245,7 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
     private var evidence: WizardOperationEvidence
     private var mediaProbe: B50MediaProbe?
     private let buttonOnly: Bool
+    private let automaticGuidance: Bool
     private var radioBatch = WizardBLEBroadcastStats()
     private var guidedTimer: Timer?
     private var lastGuidedTick: Double?
@@ -265,7 +268,13 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
         guard evidence.guidedKeys?.tick(at:now) == true else { return }
         publishGuided()
         if evidence.guidedKeys?.timed != true {
-            stopGuidedTimer();checkpointIfNeeded(force:true)
+            stopGuidedTimer()
+            if automaticGuidance, mediaTestActive, evidence.guidedKeys?.groups.last?.phase == .awaitingConfirmation {
+                drainInputInbox(publish:false)
+                if evidence.guidedKeys?.finish(at:elapsedNow,as:.prompted) == true { publishGuided() }
+                checkpointIfNeeded(force:true)
+                // Leave advancement to the UI/owner, never synthesize a key.
+            } else { checkpointIfNeeded(force:true) }
         }
     }
     func finishGuided(confirmed: Bool) {
@@ -314,8 +323,12 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
             mediaProbe?.onTestStateChanged = { [weak self] active in
                 let remaining = active ? (self?.mediaProbe?.testRemainingSeconds ?? 60) : 0
                 self?.onMediaTestChanged?(active, remaining)
+                if !active, let self, !self.stopping, self.automaticGuidance, self.evidence.guidedKeys?.active == true {
+                    self.interruptGuided(.mediaUnavailable); self.checkpointIfNeeded(force:true)
+                }
             }
         }
+        mediaProbe?.keepPlaybackForKeyCapture = automaticGuidance
         mediaProbe?.beginObservation()
     }
     func toggleMediaTest() {
@@ -333,8 +346,8 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
     private let onCheckpoint: (WizardOperationEvidence) -> Void
     private var checkpointThrottle = WizardCheckpointThrottle()
     private var controllerObservers: [NSObjectProtocol] = []
-    init(seed: WizardOperationEvidence, sessionStart: Double, buttonOnly: Bool, activityEligible: @escaping () -> Bool, allowed: @escaping () -> WizardMonitorDecision, checkpoint: @escaping (WizardOperationEvidence) -> Void) {
-        evidence = seed; self.sessionStart = sessionStart; self.buttonOnly = buttonOnly; self.activityEligible = activityEligible
+    init(seed: WizardOperationEvidence, sessionStart: Double, buttonOnly: Bool, automaticGuidance: Bool, activityEligible: @escaping () -> Bool, allowed: @escaping () -> WizardMonitorDecision, checkpoint: @escaping (WizardOperationEvidence) -> Void) {
+        evidence = seed; self.sessionStart = sessionStart; self.buttonOnly = buttonOnly; self.automaticGuidance = automaticGuidance; self.activityEligible = activityEligible
         self.allowed = allowed; onCheckpoint = checkpoint; super.init()
     }
     func start(background: Bool) {
@@ -757,11 +770,11 @@ private final class WizardOperationMonitor: NSObject, CBCentralManagerDelegate {
         guard !background,evidence.guidedKeys?.active != true, checkBudget() else { return }
         preferFocusedKeyboard.toggle(); refreshKeyboard(); synchronizeInputCoverage(); checkpointIfNeeded(force: true)
     }
-    func markExpectedInput(_ kind: WizardInputKind) {
-        guard !background, checkBudget() else { return }
+    func markExpectedInput(_ kind: WizardInputKind, doublePress: Bool = false) {
+        guard !background, checkBudget(), !automaticGuidance || mediaTestActive else { return }
         drainInputInbox(publish:false)
         var guide=evidence.guidedKeys ?? WizardGuidedKeys()
-        guard guide.start(kind,at:elapsedNow,mediaTest:mediaTestActive) else { return }
+        guard guide.start(kind,at:elapsedNow,mediaTest:mediaTestActive,doublePress:doublePress) else { return }
         evidence.guidedKeys=guide
         publishGuided()
         // Persist the start once; suppress periodic heavy metadata encoding during
@@ -987,12 +1000,7 @@ final class OneButtonWizardEngine: ObservableObject {
     private let liveActivity = CaptureLiveActivityCoordinator()
     private let testMode = ProcessInfo.processInfo.arguments.contains("--ui-testing")
     private lazy var root: URL = {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        if testMode, let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--wizard-test-id=") }),
-           let id = UUID(uuidString: String(arg.dropFirst("--wizard-test-id=".count))) {
-            return base.appendingPathComponent("WizardDiagnosticsUITest-" + id.uuidString, isDirectory: true)
-        }
-        return base.appendingPathComponent(testMode ? "WizardDiagnosticsUITest" : "WizardDiagnostics", isDirectory: true)
+        StudioStorage.applicationSupport.appendingPathComponent("WizardDiagnostics", isDirectory: true)
     }()
     private var currentFile: URL { root.appendingPathComponent("current.json") }
 
@@ -1154,7 +1162,7 @@ final class OneButtonWizardEngine: ObservableObject {
             seed.limitReached = true; draft.operationEvidence = seed; persist(); if !testMode { liveActivity.endAll() }; return
         }
         let id = UUID(), sessionID = draft.id; operationMonitorID = id
-        let monitor = WizardOperationMonitor(seed: seed, sessionStart: draft.startedUptime, buttonOnly: draft.buttonOnly == true, activityEligible: { [weak self] in
+        let monitor = WizardOperationMonitor(seed: seed, sessionStart: draft.startedUptime, buttonOnly: draft.buttonOnly == true, automaticGuidance: draft.automaticGuidance == true, activityEligible: { [weak self] in
             self?.liveActivity.permitsPublicObservationEnhancement(sessionID: sessionID) == true
         }, allowed: { [weak self] in
             guard let self else { return .pause }
@@ -1245,10 +1253,21 @@ final class OneButtonWizardEngine: ObservableObject {
     }
     // mediaTestActive is @Published and synchronized via operationMonitor.onMediaTestChanged.
     func toggleMediaTest() { if step == .switchToNinebot, !testMode, !saveError { operationMonitor?.toggleMediaTest() } }
+    func startAutomaticMedia() { if guideAvailable && !mediaTestActive && !guideActive { operationMonitor?.toggleMediaTest() } }
+    func stopAutomaticMedia() { if guideAvailable && mediaTestActive && !guideActive { operationMonitor?.toggleMediaTest() } }
+    func startAutomaticCue() {
+        guard draft.automaticGuidance == true, guideAvailable, mediaTestActive, !guideActive else { return }
+        let guide = guidedPreview ?? draft.operationEvidence?.guidedKeys ?? WizardGuidedKeys()
+        let index = guide.automaticCompleted
+        guard index < WizardGuidedKeys.automaticPlan.count, guide.groups.count < WizardGuidedKeys.groupLimit else { return }
+        operationMonitor?.renewMediaTest()
+        guard mediaTestActive, guideAvailable else { return }
+        operationMonitor?.markExpectedInput(WizardGuidedKeys.automaticPlan[index], doublePress: index == 5)
+    }
     func renewMediaTest() { if step == .switchToNinebot, !testMode, !saveError { operationMonitor?.renewMediaTest() } }
     func toggleKeyboardRoute() { if step == .switchToNinebot { operationMonitor?.toggleKeyboardRoute() } }
     var guideActive: Bool { guidedPreview?.active == true }
-    var guideAvailable: Bool { draft.captureBuild == "0.9.49-B77" && step == .switchToNinebot && operationMonitor?.isRunning == true && !saveError && !cancelling }
+    var guideAvailable: Bool { draft.captureBuild == "0.9.60-B88" && step == .switchToNinebot && operationMonitor?.isRunning == true && !saveError && !cancelling }
     func markExpectedInput(_ kind: WizardInputKind) { if guideAvailable { operationMonitor?.markExpectedInput(kind) } }
     func finishGuided(confirmed: Bool) { if step == .switchToNinebot { operationMonitor?.finishGuided(confirmed:confirmed) } }
     func cancelActive(resume: Bool = true) {
@@ -1317,10 +1336,10 @@ final class OneButtonWizardEngine: ObservableObject {
         if let stability { notes.stability = stability }
         draft.userNotes = notes; persist()
     }
-    func startStep1(buttonOnly: Bool = false) {
+    func startStep1(buttonOnly: Bool = false, automaticGuide: Bool = false) {
         guard step == .readyBefore, !saveError, !importing, !cancelling, !gattIsBusy else { return }
         if draft.timeline.isEmpty { let selectedProfile = draft.vehicleProfile; pendingBLEStats = nil; lastBLEStatsPublish = 0; draft = WizardDraft(startedUptime: wizardContinuousSeconds()); draft.vehicleProfile = selectedProfile }
-        if draft.timeline.isEmpty { draft.captureBuild = "0.9.49-B77"; draft.buttonOnly=buttonOnly }
+        if draft.timeline.isEmpty { draft.captureBuild = "0.9.60-B88"; draft.buttonOnly=buttonOnly; draft.automaticGuidance=automaticGuide ? true : nil }
         // If an older interrupted session is resumed, preserve its unknown
         // capture provenance and its original observation policy.
         liveStatus = ""; mark(.baselineStart); step = .scanningBefore; pauseInputCapture(.baseline); persist()
@@ -1601,4 +1620,84 @@ final class OneButtonWizardEngine: ObservableObject {
         guard step == .done, !saveError, !importing, Self.validDraft(draft, step: .done) else { return nil }
         return encodeReport(draft)
     }
+}
+
+// Foreground, explicitly authorized ride sampling. No vehicle commands and no
+// coordinates. Actual timing, errors, and missing coverage are exported as-is.
+@MainActor final class B82RideProbe: NSObject, ObservableObject, CLLocationManagerDelegate {
+    @Published private(set) var active = false
+    @Published private(set) var locationCount = 0
+    @Published private(set) var motionCount = 0
+    private(set) var snapshot: B82RideEvidence?
+    private var locationManager: CLLocationManager?
+    private let motionManager = CMMotionManager()
+    private var timeout: Timer?
+    private var token = UUID()
+    func start(sessionID: UUID) {
+        guard !active else { return }
+        token = UUID(); let ticket = token
+        snapshot = B82RideEvidence(id: sessionID, createdEpoch: Date().timeIntervalSince1970, startUptime: ProcessInfo.processInfo.systemUptime)
+        locationCount = 0; motionCount = 0; active = true
+        let manager = CLLocationManager(); locationManager = manager
+        manager.delegate = self; manager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
+        manager.distanceFilter = kCLDistanceFilterNone; manager.activityType = .automotiveNavigation
+        manager.pausesLocationUpdatesAutomatically = false
+        configureLocation(manager)
+        snapshot?.motionAvailable = motionManager.isDeviceMotionAvailable
+        if motionManager.isDeviceMotionAvailable {
+            motionManager.deviceMotionUpdateInterval = 1.0 / 50.0
+            motionManager.startDeviceMotionUpdates(using: .xArbitraryZVertical, to: .main) { [weak self] sample, error in
+                // The requested queue is the main operation queue.
+                MainActor.assumeIsolated {
+                    guard let self, self.active, self.token == ticket else { return }
+                    guard let sample, error == nil else { self.snapshot?.motionErrorCount += 1; return }
+                    let a = sample.userAcceleration, g = sample.gravity, r = sample.rotationRate, q = sample.attitude.quaternion
+                    self.snapshot?.add(.init(sampleUptime: sample.timestamp, receivedUptime: ProcessInfo.processInfo.systemUptime,
+                        receivedEpoch: Date().timeIntervalSince1970, accelerationG: [a.x,a.y,a.z], gravityG: [g.x,g.y,g.z],
+                        rotationRadPerSecond: [r.x,r.y,r.z], attitudeQuaternion: [q.x,q.y,q.z,q.w]))
+                    let count = self.snapshot?.motion.count ?? 0
+                    if count % 25 == 0 && count != self.motionCount { self.motionCount = count }
+                }
+            }
+        }
+        let timer = Timer(timeInterval: 120, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { if let self, self.token == ticket { self.stop(reason: "timeLimit") } }
+        }
+        timeout = timer; RunLoop.main.add(timer, forMode: .common)
+    }
+    private func configureLocation(_ manager: CLLocationManager) {
+        guard active, manager === locationManager else { return }
+        switch manager.authorizationStatus {
+        case .notDetermined: snapshot?.locationAuthorization = "notDetermined"; manager.requestWhenInUseAuthorization()
+        case .authorizedAlways, .authorizedWhenInUse:
+            snapshot?.locationAuthorization = manager.accuracyAuthorization == .fullAccuracy ? "precise" : "reduced"
+            manager.startUpdatingLocation()
+        case .denied, .restricted: snapshot?.locationAuthorization = "deniedOrRestricted"; manager.stopUpdatingLocation()
+        @unknown default: snapshot?.locationAuthorization = "unknown"; manager.stopUpdatingLocation()
+        }
+    }
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) { configureLocation(manager) }
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard active, manager === locationManager else { return }
+        let epoch = Date().timeIntervalSince1970, uptime = ProcessInfo.processInfo.systemUptime
+        for sample in locations {
+            snapshot?.add(.init(sampleEpoch: sample.timestamp.timeIntervalSince1970, receivedEpoch: epoch, receivedUptime: uptime,
+                speedMPS: sample.speed, speedAccuracyMPS: sample.speedAccuracy, horizontalAccuracyM: sample.horizontalAccuracy,
+                courseDegrees: sample.course, courseAccuracyDegrees: sample.courseAccuracy))
+        }
+        locationCount = snapshot?.locations.count ?? 0
+    }
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        if active, manager === locationManager { snapshot?.locationErrorCount += 1 }
+    }
+    func stop(reason: String) {
+        guard active else { return }
+        token = UUID(); timeout?.invalidate(); timeout = nil
+        locationManager?.stopUpdatingLocation(); locationManager?.delegate = nil; locationManager = nil
+        motionManager.stopDeviceMotionUpdates()
+        snapshot?.status = "closed"; snapshot?.stopReason = reason; snapshot?.endEpoch = Date().timeIntervalSince1970
+        snapshot?.endUptime = ProcessInfo.processInfo.systemUptime
+        locationCount = snapshot?.locations.count ?? 0; motionCount = snapshot?.motion.count ?? 0; active = false
+    }
+    deinit { timeout?.invalidate(); locationManager?.stopUpdatingLocation(); motionManager.stopDeviceMotionUpdates() }
 }

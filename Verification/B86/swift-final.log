@@ -1,0 +1,914 @@
+Building for debugging...
+[0/17] Write sources
+[3/17] Compiling CSHA dummy.c
+[4/17] Write swift-version--1BA0962812E73E12.txt
+[5/17] Compiling ArchiveReader ArchiveReader.c
+[7/19] Compiling CryptoKit SHA.swift
+/tmp/trace-b81-probe.QcDqDvbZ/CryptoKit/SHA.swift:5:45: warning: 'SHA256_Init' is deprecated [#DeprecatedDeclaration]
+ 3 | public struct SHA256 {
+ 4 |     private var ctx: SHA256_CTX
+ 5 |     public init() { ctx = SHA256_CTX(); _ = SHA256_Init(&ctx) }
+   |                                             `- warning: 'SHA256_Init' is deprecated [#DeprecatedDeclaration]
+ 6 |     public mutating func update(data: Data) {
+ 7 |         data.withUnsafeBytes { p in _ = SHA256_Update(&ctx, p.baseAddress, p.count) }
+
+/tmp/trace-b81-probe.QcDqDvbZ/CryptoKit/SHA.swift:7:41: warning: 'SHA256_Update' is deprecated [#DeprecatedDeclaration]
+ 5 |     public init() { ctx = SHA256_CTX(); _ = SHA256_Init(&ctx) }
+ 6 |     public mutating func update(data: Data) {
+ 7 |         data.withUnsafeBytes { p in _ = SHA256_Update(&ctx, p.baseAddress, p.count) }
+   |                                         `- warning: 'SHA256_Update' is deprecated [#DeprecatedDeclaration]
+ 8 |     }
+ 9 |     public func finalize() -> [UInt8] {
+
+/tmp/trace-b81-probe.QcDqDvbZ/CryptoKit/SHA.swift:11:13: warning: 'SHA256_Final' is deprecated [#DeprecatedDeclaration]
+ 9 |     public func finalize() -> [UInt8] {
+10 |         var copy = ctx; var output = [UInt8](repeating: 0, count: 32)
+11 |         _ = SHA256_Final(&output, &copy); return output
+   |             `- warning: 'SHA256_Final' is deprecated [#DeprecatedDeclaration]
+12 |     }
+13 |     public static func hash(data: Data) -> [UInt8] { var h = Self(); h.update(data: data); return h.finalize() }
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[8/19] Emitting module CryptoKit
+[9/20] Wrapping AST for CryptoKit for debugging
+[11/34] Emitting module TraceCore
+[12/38] Compiling TraceCore RadioSurveyEvidence.swift
+[13/38] Compiling TraceCore ReturnLabEvidence.swift
+[14/38] Compiling TraceCore ReturnLabInputEvidence.swift
+[15/38] Compiling TraceCore SpeedBenchmarkEvidence.swift
+[16/38] Compiling TraceCore LocalCaptureStore.swift
+[17/38] Compiling TraceCore MediaDiagnostics.swift
+[18/38] Compiling TraceCore PacketLogger.swift
+[19/38] Compiling TraceCore ProjectionSurveyEvidence.swift
+[20/38] Compiling TraceCore ArchiveImport.swift
+[21/38] Compiling TraceCore CaptureSession.swift
+[22/38] Compiling TraceCore EvidenceBundle.swift
+[23/38] Compiling TraceCore EvidenceCatalog.swift
+[24/38] Compiling TraceCore GuidedKeys.swift
+[25/38] Compiling TraceCore StudioArchiveExtract.swift
+[26/38] Compiling TraceCore TraceCore.swift
+[27/38] Compiling TraceCore WizardEvidence.swift
+[28/38] Compiling TraceCore WizardMetadataBudget.swift
+[29/39] Wrapping AST for TraceCore for debugging
+[31/65] Compiling TraceCoreTests GuidedB53Tests.swift
+[32/65] Compiling TraceCoreTests InputB49Tests.swift
+[33/65] Compiling TraceCoreTests IntegrationB49Tests.swift
+[34/65] Compiling TraceCoreTests LifecycleB49Tests.swift
+[35/65] Compiling TraceCoreTests LocalCaptureStoreTests.swift
+[36/65] Compiling TraceCoreTests MediaB50Tests.swift
+[37/65] Compiling TraceCoreTests MediaB51Tests.swift
+[38/65] Compiling TraceCoreTests MediaB67Tests.swift
+[39/65] Emitting module TraceCoreTests
+[40/65] Compiling TraceCoreTests MetadataBudgetB49Tests.swift
+[41/65] Compiling TraceCoreTests ParserB49Tests.swift
+[42/65] Compiling TraceCoreTests ProjectionSurveyB72Tests.swift
+[43/65] Compiling TraceCoreTests RadioSurveyB72Tests.swift
+[44/65] Compiling TraceCoreTests ResponsivenessB52Tests.swift
+[45/65] Compiling TraceCoreTests ReturnLabB67Tests.swift
+[46/65] Compiling TraceCoreTests ReturnLabB69GuideTests.swift
+[47/65] Compiling TraceCoreTests ReturnLabInputB67Tests.swift
+[48/73] Compiling TraceCoreTests ArchiveImportTests.swift
+[49/73] Compiling TraceCoreTests B81ArchiveProbe.swift
+[50/73] Compiling TraceCoreTests B82AutomaticTests.swift
+[51/73] Compiling TraceCoreTests B83SpeedArchiveProbe.swift
+[52/73] Compiling TraceCoreTests B84MaxArchiveProbe.swift
+[53/73] Compiling TraceCoreTests B85JourneyArchiveProbe.swift
+[54/73] Compiling TraceCoreTests BudgetProbeB49Tests.swift
+[55/73] Compiling TraceCoreTests CaptureSessionTests.swift
+[56/73] Compiling TraceCoreTests EvidenceCatalogB72Tests.swift
+[57/73] Compiling TraceCoreTests SDKB49Tests.swift
+[58/73] Compiling TraceCoreTests SpeedBenchmarkB83Tests.swift
+[59/73] Compiling TraceCoreTests SpeedBenchmarkB84Tests.swift
+[60/73] Compiling TraceCoreTests SpeedBenchmarkB85Tests.swift
+[61/73] Compiling TraceCoreTests SpeedBenchmarkB86Tests.swift
+[62/73] Compiling TraceCoreTests TraceCoreTests.swift
+[63/73] Compiling TraceCoreTests UploadTransactionTests.swift
+[64/73] Compiling TraceCoreTests WizardEvidenceTests.swift
+[65/74] /tmp/trace-b81-probe.QcDqDvbZ/.build/x86_64-unknown-linux-gnu/debug/TraceLinuxEvidenceProbePackageDiscoveredTests.derived/all-discovered-tests.swift
+[66/74] Write sources
+[67/74] Wrapping AST for TraceCoreTests for debugging
+[69/77] Compiling TraceLinuxEvidenceProbePackageDiscoveredTests all-discovered-tests.swift
+[70/77] Emitting module TraceLinuxEvidenceProbePackageDiscoveredTests
+[71/77] Compiling TraceLinuxEvidenceProbePackageDiscoveredTests TraceCoreTests.swift
+[72/78] /tmp/trace-b81-probe.QcDqDvbZ/.build/x86_64-unknown-linux-gnu/debug/TraceLinuxEvidenceProbePackageTests.derived/runner.swift
+[73/78] Write sources
+[74/78] Wrapping AST for TraceLinuxEvidenceProbePackageDiscoveredTests for debugging
+[76/80] Compiling TraceLinuxEvidenceProbePackageTests runner.swift
+[77/80] Emitting module TraceLinuxEvidenceProbePackageTests
+[78/81] Wrapping AST for TraceLinuxEvidenceProbePackageTests for debugging
+[79/81] Write Objects.LinkFileList
+[80/81] Linking TraceLinuxEvidenceProbePackageTests.xctest
+Build complete! (32.24s)
+Test Suite 'All tests' started at 2026-11-30 18:59:02.755
+Test Suite 'debug.xctest' started at 2026-11-30 18:59:02.757
+Test Suite 'ArchiveImportTests' started at 2026-11-30 18:59:02.757
+Test Case 'ArchiveImportTests.testArchiveMetadataMemberLimitUnchanged' started at 2026-11-30 18:59:02.757
+Test Case 'ArchiveImportTests.testArchiveMetadataMemberLimitUnchanged' passed (0.004 seconds)
+Test Case 'ArchiveImportTests.testB33ArchiveLimitAndMismatchedReceipt' started at 2026-11-30 18:59:02.761
+Test Case 'ArchiveImportTests.testB33ArchiveLimitAndMismatchedReceipt' passed (0.105 seconds)
+Test Case 'ArchiveImportTests.testB33ContainerTarScopeAndDamage' started at 2026-11-30 18:59:02.867
+Test Case 'ArchiveImportTests.testB33ContainerTarScopeAndDamage' passed (0.002 seconds)
+Test Case 'ArchiveImportTests.testB33GzipContainerCRC' started at 2026-11-30 18:59:02.868
+Test Case 'ArchiveImportTests.testB33GzipContainerCRC' passed (0.057 seconds)
+Test Case 'ArchiveImportTests.testB33ZIPStoredDeflateCRCAndTruncation' started at 2026-11-30 18:59:02.925
+Test Case 'ArchiveImportTests.testB33ZIPStoredDeflateCRCAndTruncation' passed (0.002 seconds)
+Test Case 'ArchiveImportTests.testGzipTar' started at 2026-11-30 18:59:02.927
+Test Case 'ArchiveImportTests.testGzipTar' passed (0.055 seconds)
+Test Case 'ArchiveImportTests.testStreamRejectsTruncatedRecordAndPreservesSeparateMembers' started at 2026-11-30 18:59:02.982
+Test Case 'ArchiveImportTests.testStreamRejectsTruncatedRecordAndPreservesSeparateMembers' passed (0.002 seconds)
+Test Case 'ArchiveImportTests.testStreamingChunksPreserveExistingMetadataCapAndOmissions' started at 2026-11-30 18:59:02.984
+Test Case 'ArchiveImportTests.testStreamingChunksPreserveExistingMetadataCapAndOmissions' passed (0.024 seconds)
+Test Case 'ArchiveImportTests.testTarNeverExtractsOtherMembers' started at 2026-11-30 18:59:03.008
+Test Case 'ArchiveImportTests.testTarNeverExtractsOtherMembers' passed (0.329 seconds)
+Test Case 'ArchiveImportTests.testWizardHIDArchiveSeparateValidAndUnreadableMembers' started at 2026-11-30 18:59:03.338
+Test Case 'ArchiveImportTests.testWizardHIDArchiveSeparateValidAndUnreadableMembers' passed (0.004 seconds)
+Test Suite 'ArchiveImportTests' passed at 2026-11-30 18:59:03.342
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.584 (0.584) seconds
+Test Suite 'B25EvidenceQualityTests' started at 2026-11-30 18:59:03.342
+Test Case 'B25EvidenceQualityTests.testCheckpointRejectsImpossibleCompletionAndPrematureAttachment' started at 2026-11-30 18:59:03.342
+Test Case 'B25EvidenceQualityTests.testCheckpointRejectsImpossibleCompletionAndPrematureAttachment' passed (0.0 seconds)
+Test Case 'B25EvidenceQualityTests.testImpossibleCountsAreRejectedAcrossCheckpointAndQuality' started at 2026-11-30 18:59:03.342
+Test Case 'B25EvidenceQualityTests.testImpossibleCountsAreRejectedAcrossCheckpointAndQuality' passed (0.0 seconds)
+Test Case 'B25EvidenceQualityTests.testQualityDistinguishesAllObservationBoundaries' started at 2026-11-30 18:59:03.342
+Test Case 'B25EvidenceQualityTests.testQualityDistinguishesAllObservationBoundaries' passed (0.0 seconds)
+Test Case 'B25EvidenceQualityTests.testReportQualityFieldsRemainMetadataOnly' started at 2026-11-30 18:59:03.342
+Test Case 'B25EvidenceQualityTests.testReportQualityFieldsRemainMetadataOnly' passed (0.001 seconds)
+Test Suite 'B25EvidenceQualityTests' passed at 2026-11-30 18:59:03.343
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Suite 'B26UnifiedWorkflowTests' started at 2026-11-30 18:59:03.343
+Test Case 'B26UnifiedWorkflowTests.testBoundedCandidatesRemainSubsetAfterCapacity' started at 2026-11-30 18:59:03.343
+Test Case 'B26UnifiedWorkflowTests.testBoundedCandidatesRemainSubsetAfterCapacity' passed (0.001 seconds)
+Test Case 'B26UnifiedWorkflowTests.testInvalidSignalEvidenceRejected' started at 2026-11-30 18:59:03.344
+Test Case 'B26UnifiedWorkflowTests.testInvalidSignalEvidenceRejected' passed (0.0 seconds)
+Test Case 'B26UnifiedWorkflowTests.testLogCheckCountsAndUnknownArchive' started at 2026-11-30 18:59:03.344
+Test Case 'B26UnifiedWorkflowTests.testLogCheckCountsAndUnknownArchive' passed (0.0 seconds)
+Test Case 'B26UnifiedWorkflowTests.testMultiImportCapacityAndPartialFailure' started at 2026-11-30 18:59:03.345
+Test Case 'B26UnifiedWorkflowTests.testMultiImportCapacityAndPartialFailure' passed (0.0 seconds)
+Test Case 'B26UnifiedWorkflowTests.testNetworkChangeAndCheckpoint' started at 2026-11-30 18:59:03.345
+Test Case 'B26UnifiedWorkflowTests.testNetworkChangeAndCheckpoint' passed (0.0 seconds)
+Test Case 'B26UnifiedWorkflowTests.testOldWindowJSONStillDecodes' started at 2026-11-30 18:59:03.345
+Test Case 'B26UnifiedWorkflowTests.testOldWindowJSONStillDecodes' passed (0.0 seconds)
+Test Case 'B26UnifiedWorkflowTests.testRSSIBoundsAndNoIdentityInExport' started at 2026-11-30 18:59:03.345
+Test Case 'B26UnifiedWorkflowTests.testRSSIBoundsAndNoIdentityInExport' passed (0.0 seconds)
+Test Case 'B26UnifiedWorkflowTests.testUserNotesAreSeparateFromProtocolAndLegacy' started at 2026-11-30 18:59:03.346
+Test Case 'B26UnifiedWorkflowTests.testUserNotesAreSeparateFromProtocolAndLegacy' passed (0.0 seconds)
+Test Suite 'B26UnifiedWorkflowTests' passed at 2026-11-30 18:59:03.346
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.003 (0.003) seconds
+Test Suite 'B29MonitorRepairTests' started at 2026-11-30 18:59:03.346
+Test Case 'B29MonitorRepairTests.testInputCountAndOmittedDetailMustAgree' started at 2026-11-30 18:59:03.346
+Test Case 'B29MonitorRepairTests.testInputCountAndOmittedDetailMustAgree' passed (0.0 seconds)
+Test Case 'B29MonitorRepairTests.testSimulationCannotReportActualScanStarts' started at 2026-11-30 18:59:03.347
+Test Case 'B29MonitorRepairTests.testSimulationCannotReportActualScanStarts' passed (0.101 seconds)
+Test Case 'B29MonitorRepairTests.testStoragePauseIsNotExpirationAndCanResume' started at 2026-11-30 18:59:03.448
+Test Case 'B29MonitorRepairTests.testStoragePauseIsNotExpirationAndCanResume' passed (0.0 seconds)
+Test Suite 'B29MonitorRepairTests' passed at 2026-11-30 18:59:03.448
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.102 (0.102) seconds
+Test Suite 'B30PrimaryActionTests' started at 2026-11-30 18:59:03.448
+Test Case 'B30PrimaryActionTests.testAllFivePhasesHaveOneAction' started at 2026-11-30 18:59:03.448
+Test Case 'B30PrimaryActionTests.testAllFivePhasesHaveOneAction' passed (0.0 seconds)
+Test Case 'B30PrimaryActionTests.testBusyAndRecoveryPriorityAcrossEveryPhase' started at 2026-11-30 18:59:03.448
+Test Case 'B30PrimaryActionTests.testBusyAndRecoveryPriorityAcrossEveryPhase' passed (0.0 seconds)
+Test Case 'B30PrimaryActionTests.testEachActionHasStableIdentifierAndNonemptyTitle' started at 2026-11-30 18:59:03.448
+Test Case 'B30PrimaryActionTests.testEachActionHasStableIdentifierAndNonemptyTitle' passed (0.0 seconds)
+Test Case 'B30PrimaryActionTests.testRestoredInterruptedPhasesReturnToSafeAction' started at 2026-11-30 18:59:03.449
+Test Case 'B30PrimaryActionTests.testRestoredInterruptedPhasesReturnToSafeAction' passed (0.0 seconds)
+Test Suite 'B30PrimaryActionTests' passed at 2026-11-30 18:59:03.449
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'B31PresentationGateTests' started at 2026-11-30 18:59:03.449
+Test Case 'B31PresentationGateTests.testCancellationOrFailureUnlocksEveryStage' started at 2026-11-30 18:59:03.449
+Test Case 'B31PresentationGateTests.testCancellationOrFailureUnlocksEveryStage' passed (0.1 seconds)
+Test Case 'B31PresentationGateTests.testImportVerificationAndConsentChain' started at 2026-11-30 18:59:03.549
+Test Case 'B31PresentationGateTests.testImportVerificationAndConsentChain' passed (0.0 seconds)
+Test Case 'B31PresentationGateTests.testOneSheetUntilDismissalAndHandoff' started at 2026-11-30 18:59:03.550
+Test Case 'B31PresentationGateTests.testOneSheetUntilDismissalAndHandoff' passed (0.0 seconds)
+Test Case 'B31PresentationGateTests.testStaleTicketAndRepeatedDismissCannotAffectLaterSheet' started at 2026-11-30 18:59:03.550
+Test Case 'B31PresentationGateTests.testStaleTicketAndRepeatedDismissCannotAffectLaterSheet' passed (0.0 seconds)
+Test Suite 'B31PresentationGateTests' passed at 2026-11-30 18:59:03.550
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.101 (0.101) seconds
+Test Suite 'B32LifecycleTests' started at 2026-11-30 18:59:03.550
+Test Case 'B32LifecycleTests.testPersonalBuildDoesNotClaimWiFiIdentityCapability' started at 2026-11-30 18:59:03.550
+Test Case 'B32LifecycleTests.testPersonalBuildDoesNotClaimWiFiIdentityCapability' passed (0.0 seconds)
+Test Case 'B32LifecycleTests.testRetiredPresentationCannotContinue' started at 2026-11-30 18:59:03.550
+Test Case 'B32LifecycleTests.testRetiredPresentationCannotContinue' passed (0.0 seconds)
+Test Suite 'B32LifecycleTests' passed at 2026-11-30 18:59:03.550
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.0 (0.0) seconds
+Test Suite 'B33LocalEvidenceTests' started at 2026-11-30 18:59:03.550
+Test Case 'B33LocalEvidenceTests.testArchiveEvidenceDoesNotClaimRecords' started at 2026-11-30 18:59:03.550
+Test Case 'B33LocalEvidenceTests.testArchiveEvidenceDoesNotClaimRecords' passed (0.0 seconds)
+Test Case 'B33LocalEvidenceTests.testDiskBudgetBoundaries' started at 2026-11-30 18:59:03.550
+Test Case 'B33LocalEvidenceTests.testDiskBudgetBoundaries' passed (0.0 seconds)
+Test Case 'B33LocalEvidenceTests.testExplicitCleanupProtectsActiveAndUnrecognizedFiles' started at 2026-11-30 18:59:03.550
+Test Case 'B33LocalEvidenceTests.testExplicitCleanupProtectsActiveAndUnrecognizedFiles' passed (0.008 seconds)
+Test Case 'B33LocalEvidenceTests.testManifestRequiresReportAndUniqueGeneratedNames' started at 2026-11-30 18:59:03.558
+Test Case 'B33LocalEvidenceTests.testManifestRequiresReportAndUniqueGeneratedNames' passed (0.0 seconds)
+Test Case 'B33LocalEvidenceTests.testPointerRecoveryPreservesOriginalsAndOtherRecords' started at 2026-11-30 18:59:03.559
+Test Case 'B33LocalEvidenceTests.testPointerRecoveryPreservesOriginalsAndOtherRecords' passed (0.002 seconds)
+Test Suite 'B33LocalEvidenceTests' passed at 2026-11-30 18:59:03.561
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.011 (0.011) seconds
+Test Suite 'B34ReliabilityTests' started at 2026-11-30 18:59:03.561
+Test Case 'B34ReliabilityTests.testCheckpointDoesNotRewriteIdenticalSnapshots' started at 2026-11-30 18:59:03.561
+Test Case 'B34ReliabilityTests.testCheckpointDoesNotRewriteIdenticalSnapshots' passed (0.001 seconds)
+Test Case 'B34ReliabilityTests.testNetworkHealthMatchesCallbacksAndLegacyPathCounts' started at 2026-11-30 18:59:03.561
+Test Case 'B34ReliabilityTests.testNetworkHealthMatchesCallbacksAndLegacyPathCounts' passed (0.001 seconds)
+Test Case 'B34ReliabilityTests.testNetworkHealthRejectsImpossibleLastStateAndOverflow' started at 2026-11-30 18:59:03.562
+Test Case 'B34ReliabilityTests.testNetworkHealthRejectsImpossibleLastStateAndOverflow' passed (0.0 seconds)
+Test Case 'B34ReliabilityTests.testReceiptAndInspectionMustReferToSameByteCount' started at 2026-11-30 18:59:03.562
+Test Case 'B34ReliabilityTests.testReceiptAndInspectionMustReferToSameByteCount' passed (0.0 seconds)
+Test Case 'B34ReliabilityTests.testRecoveryPreservesMatchingArchiveAndRejectsForeignPaths' started at 2026-11-30 18:59:03.563
+Test Case 'B34ReliabilityTests.testRecoveryPreservesMatchingArchiveAndRejectsForeignPaths' passed (0.002 seconds)
+Test Case 'B34ReliabilityTests.testScanConfirmationHandlesAsynchronousStartAndModeChange' started at 2026-11-30 18:59:03.565
+Test Case 'B34ReliabilityTests.testScanConfirmationHandlesAsynchronousStartAndModeChange' passed (0.0 seconds)
+Test Suite 'B34ReliabilityTests' passed at 2026-11-30 18:59:03.565
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.004 (0.004) seconds
+Test Suite 'B36LiveWindowTests' started at 2026-11-30 18:59:03.565
+Test Case 'B36LiveWindowTests.testExistingWindowCannotExtendOrSurviveDeadline' started at 2026-11-30 18:59:03.565
+Test Case 'B36LiveWindowTests.testExistingWindowCannotExtendOrSurviveDeadline' passed (0.0 seconds)
+Test Case 'B36LiveWindowTests.testWindowRejectsInvalidAndExpiredElapsed' started at 2026-11-30 18:59:03.565
+Test Case 'B36LiveWindowTests.testWindowRejectsInvalidAndExpiredElapsed' passed (0.0 seconds)
+Test Case 'B36LiveWindowTests.testWindowUsesOriginalSessionTiming' started at 2026-11-30 18:59:03.565
+Test Case 'B36LiveWindowTests.testWindowUsesOriginalSessionTiming' passed (0.0 seconds)
+Test Suite 'B36LiveWindowTests' passed at 2026-11-30 18:59:03.565
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.0 (0.0) seconds
+Test Suite 'B37ActivityObservationTests' started at 2026-11-30 18:59:03.565
+Test Case 'B37ActivityObservationTests.testEnhancedCountsAreSubsetNotSeparateCapture' started at 2026-11-30 18:59:03.565
+Test Case 'B37ActivityObservationTests.testEnhancedCountsAreSubsetNotSeparateCapture' passed (0.0 seconds)
+Test Case 'B37ActivityObservationTests.testForegroundCannotBeMarkedAsEnhancedBackground' started at 2026-11-30 18:59:03.565
+Test Case 'B37ActivityObservationTests.testForegroundCannotBeMarkedAsEnhancedBackground' passed (0.0 seconds)
+Test Case 'B37ActivityObservationTests.testImpossibleEnhancedDataRejected' started at 2026-11-30 18:59:03.566
+Test Case 'B37ActivityObservationTests.testImpossibleEnhancedDataRejected' passed (0.0 seconds)
+Test Case 'B37ActivityObservationTests.testOldReportDoesNotInventActivityEvidence' started at 2026-11-30 18:59:03.566
+Test Case 'B37ActivityObservationTests.testOldReportDoesNotInventActivityEvidence' passed (0.0 seconds)
+Test Case 'B37ActivityObservationTests.testPolicyRequiresSupportedOSAndEligibleActivity' started at 2026-11-30 18:59:03.566
+Test Case 'B37ActivityObservationTests.testPolicyRequiresSupportedOSAndEligibleActivity' passed (0.0 seconds)
+Test Suite 'B37ActivityObservationTests' passed at 2026-11-30 18:59:03.566
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'B38LiveDisplayTests' started at 2026-11-30 18:59:03.566
+Test Case 'B38LiveDisplayTests.testDeadlineRemainingRejectsInvalidAndExpiredWindows' started at 2026-11-30 18:59:03.566
+Test Case 'B38LiveDisplayTests.testDeadlineRemainingRejectsInvalidAndExpiredWindows' passed (0.0 seconds)
+Test Case 'B38LiveDisplayTests.testNonActiveStatusesDoNotClaimContinuousObservation' started at 2026-11-30 18:59:03.566
+Test Case 'B38LiveDisplayTests.testNonActiveStatusesDoNotClaimContinuousObservation' passed (0.0 seconds)
+Test Case 'B38LiveDisplayTests.testSupportedAndLegacyDisplayStatusDoesNotClaimDelivery' started at 2026-11-30 18:59:03.566
+Test Case 'B38LiveDisplayTests.testSupportedAndLegacyDisplayStatusDoesNotClaimDelivery' passed (0.0 seconds)
+Test Suite 'B38LiveDisplayTests' passed at 2026-11-30 18:59:03.566
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.0 (0.0) seconds
+Test Suite 'B39JourneyTests' started at 2026-11-30 18:59:03.566
+Test Case 'B39JourneyTests.testJourney1NormalOperationAndReport' started at 2026-11-30 18:59:03.566
+Test Case 'B39JourneyTests.testJourney1NormalOperationAndReport' passed (0.012 seconds)
+Test Case 'B39JourneyTests.testJourney2InterruptionZeroCallbacksAndInvalidLog' started at 2026-11-30 18:59:03.578
+Test Case 'B39JourneyTests.testJourney2InterruptionZeroCallbacksAndInvalidLog' passed (0.013 seconds)
+Test Case 'B39JourneyTests.testJourney3CorruptPointerRestoreHistoryAndNewSession' started at 2026-11-30 18:59:03.591
+Test Case 'B39JourneyTests.testJourney3CorruptPointerRestoreHistoryAndNewSession' passed (0.117 seconds)
+Test Suite 'B39JourneyTests' passed at 2026-11-30 18:59:03.708
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.142 (0.142) seconds
+Test Suite 'B40ActivityJourneyTests' started at 2026-11-30 18:59:03.709
+Test Case 'B40ActivityJourneyTests.testActivityWindowBoundaryAndScanConfirmationReset' started at 2026-11-30 18:59:03.709
+Test Case 'B40ActivityJourneyTests.testActivityWindowBoundaryAndScanConfirmationReset' passed (0.0 seconds)
+Test Case 'B40ActivityJourneyTests.testJourney1NormalActivityThenExportAndHistory' started at 2026-11-30 18:59:03.709
+Test Case 'B40ActivityJourneyTests.testJourney1NormalActivityThenExportAndHistory' passed (0.007 seconds)
+Test Case 'B40ActivityJourneyTests.testJourney2ActivityLostDowngradeZeroDataAndFinish' started at 2026-11-30 18:59:03.716
+Test Case 'B40ActivityJourneyTests.testJourney2ActivityLostDowngradeZeroDataAndFinish' passed (0.007 seconds)
+Test Case 'B40ActivityJourneyTests.testJourney3InterruptedRestoreLegacyFallbackAndNewSession' started at 2026-11-30 18:59:03.723
+Test Case 'B40ActivityJourneyTests.testJourney3InterruptedRestoreLegacyFallbackAndNewSession' passed (0.015 seconds)
+Test Case 'B40ActivityJourneyTests.testSimulationAndUnconfirmedEnhancedCallbackNeverBecomeEvidence' started at 2026-11-30 18:59:03.738
+Test Case 'B40ActivityJourneyTests.testSimulationAndUnconfirmedEnhancedCallbackNeverBecomeEvidence' passed (0.0 seconds)
+Test Suite 'B40ActivityJourneyTests' passed at 2026-11-30 18:59:03.739
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.03 (0.03) seconds
+Test Suite 'B41UserJourneyTests' started at 2026-11-30 18:59:03.739
+Test Case 'B41UserJourneyTests.testFinalUserWalkthrough' started at 2026-11-30 18:59:03.739
+Test Case 'B41UserJourneyTests.testFinalUserWalkthrough' passed (0.008 seconds)
+Test Case 'B41UserJourneyTests.testJourney1NormalFinishCancelExportReopen' started at 2026-11-30 18:59:03.746
+Test Case 'B41UserJourneyTests.testJourney1NormalFinishCancelExportReopen' passed (0.008 seconds)
+Test Case 'B41UserJourneyTests.testJourney2SimulationCannotMixWithLiveAndRecover' started at 2026-11-30 18:59:03.754
+Test Case 'B41UserJourneyTests.testJourney2SimulationCannotMixWithLiveAndRecover' passed (0.01 seconds)
+Test Case 'B41UserJourneyTests.testJourney3ZeroCallbacksRecoveryAndNewRecord' started at 2026-11-30 18:59:03.764
+Test Case 'B41UserJourneyTests.testJourney3ZeroCallbacksRecoveryAndNewRecord' passed (0.02 seconds)
+Test Suite 'B41UserJourneyTests' passed at 2026-11-30 18:59:03.784
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.045 (0.045) seconds
+Test Suite 'B42UserJourneyTests' started at 2026-11-30 18:59:03.784
+Test Case 'B42UserJourneyTests.testFinalB42Walkthrough' started at 2026-11-30 18:59:03.784
+Test Case 'B42UserJourneyTests.testFinalB42Walkthrough' passed (0.017 seconds)
+Test Case 'B42UserJourneyTests.testJourney1ActivityPolicyLossAndNormalReport' started at 2026-11-30 18:59:03.801
+Test Case 'B42UserJourneyTests.testJourney1ActivityPolicyLossAndNormalReport' passed (0.009 seconds)
+Test Case 'B42UserJourneyTests.testJourney2ClockMismatchRejectsCheckpointThenRetainsInvalidClock' started at 2026-11-30 18:59:03.810
+Test Case 'B42UserJourneyTests.testJourney2ClockMismatchRejectsCheckpointThenRetainsInvalidClock' passed (0.011 seconds)
+Test Case 'B42UserJourneyTests.testJourney3PrematureAndSimulatedEvidenceRejectedThenRecover' started at 2026-11-30 18:59:03.822
+Test Case 'B42UserJourneyTests.testJourney3PrematureAndSimulatedEvidenceRejectedThenRecover' passed (0.012 seconds)
+Test Suite 'B42UserJourneyTests' passed at 2026-11-30 18:59:03.833
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.049 (0.049) seconds
+Test Suite 'B81ArchiveProbe' started at 2026-11-30 18:59:03.833
+Test Case 'B81ArchiveProbe.testSHAKnownVector' started at 2026-11-30 18:59:03.833
+Test Case 'B81ArchiveProbe.testSHAKnownVector' passed (0.001 seconds)
+Test Case 'B81ArchiveProbe.testVerifiedArchiveRoundTripAndMutation' started at 2026-11-30 18:59:03.834
+Test Case 'B81ArchiveProbe.testVerifiedArchiveRoundTripAndMutation' passed (0.025 seconds)
+Test Suite 'B81ArchiveProbe' passed at 2026-11-30 18:59:03.859
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.025 (0.025) seconds
+Test Suite 'B82AutomaticTests' started at 2026-11-30 18:59:03.859
+Test Case 'B82AutomaticTests.testMediaInterruptionDoesNotAdvance' started at 2026-11-30 18:59:03.859
+Test Case 'B82AutomaticTests.testMediaInterruptionDoesNotAdvance' passed (0.001 seconds)
+Test Case 'B82AutomaticTests.testRideEvidenceExactRoundAndNoFabricatedVehicleSpeed' started at 2026-11-30 18:59:03.859
+Test Case 'B82AutomaticTests.testRideEvidenceExactRoundAndNoFabricatedVehicleSpeed' passed (0.013 seconds)
+Test Case 'B82AutomaticTests.testSevenAutomaticGroupsKeepHumanConfirmationDistinct' started at 2026-11-30 18:59:03.873
+Test Case 'B82AutomaticTests.testSevenAutomaticGroupsKeepHumanConfirmationDistinct' passed (0.002 seconds)
+Test Suite 'B82AutomaticTests' passed at 2026-11-30 18:59:03.875
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.016 (0.016) seconds
+Test Suite 'B83SpeedArchiveProbe' started at 2026-11-30 18:59:03.875
+Test Case 'B83SpeedArchiveProbe.testFullSizeRunArchive' started at 2026-11-30 18:59:03.875
+Test Case 'B83SpeedArchiveProbe.testFullSizeRunArchive' passed (3.49 seconds)
+Test Suite 'B83SpeedArchiveProbe' passed at 2026-11-30 18:59:07.365
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.49 (3.49) seconds
+Test Suite 'B84MaxArchiveProbe' started at 2026-11-30 18:59:07.365
+Test Case 'B84MaxArchiveProbe.testFullCapacityArchiveAndRepeatExport' started at 2026-11-30 18:59:07.365
+B86 full capacity JSON bytes: 8652371
+Test Case 'B84MaxArchiveProbe.testFullCapacityArchiveAndRepeatExport' passed (17.676 seconds)
+Test Suite 'B84MaxArchiveProbe' passed at 2026-11-30 18:59:25.041
+	 Executed 1 test, with 0 failures (0 unexpected) in 17.676 (17.676) seconds
+Test Suite 'B85JourneyArchiveProbe' started at 2026-11-30 18:59:25.041
+Test Case 'B85JourneyArchiveProbe.testCompleteAndPartialSpeedArchivesRoundTrip' started at 2026-11-30 18:59:25.041
+Test Case 'B85JourneyArchiveProbe.testCompleteAndPartialSpeedArchivesRoundTrip' passed (5.046 seconds)
+Test Case 'B85JourneyArchiveProbe.testInvalidMetadataOriginalStillExportable' started at 2026-11-30 18:59:30.086
+Test Case 'B85JourneyArchiveProbe.testInvalidMetadataOriginalStillExportable' passed (0.007 seconds)
+Test Suite 'B85JourneyArchiveProbe' passed at 2026-11-30 18:59:30.094
+	 Executed 2 tests, with 0 failures (0 unexpected) in 5.053 (5.053) seconds
+Test Suite 'BLEWindowEvidenceTests' started at 2026-11-30 18:59:30.094
+Test Case 'BLEWindowEvidenceTests.testBoundsNeverInventMoreDistinctDevices' started at 2026-11-30 18:59:30.094
+Test Case 'BLEWindowEvidenceTests.testBoundsNeverInventMoreDistinctDevices' passed (0.0 seconds)
+Test Case 'BLEWindowEvidenceTests.testLegacyObservationDecodesWithoutNewField' started at 2026-11-30 18:59:30.094
+Test Case 'BLEWindowEvidenceTests.testLegacyObservationDecodesWithoutNewField' passed (0.0 seconds)
+Test Case 'BLEWindowEvidenceTests.testLogStructureStatesDoNotClaimCoverage' started at 2026-11-30 18:59:30.094
+Test Case 'BLEWindowEvidenceTests.testLogStructureStatesDoNotClaimCoverage' passed (0.0 seconds)
+Test Case 'BLEWindowEvidenceTests.testRepeatedCallbacksAndDistinctCountsAreDifferent' started at 2026-11-30 18:59:30.094
+Test Case 'BLEWindowEvidenceTests.testRepeatedCallbacksAndDistinctCountsAreDifferent' passed (0.0 seconds)
+Test Case 'BLEWindowEvidenceTests.testReportDoesNotExposeAdvertiserIdentifiers' started at 2026-11-30 18:59:30.094
+Test Case 'BLEWindowEvidenceTests.testReportDoesNotExposeAdvertiserIdentifiers' passed (0.0 seconds)
+Test Case 'BLEWindowEvidenceTests.testZeroObservationsAndRadioUnavailableAreNotSameState' started at 2026-11-30 18:59:30.095
+Test Case 'BLEWindowEvidenceTests.testZeroObservationsAndRadioUnavailableAreNotSameState' passed (0.0 seconds)
+Test Suite 'BLEWindowEvidenceTests' passed at 2026-11-30 18:59:30.095
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'BudgetProbeB49Tests' started at 2026-11-30 18:59:30.095
+Test Case 'BudgetProbeB49Tests.testOneDenseArchiveRequiresWholeRecordBudget' started at 2026-11-30 18:59:30.095
+B49_BUDGET_PROBE compact_draft=1115577 pretty_report=2835811
+Test Case 'BudgetProbeB49Tests.testOneDenseArchiveRequiresWholeRecordBudget' passed (0.082 seconds)
+Test Suite 'BudgetProbeB49Tests' passed at 2026-11-30 18:59:30.177
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.082 (0.082) seconds
+Test Suite 'CaptureSessionTests' started at 2026-11-30 18:59:30.177
+Test Case 'CaptureSessionTests.testAlreadyConnectedCannotBecomeAuthenticationSuccess' started at 2026-11-30 18:59:30.177
+Test Case 'CaptureSessionTests.testAlreadyConnectedCannotBecomeAuthenticationSuccess' passed (0.0 seconds)
+Test Case 'CaptureSessionTests.testAuthenticationRequiresBaselineAndOrderedActions' started at 2026-11-30 18:59:30.177
+Test Case 'CaptureSessionTests.testAuthenticationRequiresBaselineAndOrderedActions' passed (0.0 seconds)
+Test Case 'CaptureSessionTests.testBackgroundElapsedRestoreAndTimeout' started at 2026-11-30 18:59:30.177
+Test Case 'CaptureSessionTests.testBackgroundElapsedRestoreAndTimeout' passed (0.001 seconds)
+Test Case 'CaptureSessionTests.testClockJumpAndRebootRemainInvalid' started at 2026-11-30 18:59:30.178
+Test Case 'CaptureSessionTests.testClockJumpAndRebootRemainInvalid' passed (0.0 seconds)
+Test Case 'CaptureSessionTests.testExportReturnNamesAndFolderMustMatch' started at 2026-11-30 18:59:30.178
+Test Case 'CaptureSessionTests.testExportReturnNamesAndFolderMustMatch' passed (0.001 seconds)
+Test Case 'CaptureSessionTests.testExtremeTimeAndRollbackDoNotTrapOrReportSuccess' started at 2026-11-30 18:59:30.179
+Test Case 'CaptureSessionTests.testExtremeTimeAndRollbackDoNotTrapOrReportSuccess' passed (0.0 seconds)
+Test Case 'CaptureSessionTests.testFractionalHoldRoundTripAndInterruptedHistory' started at 2026-11-30 18:59:30.179
+Test Case 'CaptureSessionTests.testFractionalHoldRoundTripAndInterruptedHistory' passed (0.0 seconds)
+Test Case 'CaptureSessionTests.testHistoricalTimelineRejectsWrongPhaseAndFalseCompletion' started at 2026-11-30 18:59:30.179
+Test Case 'CaptureSessionTests.testHistoricalTimelineRejectsWrongPhaseAndFalseCompletion' passed (0.0 seconds)
+Test Case 'CaptureSessionTests.testHistoryRejectsClockMismatchAndEarlyTimeout' started at 2026-11-30 18:59:30.180
+Test Case 'CaptureSessionTests.testHistoryRejectsClockMismatchAndEarlyTimeout' passed (0.0 seconds)
+Test Case 'CaptureSessionTests.testKeepaliveFullFiveMinutesAndEarlyLoss' started at 2026-11-30 18:59:30.180
+Test Case 'CaptureSessionTests.testKeepaliveFullFiveMinutesAndEarlyLoss' passed (0.0 seconds)
+Test Case 'CaptureSessionTests.testMalformedLocalReceiptAndTerminalMetadataRejected' started at 2026-11-30 18:59:30.180
+Test Case 'CaptureSessionTests.testMalformedLocalReceiptAndTerminalMetadataRejected' passed (0.0 seconds)
+Test Case 'CaptureSessionTests.testStartupAndNormalExitHaveSeparateRequestAndObservation' started at 2026-11-30 18:59:30.180
+Test Case 'CaptureSessionTests.testStartupAndNormalExitHaveSeparateRequestAndObservation' passed (0.0 seconds)
+Test Case 'CaptureSessionTests.testStopAtAnyStageAndFailureIsRetained' started at 2026-11-30 18:59:30.180
+Test Case 'CaptureSessionTests.testStopAtAnyStageAndFailureIsRetained' passed (0.0 seconds)
+Test Case 'CaptureSessionTests.testUploadProjectionExcludesLocalDataAndIsStableForRetry' started at 2026-11-30 18:59:30.180
+Test Case 'CaptureSessionTests.testUploadProjectionExcludesLocalDataAndIsStableForRetry' passed (0.001 seconds)
+Test Suite 'CaptureSessionTests' passed at 2026-11-30 18:59:30.182
+	 Executed 14 tests, with 0 failures (0 unexpected) in 0.005 (0.005) seconds
+Test Suite 'EvidenceCatalogB72Tests' started at 2026-11-30 18:59:30.182
+Test Case 'EvidenceCatalogB72Tests.testAggregateParsingBudgetStillListsOriginalsAndUnknownCounts' started at 2026-11-30 18:59:30.182
+Test Case 'EvidenceCatalogB72Tests.testAggregateParsingBudgetStillListsOriginalsAndUnknownCounts' passed (0.004 seconds)
+Test Case 'EvidenceCatalogB72Tests.testB58LegacyGATTDirectoryAndPartialKeepOriginalSchemaWithoutModernSemantics' started at 2026-11-30 18:59:30.185
+Test Case 'EvidenceCatalogB72Tests.testB58LegacyGATTDirectoryAndPartialKeepOriginalSchemaWithoutModernSemantics' passed (0.005 seconds)
+Test Case 'EvidenceCatalogB72Tests.testB81LatestIgnoresIntegritySidecars' started at 2026-11-30 18:59:30.191
+Test Case 'EvidenceCatalogB72Tests.testB81LatestIgnoresIntegritySidecars' passed (0.002 seconds)
+Test Case 'EvidenceCatalogB72Tests.testB81QuickExportUsesExactWizardAndDeduplicatesRecoveryPointer' started at 2026-11-30 18:59:30.193
+Test Case 'EvidenceCatalogB72Tests.testB81QuickExportUsesExactWizardAndDeduplicatesRecoveryPointer' passed (0.129 seconds)
+Test Case 'EvidenceCatalogB72Tests.testBlankLinesAreAlsoBoundedAndBrokenSourceSymlinkIsVisible' started at 2026-11-30 18:59:30.322
+Test Case 'EvidenceCatalogB72Tests.testBlankLinesAreAlsoBoundedAndBrokenSourceSymlinkIsVisible' passed (0.003 seconds)
+Test Case 'EvidenceCatalogB72Tests.testCancelledExportAndImportDoNotCreateArtifacts' started at 2026-11-30 18:59:30.325
+Test Case 'EvidenceCatalogB72Tests.testCancelledExportAndImportDoNotCreateArtifacts' passed (0.003 seconds)
+Test Case 'EvidenceCatalogB72Tests.testChineseDuplicateImportNamesAreDisplayOnlyNeverOverwriteAndKeepReceipts' started at 2026-11-30 18:59:30.329
+Test Case 'EvidenceCatalogB72Tests.testChineseDuplicateImportNamesAreDisplayOnlyNeverOverwriteAndKeepReceipts' passed (0.02 seconds)
+Test Case 'EvidenceCatalogB72Tests.testExportIsIndependentKeepsHierarchyAndAutomaticallyIncludesGATTSidecar' started at 2026-11-30 18:59:30.348
+Test Case 'EvidenceCatalogB72Tests.testExportIsIndependentKeepsHierarchyAndAutomaticallyIncludesGATTSidecar' passed (0.009 seconds)
+Test Case 'EvidenceCatalogB72Tests.testExportRejectsChangedSelectionTraversalAndInsufficientBudget' started at 2026-11-30 18:59:30.358
+Test Case 'EvidenceCatalogB72Tests.testExportRejectsChangedSelectionTraversalAndInsufficientBudget' passed (0.005 seconds)
+Test Case 'EvidenceCatalogB72Tests.testExportRejectsPortableCaseCollisions' started at 2026-11-30 18:59:30.363
+Test Case 'EvidenceCatalogB72Tests.testExportRejectsPortableCaseCollisions' passed (0.004 seconds)
+Test Case 'EvidenceCatalogB72Tests.testImportRejectsSymlinkEmptyOversizeAndUnsupportedWithoutResidualCopies' started at 2026-11-30 18:59:30.367
+Test Case 'EvidenceCatalogB72Tests.testImportRejectsSymlinkEmptyOversizeAndUnsupportedWithoutResidualCopies' passed (0.002 seconds)
+Test Case 'EvidenceCatalogB72Tests.testImportedB66ReturnLabV1StaysOriginalOnlyWithUnknownCount' started at 2026-11-30 18:59:30.369
+Test Case 'EvidenceCatalogB72Tests.testImportedB66ReturnLabV1StaysOriginalOnlyWithUnknownCount' passed (0.009 seconds)
+Test Case 'EvidenceCatalogB72Tests.testInventoryCapsAndSymbolicLinksAreExplicit' started at 2026-11-30 18:59:30.378
+Test Case 'EvidenceCatalogB72Tests.testInventoryCapsAndSymbolicLinksAreExplicit' passed (0.004 seconds)
+Test Case 'EvidenceCatalogB72Tests.testJSONLBoundedPrefixAndMalformedCountsCannotBecomeComplete' started at 2026-11-30 18:59:30.381
+Test Case 'EvidenceCatalogB72Tests.testJSONLBoundedPrefixAndMalformedCountsCannotBecomeComplete' passed (0.003 seconds)
+Test Case 'EvidenceCatalogB72Tests.testLegacyB68ContextIsPreservedWithoutRestoringItsInference' started at 2026-11-30 18:59:30.385
+Test Case 'EvidenceCatalogB72Tests.testLegacyB68ContextIsPreservedWithoutRestoringItsInference' passed (0.005 seconds)
+Test Case 'EvidenceCatalogB72Tests.testReadOnlyInventoryDistinguishesZeroUnknownCorruptAndUnrelated' started at 2026-11-30 18:59:30.390
+Test Case 'EvidenceCatalogB72Tests.testReadOnlyInventoryDistinguishesZeroUnknownCorruptAndUnrelated' passed (0.004 seconds)
+Test Case 'EvidenceCatalogB72Tests.testRetainOriginalStreamsBytesAndCreatesUniqueReceipts' started at 2026-11-30 18:59:30.394
+Test Case 'EvidenceCatalogB72Tests.testRetainOriginalStreamsBytesAndCreatesUniqueReceipts' passed (0.315 seconds)
+Test Case 'EvidenceCatalogB72Tests.testStrictJSONRejectsDuplicateEscapedKeysNonfiniteAndBadCounts' started at 2026-11-30 18:59:30.709
+Test Case 'EvidenceCatalogB72Tests.testStrictJSONRejectsDuplicateEscapedKeysNonfiniteAndBadCounts' passed (0.004 seconds)
+Test Case 'EvidenceCatalogB72Tests.testSurveyLossAndRecordingAreVisibleWithoutRFClaim' started at 2026-11-30 18:59:30.713
+Test Case 'EvidenceCatalogB72Tests.testSurveyLossAndRecordingAreVisibleWithoutRFClaim' passed (0.004 seconds)
+Test Suite 'EvidenceCatalogB72Tests' passed at 2026-11-30 18:59:30.716
+	 Executed 19 tests, with 0 failures (0 unexpected) in 0.534 (0.534) seconds
+Test Suite 'ExperimentalEndpointTests' started at 2026-11-30 18:59:30.716
+Test Case 'ExperimentalEndpointTests.testConservativeSinglePrivateTarget' started at 2026-11-30 18:59:30.716
+Test Case 'ExperimentalEndpointTests.testConservativeSinglePrivateTarget' passed (0.0 seconds)
+Test Suite 'ExperimentalEndpointTests' passed at 2026-11-30 18:59:30.717
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.0 (0.0) seconds
+Test Suite 'GuidedB53Tests' started at 2026-11-30 18:59:30.717
+Test Case 'GuidedB53Tests.testB81RequiredKeysProgressAndRetest' started at 2026-11-30 18:59:30.717
+Test Case 'GuidedB53Tests.testB81RequiredKeysProgressAndRetest' passed (0.0 seconds)
+Test Case 'GuidedB53Tests.testCancelAndCheckpointCloseOnlyObservedPortion' started at 2026-11-30 18:59:30.717
+Test Case 'GuidedB53Tests.testCancelAndCheckpointCloseOnlyObservedPortion' passed (0.0 seconds)
+Test Case 'GuidedB53Tests.testLateDeliveryAndGroupBound' started at 2026-11-30 18:59:30.717
+Test Case 'GuidedB53Tests.testLateDeliveryAndGroupBound' passed (0.101 seconds)
+Test Case 'GuidedB53Tests.testStallDoesNotCatchUp' started at 2026-11-30 18:59:30.819
+Test Case 'GuidedB53Tests.testStallDoesNotCatchUp' passed (0.0 seconds)
+Test Case 'GuidedB53Tests.testThreeIndependentWindowsAndHumanConfirmation' started at 2026-11-30 18:59:30.819
+Test Case 'GuidedB53Tests.testThreeIndependentWindowsAndHumanConfirmation' passed (0.0 seconds)
+Test Case 'GuidedB53Tests.testZeroCallbacksAreNotSynthesized' started at 2026-11-30 18:59:30.819
+Test Case 'GuidedB53Tests.testZeroCallbacksAreNotSynthesized' passed (0.0 seconds)
+Test Suite 'GuidedB53Tests' passed at 2026-11-30 18:59:30.820
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.103 (0.103) seconds
+Test Suite 'InputB49Tests' started at 2026-11-30 18:59:30.820
+Test Case 'InputB49Tests.testBudgetTrimmedPrefixesStayValidWhenCaptureAndConnectionsContinue' started at 2026-11-30 18:59:30.820
+Test Case 'InputB49Tests.testBudgetTrimmedPrefixesStayValidWhenCaptureAndConnectionsContinue' passed (0.001 seconds)
+Test Case 'InputB49Tests.testCheckpointCopyLeavesLiveListenerOpenAndRelaunchGapUnknown' started at 2026-11-30 18:59:30.821
+Test Case 'InputB49Tests.testCheckpointCopyLeavesLiveListenerOpenAndRelaunchGapUnknown' passed (0.0 seconds)
+Test Case 'InputB49Tests.testConcurrentBurstQueuesOneConsumerAndStillReportsOverflow' started at 2026-11-30 18:59:30.821
+Test Case 'InputB49Tests.testConcurrentBurstQueuesOneConsumerAndStillReportsOverflow' passed (0.008 seconds)
+Test Case 'InputB49Tests.testConcurrentProducersAndConsumerDoNotLoseWakeups' started at 2026-11-30 18:59:30.829
+Test Case 'InputB49Tests.testConcurrentProducersAndConsumerDoNotLoseWakeups' passed (0.006 seconds)
+Test Case 'InputB49Tests.testCoverageCapClosesLastKnownIntervalInsteadOfClaimingContinuation' started at 2026-11-30 18:59:30.835
+Test Case 'InputB49Tests.testCoverageCapClosesLastKnownIntervalInsteadOfClaimingContinuation' passed (0.001 seconds)
+Test Case 'InputB49Tests.testCoverageDeadlineAndClockRegression' started at 2026-11-30 18:59:30.836
+Test Case 'InputB49Tests.testCoverageDeadlineAndClockRegression' passed (0.0 seconds)
+Test Case 'InputB49Tests.testCoverageSeparatesBaselineInactiveBackgroundAndAfterStage' started at 2026-11-30 18:59:30.836
+Test Case 'InputB49Tests.testCoverageSeparatesBaselineInactiveBackgroundAndAfterStage' passed (0.0 seconds)
+Test Case 'InputB49Tests.testDeliveryBufferBoundCountsLossAndRetainsTail' started at 2026-11-30 18:59:30.836
+Test Case 'InputB49Tests.testDeliveryBufferBoundCountsLossAndRetainsTail' passed (0.005 seconds)
+Test Case 'InputB49Tests.testDeliveryBufferConcurrentSourcesDoNotRaceOrLoseAcceptedReceipts' started at 2026-11-30 18:59:30.841
+Test Case 'InputB49Tests.testDeliveryBufferConcurrentSourcesDoNotRaceOrLoseAcceptedReceipts' passed (0.004 seconds)
+Test Case 'InputB49Tests.testDeliveryBufferPauseDrainsAcceptedDataAndRejectsLateSource' started at 2026-11-30 18:59:30.844
+Test Case 'InputB49Tests.testDeliveryBufferPauseDrainsAcceptedDataAndRejectsLateSource' passed (0.0 seconds)
+Test Case 'InputB49Tests.testDetailLimitKeepsLatestAndHonestOmittedCount' started at 2026-11-30 18:59:30.845
+Test Case 'InputB49Tests.testDetailLimitKeepsLatestAndHonestOmittedCount' passed (0.012 seconds)
+Test Case 'InputB49Tests.testDownUpPreserveEntryTimeAndLegacyDownCount' started at 2026-11-30 18:59:30.857
+Test Case 'InputB49Tests.testDownUpPreserveEntryTimeAndLegacyDownCount' passed (0.003 seconds)
+Test Case 'InputB49Tests.testFocusedSystemRepeatIsPreservedWithoutInventingExtraPresses' started at 2026-11-30 18:59:30.860
+Test Case 'InputB49Tests.testFocusedSystemRepeatIsPreservedWithoutInventingExtraPresses' passed (0.0 seconds)
+Test Case 'InputB49Tests.testInvalidTimestampsRejectedButCrossSourceDeliveryOrderPreserved' started at 2026-11-30 18:59:30.860
+Test Case 'InputB49Tests.testInvalidTimestampsRejectedButCrossSourceDeliveryOrderPreserved' passed (0.0 seconds)
+Test Case 'InputB49Tests.testKeyboardAllowlistRejectsTextAndWrongChannel' started at 2026-11-30 18:59:30.861
+Test Case 'InputB49Tests.testKeyboardAllowlistRejectsTextAndWrongChannel' passed (0.0 seconds)
+Test Case 'InputB49Tests.testLegacyJSONDecodesWithoutNewCaptureAndSimulationStaysEmpty' started at 2026-11-30 18:59:30.861
+Test Case 'InputB49Tests.testLegacyJSONDecodesWithoutNewCaptureAndSimulationStaysEmpty' passed (0.0 seconds)
+Test Case 'InputB49Tests.testMultipleSourcesAndUnknownPublicButtonRemainDistinct' started at 2026-11-30 18:59:30.861
+Test Case 'InputB49Tests.testMultipleSourcesAndUnknownPublicButtonRemainDistinct' passed (0.0 seconds)
+Test Case 'InputB49Tests.testQueuedBLEAggregateCannotCrossCancelledOperationOrSession' started at 2026-11-30 18:59:30.861
+Test Case 'InputB49Tests.testQueuedBLEAggregateCannotCrossCancelledOperationOrSession' passed (0.0 seconds)
+Test Case 'InputB49Tests.testQueuedDeliverySurvivesSynchronousStopDrainAndResumeWithoutDuplicateWakeup' started at 2026-11-30 18:59:30.862
+Test Case 'InputB49Tests.testQueuedDeliverySurvivesSynchronousStopDrainAndResumeWithoutDuplicateWakeup' passed (0.0 seconds)
+Test Case 'InputB49Tests.testRemappingsCannotContainArbitraryTextOrKeyboardData' started at 2026-11-30 18:59:30.862
+Test Case 'InputB49Tests.testRemappingsCannotContainArbitraryTextOrKeyboardData' passed (0.0 seconds)
+Test Case 'InputB49Tests.testSourceSummaryLimitDoesNotDiscardLaterSourceEvents' started at 2026-11-30 18:59:30.862
+Test Case 'InputB49Tests.testSourceSummaryLimitDoesNotDiscardLaterSourceEvents' passed (0.001 seconds)
+Test Case 'InputB49Tests.testTamperedCompatibilityOrSourceChannelCannotLookValid' started at 2026-11-30 18:59:30.863
+Test Case 'InputB49Tests.testTamperedCompatibilityOrSourceChannelCannotLookValid' passed (0.0 seconds)
+Test Suite 'InputB49Tests' passed at 2026-11-30 18:59:30.863
+	 Executed 22 tests, with 0 failures (0 unexpected) in 0.043 (0.043) seconds
+Test Suite 'IntegrationB49Tests' started at 2026-11-30 18:59:30.863
+Test Case 'IntegrationB49Tests.testSwiftReportOriginalsAndDesktopFixture' started at 2026-11-30 18:59:30.863
+Test Case 'IntegrationB49Tests.testSwiftReportOriginalsAndDesktopFixture' passed (0.02 seconds)
+Test Suite 'IntegrationB49Tests' passed at 2026-11-30 18:59:30.882
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.02 (0.02) seconds
+Test Suite 'LifecycleB49Tests' started at 2026-11-30 18:59:30.882
+Test Case 'LifecycleB49Tests.testOperationPauseBeginsOnlyAfterBaselineAndNeverInSimulation' started at 2026-11-30 18:59:30.882
+Test Case 'LifecycleB49Tests.testOperationPauseBeginsOnlyAfterBaselineAndNeverInSimulation' passed (0.0 seconds)
+Test Case 'LifecycleB49Tests.testRealModeBaselinePauseLeaveAndBackgroundRemainSaveable' started at 2026-11-30 18:59:30.883
+Test Case 'LifecycleB49Tests.testRealModeBaselinePauseLeaveAndBackgroundRemainSaveable' passed (0.002 seconds)
+Test Suite 'LifecycleB49Tests' passed at 2026-11-30 18:59:30.885
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Suite 'LocalCaptureStoreTests' started at 2026-11-30 18:59:30.885
+Test Case 'LocalCaptureStoreTests.testB33ManifestMatchesLocalFilesAndFailedCopyLeavesNoPartial' started at 2026-11-30 18:59:30.885
+Test Case 'LocalCaptureStoreTests.testB33ManifestMatchesLocalFilesAndFailedCopyLeavesNoPartial' passed (0.006 seconds)
+Test Case 'LocalCaptureStoreTests.testB34FailedPreparationInvalidatesPreviousManifest' started at 2026-11-30 18:59:30.890
+Test Case 'LocalCaptureStoreTests.testB34FailedPreparationInvalidatesPreviousManifest' passed (0.005 seconds)
+Test Case 'LocalCaptureStoreTests.testB39ThreeSyntheticFileJourneys' started at 2026-11-30 18:59:30.895
+Test Case 'LocalCaptureStoreTests.testB39ThreeSyntheticFileJourneys' passed (0.03 seconds)
+Test Case 'LocalCaptureStoreTests.testCancelledRetentionDoesNotCreateOriginal' started at 2026-11-30 18:59:30.926
+Test Case 'LocalCaptureStoreTests.testCancelledRetentionDoesNotCreateOriginal' passed (0.001 seconds)
+Test Case 'LocalCaptureStoreTests.testCorruptHistoryIsNotSilentlyDiscarded' started at 2026-11-30 18:59:30.927
+Test Case 'LocalCaptureStoreTests.testCorruptHistoryIsNotSilentlyDiscarded' passed (0.002 seconds)
+Test Case 'LocalCaptureStoreTests.testInvalidEmptyAndOversizedInputsCannotProduceReceipt' started at 2026-11-30 18:59:30.929
+Test Case 'LocalCaptureStoreTests.testInvalidEmptyAndOversizedInputsCannotProduceReceipt' passed (0.002 seconds)
+Test Case 'LocalCaptureStoreTests.testMalformedSpecialistHistoryIsIsolated' started at 2026-11-30 18:59:30.930
+Test Case 'LocalCaptureStoreTests.testMalformedSpecialistHistoryIsIsolated' passed (0.003 seconds)
+Test Case 'LocalCaptureStoreTests.testOriginalBytesHashHistoryAndRepeatedAttachments' started at 2026-11-30 18:59:30.934
+Test Case 'LocalCaptureStoreTests.testOriginalBytesHashHistoryAndRepeatedAttachments' passed (0.338 seconds)
+Test Case 'LocalCaptureStoreTests.testOriginalVerificationRejectsSameSizeModificationAndUnsafeReceipt' started at 2026-11-30 18:59:31.271
+Test Case 'LocalCaptureStoreTests.testOriginalVerificationRejectsSameSizeModificationAndUnsafeReceipt' passed (0.003 seconds)
+Test Case 'LocalCaptureStoreTests.testOversizeSpecialistRecordCannotReplaceValidHistory' started at 2026-11-30 18:59:31.275
+Test Case 'LocalCaptureStoreTests.testOversizeSpecialistRecordCannotReplaceValidHistory' passed (0.021 seconds)
+Test Case 'LocalCaptureStoreTests.testReleasePartialHistoryDoesNotDeleteDamagedRecord' started at 2026-11-30 18:59:31.296
+Test Case 'LocalCaptureStoreTests.testReleasePartialHistoryDoesNotDeleteDamagedRecord' passed (0.003 seconds)
+Test Case 'LocalCaptureStoreTests.testReleaseSummaryOnlyManifest' started at 2026-11-30 18:59:31.299
+Test Case 'LocalCaptureStoreTests.testReleaseSummaryOnlyManifest' passed (0.002 seconds)
+Test Case 'LocalCaptureStoreTests.testSpecialistTransferExcludesUnregisteredAndRejectsTamperedFiles' started at 2026-11-30 18:59:31.301
+Test Case 'LocalCaptureStoreTests.testSpecialistTransferExcludesUnregisteredAndRejectsTamperedFiles' passed (0.004 seconds)
+Test Suite 'LocalCaptureStoreTests' passed at 2026-11-30 18:59:31.305
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.42 (0.42) seconds
+Test Suite 'MediaB50Tests' started at 2026-11-30 18:59:31.305
+Test Case 'MediaB50Tests.testCommandResponseAndTelemetrySeparation' started at 2026-11-30 18:59:31.305
+Test Case 'MediaB50Tests.testCommandResponseAndTelemetrySeparation' passed (0.001 seconds)
+Test Case 'MediaB50Tests.testNegotiatedMediaChannelAndReset' started at 2026-11-30 18:59:31.307
+Test Case 'MediaB50Tests.testNegotiatedMediaChannelAndReset' passed (0.0 seconds)
+Test Case 'MediaB50Tests.testVolumePrivacyAndOverflow' started at 2026-11-30 18:59:31.307
+Test Case 'MediaB50Tests.testVolumePrivacyAndOverflow' passed (0.103 seconds)
+Test Case 'MediaB50Tests.testWireDetailsRemainBounded' started at 2026-11-30 18:59:31.410
+Test Case 'MediaB50Tests.testWireDetailsRemainBounded' passed (0.001 seconds)
+Test Suite 'MediaB50Tests' passed at 2026-11-30 18:59:31.411
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.105 (0.105) seconds
+Test Suite 'MediaB51Tests' started at 2026-11-30 18:59:31.411
+Test Case 'MediaB51Tests.testAllSeventeenCommandsAndParameters' started at 2026-11-30 18:59:31.411
+Test Case 'MediaB51Tests.testAllSeventeenCommandsAndParameters' passed (0.0 seconds)
+Test Case 'MediaB51Tests.testJSONRoundTripFixture' started at 2026-11-30 18:59:31.411
+Test Case 'MediaB51Tests.testJSONRoundTripFixture' passed (0.103 seconds)
+Test Case 'MediaB51Tests.testLegacyMigrationWithoutInventingDirections' started at 2026-11-30 18:59:31.515
+Test Case 'MediaB51Tests.testLegacyMigrationWithoutInventingDirections' passed (0.002 seconds)
+Test Case 'MediaB51Tests.testRingPrefixAndBudgetTrim' started at 2026-11-30 18:59:31.517
+Test Case 'MediaB51Tests.testRingPrefixAndBudgetTrim' passed (0.002 seconds)
+Test Case 'MediaB51Tests.testSnapshotDirectionAndPrivacy' started at 2026-11-30 18:59:31.519
+Test Case 'MediaB51Tests.testSnapshotDirectionAndPrivacy' passed (0.0 seconds)
+Test Suite 'MediaB51Tests' passed at 2026-11-30 18:59:31.519
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.108 (0.108) seconds
+Test Suite 'MediaB67Tests' started at 2026-11-30 18:59:31.519
+Test Case 'MediaB67Tests.testAudioHintDirectionsStayContextNotRemoteKeys' started at 2026-11-30 18:59:31.519
+Test Case 'MediaB67Tests.testAudioHintDirectionsStayContextNotRemoteKeys' passed (0.001 seconds)
+Test Case 'MediaB67Tests.testExpiredOrInvalidPlaybackCannotRenew' started at 2026-11-30 18:59:31.520
+Test Case 'MediaB67Tests.testExpiredOrInvalidPlaybackCannotRenew' passed (0.0 seconds)
+Test Case 'MediaB67Tests.testLongerTrackNeedNotSeekWhenItCoversWindow' started at 2026-11-30 18:59:31.520
+Test Case 'MediaB67Tests.testLongerTrackNeedNotSeekWhenItCoversWindow' passed (0.0 seconds)
+Test Case 'MediaB67Tests.testRenewalAtThirtySecondsRestoresWholeFiniteWindow' started at 2026-11-30 18:59:31.520
+Test Case 'MediaB67Tests.testRenewalAtThirtySecondsRestoresWholeFiniteWindow' passed (0.0 seconds)
+Test Case 'MediaB67Tests.testRepeatedRenewalsRemainExplicitAndFinite' started at 2026-11-30 18:59:31.520
+Test Case 'MediaB67Tests.testRepeatedRenewalsRemainExplicitAndFinite' passed (0.0 seconds)
+Test Suite 'MediaB67Tests' passed at 2026-11-30 18:59:31.521
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'MetadataBudgetB49Tests' started at 2026-11-30 18:59:31.521
+Test Case 'MetadataBudgetB49Tests.testBudgetReportBuilderEqualsCompletedExport' started at 2026-11-30 18:59:31.521
+Test Case 'MetadataBudgetB49Tests.testBudgetReportBuilderEqualsCompletedExport' passed (0.22 seconds)
+Test Case 'MetadataBudgetB49Tests.testMalformedEvidenceCannotBecomeValidByDeletingDetails' started at 2026-11-30 18:59:31.741
+Test Case 'MetadataBudgetB49Tests.testMalformedEvidenceCannotBecomeValidByDeletingDetails' passed (0.001 seconds)
+Test Case 'MetadataBudgetB49Tests.testMaximumSixteenArchivesPreserveCountsOriginalsAndClockHypotheses' started at 2026-11-30 18:59:31.742
+Test Case 'MetadataBudgetB49Tests.testMaximumSixteenArchivesPreserveCountsOriginalsAndClockHypotheses' passed (4.177 seconds)
+Test Case 'MetadataBudgetB49Tests.testOrdinaryDraftRemainsByteForByteUnchanged' started at 2026-11-30 18:59:35.919
+Test Case 'MetadataBudgetB49Tests.testOrdinaryDraftRemainsByteForByteUnchanged' passed (0.001 seconds)
+Test Case 'MetadataBudgetB49Tests.testPrettyOnlyOverflowIsCompactedAndReportAlsoFits' started at 2026-11-30 18:59:35.920
+Test Case 'MetadataBudgetB49Tests.testPrettyOnlyOverflowIsCompactedAndReportAlsoFits' passed (0.571 seconds)
+Test Case 'MetadataBudgetB49Tests.testRunningInputCompactionAllowsNewSourceNewEventsAndCheckpoint' started at 2026-11-30 18:59:36.491
+Test Case 'MetadataBudgetB49Tests.testRunningInputCompactionAllowsNewSourceNewEventsAndCheckpoint' passed (0.742 seconds)
+Test Suite 'MetadataBudgetB49Tests' passed at 2026-11-30 18:59:37.233
+	 Executed 6 tests, with 0 failures (0 unexpected) in 5.712 (5.712) seconds
+Test Suite 'PKLGMetadataIntegrityTests' started at 2026-11-30 18:59:37.233
+Test Case 'PKLGMetadataIntegrityTests.testClassicHIDArchiveSummaryValidation' started at 2026-11-30 18:59:37.233
+Test Case 'PKLGMetadataIntegrityTests.testClassicHIDArchiveSummaryValidation' passed (0.004 seconds)
+Test Case 'PKLGMetadataIntegrityTests.testClassicHIDConfirmedCandidateAndDisconnect' started at 2026-11-30 18:59:37.237
+Test Case 'PKLGMetadataIntegrityTests.testClassicHIDConfirmedCandidateAndDisconnect' passed (0.002 seconds)
+Test Case 'PKLGMetadataIntegrityTests.testClassicHIDFailedSetupAndWrongResponseNotConfirmed' started at 2026-11-30 18:59:37.239
+Test Case 'PKLGMetadataIntegrityTests.testClassicHIDFailedSetupAndWrongResponseNotConfirmed' passed (0.001 seconds)
+Test Case 'PKLGMetadataIntegrityTests.testDirectSessionWindowOnlyForCompleteFile' started at 2026-11-30 18:59:37.240
+Test Case 'PKLGMetadataIntegrityTests.testDirectSessionWindowOnlyForCompleteFile' passed (0.002 seconds)
+Test Case 'PKLGMetadataIntegrityTests.testEmptyHeaderAndLengthAreDistinct' started at 2026-11-30 18:59:37.242
+Test Case 'PKLGMetadataIntegrityTests.testEmptyHeaderAndLengthAreDistinct' passed (0.002 seconds)
+Test Case 'PKLGMetadataIntegrityTests.testEndianDoesNotChangeMidFile' started at 2026-11-30 18:59:37.243
+Test Case 'PKLGMetadataIntegrityTests.testEndianDoesNotChangeMidFile' passed (0.002 seconds)
+Test Case 'PKLGMetadataIntegrityTests.testFileIsFullyInspectedOnlyForValidRecordBoundaries' started at 2026-11-30 18:59:37.245
+Test Case 'PKLGMetadataIntegrityTests.testFileIsFullyInspectedOnlyForValidRecordBoundaries' passed (0.001 seconds)
+Test Case 'PKLGMetadataIntegrityTests.testInvalidTimestampAndTruncatedPayload' started at 2026-11-30 18:59:37.246
+Test Case 'PKLGMetadataIntegrityTests.testInvalidTimestampAndTruncatedPayload' passed (0.001 seconds)
+Test Case 'PKLGMetadataIntegrityTests.testMetadataReportContainsNoSourceFilenameOrPayload' started at 2026-11-30 18:59:37.247
+Test Case 'PKLGMetadataIntegrityTests.testMetadataReportContainsNoSourceFilenameOrPayload' passed (0.001 seconds)
+Test Case 'PKLGMetadataIntegrityTests.testRecordBoundaryLimitDoesNotOvershoot' started at 2026-11-30 18:59:37.248
+Test Case 'PKLGMetadataIntegrityTests.testRecordBoundaryLimitDoesNotOvershoot' passed (0.001 seconds)
+Test Case 'PKLGMetadataIntegrityTests.testSessionWindowHypothesesAndLifecycle' started at 2026-11-30 18:59:37.249
+Test Case 'PKLGMetadataIntegrityTests.testSessionWindowHypothesesAndLifecycle' passed (0.0 seconds)
+Test Suite 'PKLGMetadataIntegrityTests' passed at 2026-11-30 18:59:37.250
+	 Executed 11 tests, with 0 failures (0 unexpected) in 0.017 (0.017) seconds
+Test Suite 'ParserB49Tests' started at 2026-11-30 18:59:37.250
+Test Case 'ParserB49Tests.testActualListeningIntervalsAreSeparateFromForeground' started at 2026-11-30 18:59:37.250
+Test Case 'ParserB49Tests.testActualListeningIntervalsAreSeparateFromForeground' passed (0.0 seconds)
+Test Case 'ParserB49Tests.testClockDisagreementNegativeElapsedAndOversizedWindowRejected' started at 2026-11-30 18:59:37.250
+Test Case 'ParserB49Tests.testClockDisagreementNegativeElapsedAndOversizedWindowRejected' passed (0.0 seconds)
+Test Case 'ParserB49Tests.testFragmentLimitsAndResetInvalidatePendingStreams' started at 2026-11-30 18:59:37.250
+Test Case 'ParserB49Tests.testFragmentLimitsAndResetInvalidatePendingStreams' passed (0.101 seconds)
+Test Case 'ParserB49Tests.testFragmentedChannelSetupAndHIDAreReassembled' started at 2026-11-30 18:59:37.351
+Test Case 'ParserB49Tests.testFragmentedChannelSetupAndHIDAreReassembled' passed (0.0 seconds)
+Test Case 'ParserB49Tests.testMismatchedDisconnectCannotEraseAnotherChannel' started at 2026-11-30 18:59:37.352
+Test Case 'ParserB49Tests.testMismatchedDisconnectCannotEraseAnotherChannel' passed (0.0 seconds)
+Test Case 'ParserB49Tests.testOrphanContinuationIsMissingContextNotMalformedACL' started at 2026-11-30 18:59:37.352
+Test Case 'ParserB49Tests.testOrphanContinuationIsMissingContextNotMalformedACL' passed (0.0 seconds)
+Test Case 'ParserB49Tests.testResetAndLEHandleReuseCannotInheritClassicHID' started at 2026-11-30 18:59:37.352
+Test Case 'ParserB49Tests.testResetAndLEHandleReuseCannotInheritClassicHID' passed (0.0 seconds)
+Test Case 'ParserB49Tests.testSampleLimitDoesNotStopCountingOrPatternComparison' started at 2026-11-30 18:59:37.352
+Test Case 'ParserB49Tests.testSampleLimitDoesNotStopCountingOrPatternComparison' passed (0.002 seconds)
+Test Case 'ParserB49Tests.testShortATTConfirmationAndWriteResponseCountInBothEntrypoints' started at 2026-11-30 18:59:37.354
+Test Case 'ParserB49Tests.testShortATTConfirmationAndWriteResponseCountInBothEntrypoints' passed (0.004 seconds)
+Test Case 'ParserB49Tests.testStoredAndDeflatedZIPReachActualSwiftArchiveEntrypoints' started at 2026-11-30 18:59:37.359
+Test Case 'ParserB49Tests.testStoredAndDeflatedZIPReachActualSwiftArchiveEntrypoints' passed (0.003 seconds)
+Test Case 'ParserB49Tests.testSuccessfulDifferentPSMReusingCIDRemovesOldConfirmation' started at 2026-11-30 18:59:37.362
+Test Case 'ParserB49Tests.testSuccessfulDifferentPSMReusingCIDRemovesOldConfirmation' passed (0.0 seconds)
+Test Case 'ParserB49Tests.testTruncatedFileCannotPublishManualMarkCorrelation' started at 2026-11-30 18:59:37.362
+Test Case 'ParserB49Tests.testTruncatedFileCannotPublishManualMarkCorrelation' passed (0.001 seconds)
+Test Case 'ParserB49Tests.testUnknownCoverageAndAnonymousMarkProximityRemainExplicit' started at 2026-11-30 18:59:37.363
+Test Case 'ParserB49Tests.testUnknownCoverageAndAnonymousMarkProximityRemainExplicit' passed (0.0 seconds)
+Test Suite 'ParserB49Tests' passed at 2026-11-30 18:59:37.363
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.113 (0.113) seconds
+Test Suite 'ProjectionSurveyB72Tests' started at 2026-11-30 18:59:37.363
+Test Case 'ProjectionSurveyB72Tests.testBackgroundGapRemainsSeparateCoverage' started at 2026-11-30 18:59:37.363
+Test Case 'ProjectionSurveyB72Tests.testBackgroundGapRemainsSeparateCoverage' passed (0.0 seconds)
+Test Case 'ProjectionSurveyB72Tests.testClockDiscontinuityStopsAndDoesNotFabricateCoverage' started at 2026-11-30 18:59:37.364
+Test Case 'ProjectionSurveyB72Tests.testClockDiscontinuityStopsAndDoesNotFabricateCoverage' passed (0.0 seconds)
+Test Case 'ProjectionSurveyB72Tests.testDurationLimitAndRoundTrip' started at 2026-11-30 18:59:37.364
+Test Case 'ProjectionSurveyB72Tests.testDurationLimitAndRoundTrip' passed (0.001 seconds)
+Test Case 'ProjectionSurveyB72Tests.testManualObservationCannotBecomeSystemInput' started at 2026-11-30 18:59:37.365
+Test Case 'ProjectionSurveyB72Tests.testManualObservationCannotBecomeSystemInput' passed (0.0 seconds)
+Test Case 'ProjectionSurveyB72Tests.testOlderCoverageCallbackCannotMoveTimelineBackwards' started at 2026-11-30 18:59:37.365
+Test Case 'ProjectionSurveyB72Tests.testOlderCoverageCallbackCannotMoveTimelineBackwards' passed (0.0 seconds)
+Test Case 'ProjectionSurveyB72Tests.testRetentionAndInvalidTimestampsAreExplicit' started at 2026-11-30 18:59:37.365
+Test Case 'ProjectionSurveyB72Tests.testRetentionAndInvalidTimestampsAreExplicit' passed (0.006 seconds)
+Test Suite 'ProjectionSurveyB72Tests' passed at 2026-11-30 18:59:37.371
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'RadioSurveyB72Tests' started at 2026-11-30 18:59:37.371
+Test Case 'RadioSurveyB72Tests.testAbsentAndPresentEmptyFieldsStayDifferent' started at 2026-11-30 18:59:37.371
+Test Case 'RadioSurveyB72Tests.testAbsentAndPresentEmptyFieldsStayDifferent' passed (0.001 seconds)
+Test Case 'RadioSurveyB72Tests.testAllThreeUUIDKindsRemainDistinctAndReportOmissions' started at 2026-11-30 18:59:37.372
+Test Case 'RadioSurveyB72Tests.testAllThreeUUIDKindsRemainDistinctAndReportOmissions' passed (0.0 seconds)
+Test Case 'RadioSurveyB72Tests.testClosedReportRejectsAllLateCallbacksAndRepeatedClose' started at 2026-11-30 18:59:37.372
+Test Case 'RadioSurveyB72Tests.testClosedReportRejectsAllLateCallbacksAndRepeatedClose' passed (0.0 seconds)
+Test Case 'RadioSurveyB72Tests.testCodableRoundTripRetainsRawClocksBytesAndUnknownCompleteness' started at 2026-11-30 18:59:37.373
+Test Case 'RadioSurveyB72Tests.testCodableRoundTripRetainsRawClocksBytesAndUnknownCompleteness' passed (0.001 seconds)
+Test Case 'RadioSurveyB72Tests.testExactCaptureDeadlineDoesNotExtendTheObservation' started at 2026-11-30 18:59:37.374
+Test Case 'RadioSurveyB72Tests.testExactCaptureDeadlineDoesNotExtendTheObservation' passed (0.0 seconds)
+Test Case 'RadioSurveyB72Tests.testGlobalPayloadBudgetRetainsPrefixAndStopsAtExactLimit' started at 2026-11-30 18:59:37.374
+Test Case 'RadioSurveyB72Tests.testGlobalPayloadBudgetRetainsPrefixAndStopsAtExactLimit' passed (0.0 seconds)
+Test Case 'RadioSurveyB72Tests.testInvalidClockAndWallClockJumpAreExplicitLosses' started at 2026-11-30 18:59:37.375
+Test Case 'RadioSurveyB72Tests.testInvalidClockAndWallClockJumpAreExplicitLosses' passed (0.0 seconds)
+Test Case 'RadioSurveyB72Tests.testJSONBudgetRejectionDoesNotClaimPayloadWasSaved' started at 2026-11-30 18:59:37.375
+Test Case 'RadioSurveyB72Tests.testJSONBudgetRejectionDoesNotClaimPayloadWasSaved' passed (0.0 seconds)
+Test Case 'RadioSurveyB72Tests.testLargeMetadataStopsBeforeTheFinalFileSizeLimit' started at 2026-11-30 18:59:37.375
+Test Case 'RadioSurveyB72Tests.testLargeMetadataStopsBeforeTheFinalFileSizeLimit' passed (0.365 seconds)
+Test Case 'RadioSurveyB72Tests.testLimitInputsAreClampedAndZeroFieldCapacityIsExplicit' started at 2026-11-30 18:59:37.740
+Test Case 'RadioSurveyB72Tests.testLimitInputsAreClampedAndZeroFieldCapacityIsExplicit' passed (0.001 seconds)
+Test Case 'RadioSurveyB72Tests.testManufacturerAndServiceBytesAreExactlyRecoverable' started at 2026-11-30 18:59:37.741
+Test Case 'RadioSurveyB72Tests.testManufacturerAndServiceBytesAreExactlyRecoverable' passed (0.0 seconds)
+Test Case 'RadioSurveyB72Tests.testOtherDeviceNeverEntersTheReportOrCounters' started at 2026-11-30 18:59:37.741
+Test Case 'RadioSurveyB72Tests.testOtherDeviceNeverEntersTheReportOrCounters' passed (0.0 seconds)
+Test Case 'RadioSurveyB72Tests.testPerFieldPerSampleAndOmittedEntryCountsAreSeparate' started at 2026-11-30 18:59:37.741
+Test Case 'RadioSurveyB72Tests.testPerFieldPerSampleAndOmittedEntryCountsAreSeparate' passed (0.0 seconds)
+Test Case 'RadioSurveyB72Tests.testSampleLimitDoesNotOverwriteEarlierEvidence' started at 2026-11-30 18:59:37.741
+Test Case 'RadioSurveyB72Tests.testSampleLimitDoesNotOverwriteEarlierEvidence' passed (0.0 seconds)
+Test Case 'RadioSurveyB72Tests.testUnsupportedMalformedAndTruncatedTextAreNeverSilent' started at 2026-11-30 18:59:37.742
+Test Case 'RadioSurveyB72Tests.testUnsupportedMalformedAndTruncatedTextAreNeverSilent' passed (0.0 seconds)
+Test Suite 'RadioSurveyB72Tests' passed at 2026-11-30 18:59:37.742
+	 Executed 15 tests, with 0 failures (0 unexpected) in 0.371 (0.371) seconds
+Test Suite 'ReleaseAuditTests' started at 2026-11-30 18:59:37.742
+Test Case 'ReleaseAuditTests.testFinalCleanReleaseJourney' started at 2026-11-30 18:59:37.742
+Test Case 'ReleaseAuditTests.testFinalCleanReleaseJourney' passed (0.009 seconds)
+Test Case 'ReleaseAuditTests.testReadinessSeparatesFailuresLimitsAndUnknown' started at 2026-11-30 18:59:37.751
+Test Case 'ReleaseAuditTests.testReadinessSeparatesFailuresLimitsAndUnknown' passed (0.0 seconds)
+Test Case 'ReleaseAuditTests.testSummaryOnlyManifestRejectsEmptyAndDuplicates' started at 2026-11-30 18:59:37.751
+Test Case 'ReleaseAuditTests.testSummaryOnlyManifestRejectsEmptyAndDuplicates' passed (0.0 seconds)
+Test Case 'ReleaseAuditTests.testUniversalVehicleBLEAndSDKEvidence' started at 2026-11-30 18:59:37.751
+Test Case 'ReleaseAuditTests.testUniversalVehicleBLEAndSDKEvidence' passed (0.001 seconds)
+Test Suite 'ReleaseAuditTests' passed at 2026-11-30 18:59:37.752
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.01 (0.01) seconds
+Test Suite 'ResponsivenessB52Tests' started at 2026-11-30 18:59:37.752
+Test Case 'ResponsivenessB52Tests.testBatchMatches23444IndividualCallbacks' started at 2026-11-30 18:59:37.752
+Test Case 'ResponsivenessB52Tests.testBatchMatches23444IndividualCallbacks' passed (0.007 seconds)
+Test Case 'ResponsivenessB52Tests.testInvalidAndOverflowBatchesDoNotMutate' started at 2026-11-30 18:59:37.759
+Test Case 'ResponsivenessB52Tests.testInvalidAndOverflowBatchesDoNotMutate' passed (0.1 seconds)
+Test Case 'ResponsivenessB52Tests.testMissingRSSIAndEmptyBatch' started at 2026-11-30 18:59:37.859
+Test Case 'ResponsivenessB52Tests.testMissingRSSIAndEmptyBatch' passed (0.0 seconds)
+Test Suite 'ResponsivenessB52Tests' passed at 2026-11-30 18:59:37.860
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.107 (0.107) seconds
+Test Suite 'ReturnLabB67Tests' started at 2026-11-30 18:59:37.860
+Test Case 'ReturnLabB67Tests.testCodableRoundTripPreservesEvidenceSources' started at 2026-11-30 18:59:37.860
+Test Case 'ReturnLabB67Tests.testCodableRoundTripPreservesEvidenceSources' passed (0.003 seconds)
+Test Case 'ReturnLabB67Tests.testConfirmationRequiresThreeCompleteWindows' started at 2026-11-30 18:59:37.863
+Test Case 'ReturnLabB67Tests.testConfirmationRequiresThreeCompleteWindows' passed (0.0 seconds)
+Test Case 'ReturnLabB67Tests.testEventBudgetCountsAndKeepsLatestSamples' started at 2026-11-30 18:59:37.863
+Test Case 'ReturnLabB67Tests.testEventBudgetCountsAndKeepsLatestSamples' passed (0.028 seconds)
+Test Case 'ReturnLabB67Tests.testExternalScheduleRemainsPlannedEvenAfterConfirmation' started at 2026-11-30 18:59:37.891
+Test Case 'ReturnLabB67Tests.testExternalScheduleRemainsPlannedEvenAfterConfirmation' passed (0.0 seconds)
+Test Case 'ReturnLabB67Tests.testFiniteClockValidationAndWallClockJump' started at 2026-11-30 18:59:37.892
+Test Case 'ReturnLabB67Tests.testFiniteClockValidationAndWallClockJump' passed (0.0 seconds)
+Test Case 'ReturnLabB67Tests.testFocusLossAndSchedulerStallCannotBecomeSuccessfulGroups' started at 2026-11-30 18:59:37.892
+Test Case 'ReturnLabB67Tests.testFocusLossAndSchedulerStallCannotBecomeSuccessfulGroups' passed (0.0 seconds)
+Test Case 'ReturnLabB67Tests.testGroupsAreBoundedWithoutReplacingPreviousEvidence' started at 2026-11-30 18:59:37.892
+Test Case 'ReturnLabB67Tests.testGroupsAreBoundedWithoutReplacingPreviousEvidence' passed (0.001 seconds)
+Test Case 'ReturnLabB67Tests.testLateCallbacksKeepOriginalGroupAndAttempt' started at 2026-11-30 18:59:37.893
+Test Case 'ReturnLabB67Tests.testLateCallbacksKeepOriginalGroupAndAttempt' passed (0.0 seconds)
+Test Case 'ReturnLabB67Tests.testLiveFeedbackSeparatesPhysicalEvidenceAndFallbackTime' started at 2026-11-30 18:59:37.894
+Test Case 'ReturnLabB67Tests.testLiveFeedbackSeparatesPhysicalEvidenceAndFallbackTime' passed (0.0 seconds)
+Test Case 'ReturnLabB67Tests.testMetadataBudgetsAndClosure' started at 2026-11-30 18:59:37.894
+Test Case 'ReturnLabB67Tests.testMetadataBudgetsAndClosure' passed (0.001 seconds)
+Test Case 'ReturnLabB67Tests.testMultiEndpointDashboardIdentifiersRemainStable' started at 2026-11-30 18:59:37.895
+Test Case 'ReturnLabB67Tests.testMultiEndpointDashboardIdentifiersRemainStable' passed (0.0 seconds)
+Test Case 'ReturnLabB67Tests.testRecoveryDoesNotInventCompletedTrials' started at 2026-11-30 18:59:37.895
+Test Case 'ReturnLabB67Tests.testRecoveryDoesNotInventCompletedTrials' passed (0.0 seconds)
+Test Case 'ReturnLabB67Tests.testTruncatedDuplicateDetailKeysCannotTrap' started at 2026-11-30 18:59:37.896
+Test Case 'ReturnLabB67Tests.testTruncatedDuplicateDetailKeysCannotTrap' passed (0.0 seconds)
+Test Case 'ReturnLabB67Tests.testWindowEndIsExclusiveAndReleaseDoesNotLeakIntoAttempt' started at 2026-11-30 18:59:37.896
+Test Case 'ReturnLabB67Tests.testWindowEndIsExclusiveAndReleaseDoesNotLeakIntoAttempt' passed (0.0 seconds)
+Test Suite 'ReturnLabB67Tests' passed at 2026-11-30 18:59:37.896
+	 Executed 14 tests, with 0 failures (0 unexpected) in 0.036 (0.036) seconds
+Test Suite 'ReturnLabB69GuideTests' started at 2026-11-30 18:59:37.896
+Test Case 'ReturnLabB69GuideTests.testCancelledRetryAndExplicitSkip' started at 2026-11-30 18:59:37.896
+Test Case 'ReturnLabB69GuideTests.testCancelledRetryAndExplicitSkip' passed (0.0 seconds)
+Test Case 'ReturnLabB69GuideTests.testCloseStillInvalidatesAwaitingConfirmation' started at 2026-11-30 18:59:37.896
+Test Case 'ReturnLabB69GuideTests.testCloseStillInvalidatesAwaitingConfirmation' passed (0.0 seconds)
+Test Case 'ReturnLabB69GuideTests.testCompleteCoverageRequiredForBackSummary' started at 2026-11-30 18:59:37.897
+Test Case 'ReturnLabB69GuideTests.testCompleteCoverageRequiredForBackSummary' passed (0.0 seconds)
+Test Case 'ReturnLabB69GuideTests.testExternalPlanCannotClaimForeground' started at 2026-11-30 18:59:37.897
+Test Case 'ReturnLabB69GuideTests.testExternalPlanCannotClaimForeground' passed (0.0 seconds)
+Test Case 'ReturnLabB69GuideTests.testMismatchedAndOverlappingGroupRejected' started at 2026-11-30 18:59:37.897
+Test Case 'ReturnLabB69GuideTests.testMismatchedAndOverlappingGroupRejected' passed (0.0 seconds)
+Test Case 'ReturnLabB69GuideTests.testPlanSequenceAndIndependentConfirmation' started at 2026-11-30 18:59:37.897
+Test Case 'ReturnLabB69GuideTests.testPlanSequenceAndIndependentConfirmation' passed (0.0 seconds)
+Test Case 'ReturnLabB69GuideTests.testSummaryCountsOnlyDistinctEligibleWindows' started at 2026-11-30 18:59:37.898
+Test Case 'ReturnLabB69GuideTests.testSummaryCountsOnlyDistinctEligibleWindows' passed (0.0 seconds)
+Test Case 'ReturnLabB69GuideTests.testTemporaryForegroundLossDoesNotEraseCompletedWindows' started at 2026-11-30 18:59:37.898
+Test Case 'ReturnLabB69GuideTests.testTemporaryForegroundLossDoesNotEraseCompletedWindows' passed (0.0 seconds)
+Test Suite 'ReturnLabB69GuideTests' passed at 2026-11-30 18:59:37.898
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Suite 'ReturnLabInputB67Tests' started at 2026-11-30 18:59:37.898
+Test Case 'ReturnLabInputB67Tests.testConcurrentOffersStayBoundedAndCountAllOverflow' started at 2026-11-30 18:59:37.898
+Test Case 'ReturnLabInputB67Tests.testConcurrentOffersStayBoundedAndCountAllOverflow' passed (0.003 seconds)
+Test Case 'ReturnLabInputB67Tests.testDisabledSourceCannotLeakIntoNextForegroundSegment' started at 2026-11-30 18:59:37.901
+Test Case 'ReturnLabInputB67Tests.testDisabledSourceCannotLeakIntoNextForegroundSegment' passed (0.0 seconds)
+Test Case 'ReturnLabInputB67Tests.testKeyboardPrivacyAndContextPhaseRules' started at 2026-11-30 18:59:37.902
+Test Case 'ReturnLabInputB67Tests.testKeyboardPrivacyAndContextPhaseRules' passed (0.0 seconds)
+Test Case 'ReturnLabInputB67Tests.testMotionSamplingDoesNotThrottleButtonsOrOtherStream' started at 2026-11-30 18:59:37.902
+Test Case 'ReturnLabInputB67Tests.testMotionSamplingDoesNotThrottleButtonsOrOtherStream' passed (0.0 seconds)
+Test Case 'ReturnLabInputB67Tests.testQueueBoundAndVisibleOverflow' started at 2026-11-30 18:59:37.902
+Test Case 'ReturnLabInputB67Tests.testQueueBoundAndVisibleOverflow' passed (0.006 seconds)
+Test Suite 'ReturnLabInputB67Tests' passed at 2026-11-30 18:59:37.908
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.01 (0.01) seconds
+Test Suite 'SDKB49Tests' started at 2026-11-30 18:59:37.908
+Test Case 'SDKB49Tests.testCanonicalFieldsKeepUnitsAndUnverifiedProvenance' started at 2026-11-30 18:59:37.908
+Test Case 'SDKB49Tests.testCanonicalFieldsKeepUnitsAndUnverifiedProvenance' passed (0.001 seconds)
+Test Case 'SDKB49Tests.testFullLegacyListCanAttachOriginalWithoutAddingNinthEntry' started at 2026-11-30 18:59:37.909
+Test Case 'SDKB49Tests.testFullLegacyListCanAttachOriginalWithoutAddingNinthEntry' passed (0.007 seconds)
+Test Case 'SDKB49Tests.testLegacyMetadataIsRetainedWithoutInventedOriginal' started at 2026-11-30 18:59:37.915
+Test Case 'SDKB49Tests.testLegacyMetadataIsRetainedWithoutInventedOriginal' passed (0.0 seconds)
+Test Case 'SDKB49Tests.testOriginalRetentionDuplicateAndInvalidCleanup' started at 2026-11-30 18:59:37.916
+Test Case 'SDKB49Tests.testOriginalRetentionDuplicateAndInvalidCleanup' passed (0.007 seconds)
+Test Case 'SDKB49Tests.testRejectsOversizeEmptyAndSymlinkSources' started at 2026-11-30 18:59:37.923
+Test Case 'SDKB49Tests.testRejectsOversizeEmptyAndSymlinkSources' passed (0.002 seconds)
+Test Case 'SDKB49Tests.testRejectsUnrecognizedInvalidAndConflictingData' started at 2026-11-30 18:59:37.925
+Test Case 'SDKB49Tests.testRejectsUnrecognizedInvalidAndConflictingData' passed (0.001 seconds)
+Test Suite 'SDKB49Tests' passed at 2026-11-30 18:59:37.926
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.018 (0.018) seconds
+Test Suite 'SpeedBenchmarkB83Tests' started at 2026-11-30 18:59:37.926
+Test Case 'SpeedBenchmarkB83Tests.testFrequencyIsMeasuredNotAdvertised' started at 2026-11-30 18:59:37.926
+Test Case 'SpeedBenchmarkB83Tests.testFrequencyIsMeasuredNotAdvertised' passed (0.0 seconds)
+Test Case 'SpeedBenchmarkB83Tests.testPartialRunIsExportableButNotComplete' started at 2026-11-30 18:59:37.926
+Test Case 'SpeedBenchmarkB83Tests.testPartialRunIsExportableButNotComplete' passed (0.003 seconds)
+Test Case 'SpeedBenchmarkB83Tests.testRejectsMismatchedDirectionCommandAndPayload' started at 2026-11-30 18:59:37.929
+Test Case 'SpeedBenchmarkB83Tests.testRejectsMismatchedDirectionCommandAndPayload' passed (0.0 seconds)
+Test Case 'SpeedBenchmarkB83Tests.testRideOnlySummaryAndIncompleteFlags' started at 2026-11-30 18:59:37.930
+Test Case 'SpeedBenchmarkB83Tests.testRideOnlySummaryAndIncompleteFlags' passed (0.001 seconds)
+Test Case 'SpeedBenchmarkB83Tests.testSpeedAndPowerReplyVariants' started at 2026-11-30 18:59:37.930
+Test Case 'SpeedBenchmarkB83Tests.testSpeedAndPowerReplyVariants' passed (0.0 seconds)
+Test Suite 'SpeedBenchmarkB83Tests' passed at 2026-11-30 18:59:37.930
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.005 (0.005) seconds
+Test Suite 'SpeedBenchmarkB84Tests' started at 2026-11-30 18:59:37.931
+Test Case 'SpeedBenchmarkB84Tests.testLegacyAndSpecificBudget' started at 2026-11-30 18:59:37.931
+Test Case 'SpeedBenchmarkB84Tests.testLegacyAndSpecificBudget' passed (0.0 seconds)
+Test Case 'SpeedBenchmarkB84Tests.testQualityDistinguishesStaleDuplicateAndSimulatedGPS' started at 2026-11-30 18:59:37.931
+Test Case 'SpeedBenchmarkB84Tests.testQualityDistinguishesStaleDuplicateAndSimulatedGPS' passed (0.3 seconds)
+Test Case 'SpeedBenchmarkB84Tests.testRateFinalizedOnceAndInvalidSamplesCannotPass' started at 2026-11-30 18:59:38.231
+Test Case 'SpeedBenchmarkB84Tests.testRateFinalizedOnceAndInvalidSamplesCannotPass' passed (0.0 seconds)
+Test Suite 'SpeedBenchmarkB84Tests' passed at 2026-11-30 18:59:38.231
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.3 (0.3) seconds
+Test Suite 'SpeedBenchmarkB85Tests' started at 2026-11-30 18:59:38.231
+Test Case 'SpeedBenchmarkB85Tests.testCompleteSyntheticJourney' started at 2026-11-30 18:59:38.231
+Test Case 'SpeedBenchmarkB85Tests.testCompleteSyntheticJourney' passed (0.341 seconds)
+Test Case 'SpeedBenchmarkB85Tests.testMissingMovementAndPhysicalDisconnectCoverage' started at 2026-11-30 18:59:38.572
+Test Case 'SpeedBenchmarkB85Tests.testMissingMovementAndPhysicalDisconnectCoverage' passed (0.112 seconds)
+Test Case 'SpeedBenchmarkB85Tests.testWarmupRequiresRealFreshUniqueSamplesAndPermission' started at 2026-11-30 18:59:38.683
+Test Case 'SpeedBenchmarkB85Tests.testWarmupRequiresRealFreshUniqueSamplesAndPermission' passed (0.003 seconds)
+Test Suite 'SpeedBenchmarkB85Tests' passed at 2026-11-30 18:59:38.686
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.455 (0.455) seconds
+Test Suite 'SpeedBenchmarkB86Tests' started at 2026-11-30 18:59:38.686
+Test Case 'SpeedBenchmarkB86Tests.testActualSampleTimeGateAndAuthorization' started at 2026-11-30 18:59:38.686
+Test Case 'SpeedBenchmarkB86Tests.testActualSampleTimeGateAndAuthorization' passed (0.001 seconds)
+Test Case 'SpeedBenchmarkB86Tests.testB86RecoveryToVerifiedZIPAndPartialRideExport' started at 2026-11-30 18:59:38.687
+Test Case 'SpeedBenchmarkB86Tests.testB86RecoveryToVerifiedZIPAndPartialRideExport' passed (10.604 seconds)
+Test Case 'SpeedBenchmarkB86Tests.testCompleteAndPhoneOnlyJourneysRoundTrip' started at 2026-11-30 18:59:49.291
+Test Case 'SpeedBenchmarkB86Tests.testCompleteAndPhoneOnlyJourneysRoundTrip' passed (0.506 seconds)
+Test Case 'SpeedBenchmarkB86Tests.testJournalRoundTripAndFinalWins' started at 2026-11-30 18:59:49.797
+Test Case 'SpeedBenchmarkB86Tests.testJournalRoundTripAndFinalWins' passed (2.556 seconds)
+Test Case 'SpeedBenchmarkB86Tests.testSixRateSweepAndBoundedRecovery' started at 2026-11-30 18:59:52.353
+Test Case 'SpeedBenchmarkB86Tests.testSixRateSweepAndBoundedRecovery' passed (0.0 seconds)
+Test Suite 'SpeedBenchmarkB86Tests' passed at 2026-11-30 18:59:52.354
+	 Executed 5 tests, with 0 failures (0 unexpected) in 13.667 (13.667) seconds
+Test Suite 'TraceCoreTests' started at 2026-11-30 18:59:52.354
+Test Case 'TraceCoreTests.testCandidateAnalysisRequiresRepeatedEvidenceAndExportsOnlySummary' started at 2026-11-30 18:59:52.354
+Test Case 'TraceCoreTests.testCandidateAnalysisRequiresRepeatedEvidenceAndExportsOnlySummary' passed (0.05 seconds)
+Test Case 'TraceCoreTests.testCandidateWindowsAreIndependentAndDoNotChangeReport' started at 2026-11-30 18:59:52.404
+Test Case 'TraceCoreTests.testCandidateWindowsAreIndependentAndDoNotChangeReport' passed (0.004 seconds)
+Test Case 'TraceCoreTests.testClockAndUploadRevisionIsolation' started at 2026-11-30 18:59:52.408
+Test Case 'TraceCoreTests.testClockAndUploadRevisionIsolation' passed (0.012 seconds)
+Test Case 'TraceCoreTests.testConfirmedButtonTrialAndSafeStop' started at 2026-11-30 18:59:52.420
+Test Case 'TraceCoreTests.testConfirmedButtonTrialAndSafeStop' passed (0.014 seconds)
+Test Case 'TraceCoreTests.testConfirmedWindowsOnlyAndBoundedPatterns' started at 2026-11-30 18:59:52.434
+Test Case 'TraceCoreTests.testConfirmedWindowsOnlyAndBoundedPatterns' passed (0.008 seconds)
+Test Case 'TraceCoreTests.testDiagnosticPurposeAndSlots' started at 2026-11-30 18:59:52.442
+Test Case 'TraceCoreTests.testDiagnosticPurposeAndSlots' passed (0.002 seconds)
+Test Case 'TraceCoreTests.testEventCap' started at 2026-11-30 18:59:52.444
+Test Case 'TraceCoreTests.testEventCap' passed (0.001 seconds)
+Test Case 'TraceCoreTests.testHandleReuseAndFragmentRejection' started at 2026-11-30 18:59:52.445
+Test Case 'TraceCoreTests.testHandleReuseAndFragmentRejection' passed (0.004 seconds)
+Test Case 'TraceCoreTests.testLittleEndianAndNonATT' started at 2026-11-30 18:59:52.449
+Test Case 'TraceCoreTests.testLittleEndianAndNonATT' passed (0.0 seconds)
+Test Case 'TraceCoreTests.testLongerProjectionWindowIsBoundedByNextMarker' started at 2026-11-30 18:59:52.449
+Test Case 'TraceCoreTests.testLongerProjectionWindowIsBoundedByNextMarker' passed (0.106 seconds)
+Test Case 'TraceCoreTests.testPacketCoverageAccounting' started at 2026-11-30 18:59:52.555
+Test Case 'TraceCoreTests.testPacketCoverageAccounting' passed (0.004 seconds)
+Test Case 'TraceCoreTests.testPacketLoggerMetadataOnlyAndWindow' started at 2026-11-30 18:59:52.560
+Test Case 'TraceCoreTests.testPacketLoggerMetadataOnlyAndWindow' passed (0.006 seconds)
+Test Case 'TraceCoreTests.testPrivacyAndAggregation' started at 2026-11-30 18:59:52.565
+Test Case 'TraceCoreTests.testPrivacyAndAggregation' passed (0.014 seconds)
+Test Case 'TraceCoreTests.testProjectionOrderAndPersistentReceipt' started at 2026-11-30 18:59:52.580
+Test Case 'TraceCoreTests.testProjectionOrderAndPersistentReceipt' passed (0.002 seconds)
+Test Case 'TraceCoreTests.testProjectionWindowsDoNotDoubleCountAndKeepDirection' started at 2026-11-30 18:59:52.582
+Test Case 'TraceCoreTests.testProjectionWindowsDoNotDoubleCountAndKeepDirection' passed (0.003 seconds)
+Test Case 'TraceCoreTests.testRecorderBoundsAndLateEvents' started at 2026-11-30 18:59:52.585
+Test Case 'TraceCoreTests.testRecorderBoundsAndLateEvents' passed (0.0 seconds)
+Test Case 'TraceCoreTests.testRepositoryRestriction' started at 2026-11-30 18:59:52.585
+Test Case 'TraceCoreTests.testRepositoryRestriction' passed (0.009 seconds)
+Test Case 'TraceCoreTests.testRevisionMigrationAndConfirmationReserve' started at 2026-11-30 18:59:52.594
+Test Case 'TraceCoreTests.testRevisionMigrationAndConfirmationReserve' passed (0.101 seconds)
+Test Case 'TraceCoreTests.testTruncationAndMalformedInput' started at 2026-11-30 18:59:52.695
+Test Case 'TraceCoreTests.testTruncationAndMalformedInput' passed (0.003 seconds)
+Test Suite 'TraceCoreTests' passed at 2026-11-30 18:59:52.698
+	 Executed 19 tests, with 0 failures (0 unexpected) in 0.344 (0.344) seconds
+Test Suite 'UploadTransactionTests' started at 2026-11-30 18:59:52.698
+Test Case 'UploadTransactionTests.testLostResponseAndConflictReadback' started at 2026-11-30 18:59:52.698
+Test Case 'UploadTransactionTests.testLostResponseAndConflictReadback' passed (0.002 seconds)
+Test Case 'UploadTransactionTests.testMobileEligibleCreateAndNoOverwrite' started at 2026-11-30 18:59:52.700
+Test Case 'UploadTransactionTests.testMobileEligibleCreateAndNoOverwrite' passed (0.036 seconds)
+Test Case 'UploadTransactionTests.testOfflineAndMissingStorageClassification' started at 2026-11-30 18:59:52.736
+Test Case 'UploadTransactionTests.testOfflineAndMissingStorageClassification' passed (0.0 seconds)
+Test Case 'UploadTransactionTests.testRefusesPublicRepositoryAndConflictingContents' started at 2026-11-30 18:59:52.737
+Test Case 'UploadTransactionTests.testRefusesPublicRepositoryAndConflictingContents' passed (0.101 seconds)
+Test Suite 'UploadTransactionTests' passed at 2026-11-30 18:59:52.838
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.139 (0.139) seconds
+Test Suite 'WizardEvidenceTests' started at 2026-11-30 18:59:52.838
+Test Case 'WizardEvidenceTests.testClockRollbackAndDrift' started at 2026-11-30 18:59:52.838
+Test Case 'WizardEvidenceTests.testClockRollbackAndDrift' passed (0.0 seconds)
+Test Case 'WizardEvidenceTests.testInterruptedStageNeverFabricatesCompletion' started at 2026-11-30 18:59:52.838
+Test Case 'WizardEvidenceTests.testInterruptedStageNeverFabricatesCompletion' passed (0.0 seconds)
+Test Case 'WizardEvidenceTests.testNetworkLabelsDoNotConfirmOwnership' started at 2026-11-30 18:59:52.838
+Test Case 'WizardEvidenceTests.testNetworkLabelsDoNotConfirmOwnership' passed (0.0 seconds)
+Test Case 'WizardEvidenceTests.testReportContainsOnlyMetadataAndUnverifiedState' started at 2026-11-30 18:59:52.838
+Test Case 'WizardEvidenceTests.testReportContainsOnlyMetadataAndUnverifiedState' passed (0.0 seconds)
+Test Suite 'WizardEvidenceTests' passed at 2026-11-30 18:59:52.838
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'WizardOperationEvidenceTests' started at 2026-11-30 18:59:52.838
+Test Case 'WizardOperationEvidenceTests.testB46InputProbeRoundtripAndBounds' started at 2026-11-30 18:59:52.838
+Test Case 'WizardOperationEvidenceTests.testB46InputProbeRoundtripAndBounds' passed (0.0 seconds)
+Test Case 'WizardOperationEvidenceTests.testBudgetAndClockCannotRestartExpiredObservation' started at 2026-11-30 18:59:52.839
+Test Case 'WizardOperationEvidenceTests.testBudgetAndClockCannotRestartExpiredObservation' passed (0.0 seconds)
+Test Case 'WizardOperationEvidenceTests.testDistinctDeliveryModesAndNetworkUpdates' started at 2026-11-30 18:59:52.839
+Test Case 'WizardOperationEvidenceTests.testDistinctDeliveryModesAndNetworkUpdates' passed (0.0 seconds)
+Test Case 'WizardOperationEvidenceTests.testEventBoundAndOrigin' started at 2026-11-30 18:59:52.839
+Test Case 'WizardOperationEvidenceTests.testEventBoundAndOrigin' passed (0.002 seconds)
+Test Case 'WizardOperationEvidenceTests.testOldReportOmitsOptionalOperationEvidence' started at 2026-11-30 18:59:52.841
+Test Case 'WizardOperationEvidenceTests.testOldReportOmitsOptionalOperationEvidence' passed (0.0 seconds)
+Test Case 'WizardOperationEvidenceTests.testRejectMismatchedInputAndSimulation' started at 2026-11-30 18:59:52.842
+Test Case 'WizardOperationEvidenceTests.testRejectMismatchedInputAndSimulation' passed (0.0 seconds)
+Test Suite 'WizardOperationEvidenceTests' passed at 2026-11-30 18:59:52.842
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.003 (0.003) seconds
+Test Suite 'debug.xctest' passed at 2026-11-30 18:59:52.842
+	 Executed 321 tests, with 0 failures (0 unexpected) in 50.076 (50.076) seconds
+Test Suite 'All tests' passed at 2026-11-30 18:59:52.842
+	 Executed 321 tests, with 0 failures (0 unexpected) in 50.076 (50.076) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.2.1 (c9d57c83568b06d)
+↳ Target Platform: x86_64-unknown-linux-gnu
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.

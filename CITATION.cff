@@ -5,10 +5,10 @@ type: software
 authors:
   - name: "AndrewLiang9998"
 title: "NineBotTrace: NoRoot vehicle input and Bluetooth evidence research studio"
-version: "0.9.49"
+version: "0.9.60"
 repository-code: "https://github.com/AndrewLiang9998/NineBotTrace"
 url: "https://github.com/AndrewLiang9998/NineBotTrace"
-abstract: "iOS non-root research application for handlebar input, BLE broadcast/GATT observation, media input, projection context and export of source-preserving diagnostic evidence. Build 77 is a source candidate; native and vehicle validation are pending."
+abstract: "iOS non-root research application for handlebar input, BLE broadcast/GATT observation, media input, projection context and export of source-preserving diagnostic evidence. Build 88 is a source candidate; native and vehicle validation are pending."
 keywords:
   - "Bluetooth"
   - "iOS"

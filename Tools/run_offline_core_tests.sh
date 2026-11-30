@@ -15,7 +15,7 @@ for f in "$ROOT"/Core/*.swift; do
   esac
 done
 for f in "$ROOT"/Tests/*.swift; do
-  case "$(basename "$f")" in LocalCaptureStoreTests.swift|IntegrationB49Tests.swift|SDKB49Tests.swift|EvidenceCatalogB72Tests.swift) ;; *) cp "$f" "$TMP/Tests/" ;; esac
+  case "$(basename "$f")" in LocalCaptureStoreTests.swift|IntegrationB49Tests.swift|SDKB49Tests.swift|EvidenceCatalogB72Tests.swift|SpeedBenchmarkB83Tests.swift|SpeedBenchmarkB84Tests.swift) ;; *) cp "$f" "$TMP/Tests/" ;; esac
 done
 cat > "$TMP/Package.swift" <<'SWIFT'
 // swift-tools-version: 5.9
@@ -27,6 +27,6 @@ let package = Package(name: "NineBotTraceOfflineCore", platforms: [.macOS(.v13),
 SWIFT
 printf '%s\n' 'OFFLINE SUBSET ONLY: no Apple SDK; this does not run the complete Package.swift suite.'
 printf '%s\n' 'Excluded production sources: LocalCaptureStore.swift, EvidenceCatalog.swift, EvidenceBundle.swift.'
-printf '%s\n' 'Excluded tests: LocalCaptureStoreTests.swift, IntegrationB49Tests.swift, SDKB49Tests.swift, EvidenceCatalogB72Tests.swift.'
+printf '%s\n' 'Excluded tests: LocalCaptureStoreTests.swift, IntegrationB49Tests.swift, SDKB49Tests.swift, EvidenceCatalogB72Tests.swift, SpeedBenchmarkB83Tests.swift, SpeedBenchmarkB84Tests.swift (use run_b81_export_probe.sh).'
 cd "$TMP"
 swift test --jobs 4 "$@"

@@ -3,6 +3,21 @@ import XCTest
 @testable import TraceCore
 
 final class GuidedB53Tests: XCTestCase {
+    func testB81RequiredKeysProgressAndRetest() throws {
+        var g = WizardGuidedKeys()
+        XCTAssertEqual(g.completedRequiredCount, 0); XCTAssertEqual(g.nextRequiredKey, .up)
+        func confirm(_ key: WizardInputKind, at start: Double) {
+            XCTAssertTrue(g.start(key, at: start))
+            for offset in [1.5, 4.0, 5.0, 7.5, 8.5, 11.0] { XCTAssertTrue(g.tick(at: start + offset)) }
+            XCTAssertTrue(g.finish(at: start + 11.5, as: .confirmed))
+        }
+        confirm(.up, at: 1); XCTAssertEqual(g.completedRequiredCount, 1); XCTAssertEqual(g.nextRequiredKey, .down)
+        confirm(.up, at: 15); XCTAssertEqual(g.completedRequiredCount, 1)
+        XCTAssertTrue(g.start(.down, at: 30)); XCTAssertTrue(g.finish(at: 31, as: .cancelled)); XCTAssertEqual(g.nextRequiredKey, .down)
+        for (i, key) in WizardGuidedKeys.requiredKeys.dropFirst().enumerated() { confirm(key, at: 45 + Double(i * 15)) }
+        XCTAssertEqual(g.completedRequiredCount, 6); XCTAssertNil(g.nextRequiredKey)
+        XCTAssertTrue(g.consistent)
+    }
     func testThreeIndependentWindowsAndHumanConfirmation() throws {
         var guide=WizardGuidedKeys()
         XCTAssertTrue(guide.start(.up,at:10,mediaTest:true))

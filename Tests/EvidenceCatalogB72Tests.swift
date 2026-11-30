@@ -30,6 +30,33 @@ final class EvidenceCatalogB72Tests: XCTestCase {
          "events": [], "totalEvents": 0, "droppedEvents": 0]
     }
 
+    func testB81QuickExportUsesExactWizardAndDeduplicatesRecoveryPointer() throws {
+        let id = UUID(), old = UUID()
+        let object: [String: Any] = ["id": id.uuidString, "timeline": [], "step": 5, "startedWall": 1000]
+        let path = "WizardDiagnostics/" + id.uuidString + ".json"
+        try putJSON(path, object)
+        try putJSON("WizardDiagnostics/current.json", object)
+        let original = "WizardDiagnostics/Originals/" + id.uuidString + "/capture.pklg"
+        try put(original, Data([1,2,3]))
+        try putJSON("WizardDiagnostics/" + old.uuidString + ".json", ["id": old.uuidString, "timeline": [], "step": 5])
+        let rows = try EvidenceCatalog.scan(applicationSupport: support).records
+        XCTAssertFalse(EvidenceCatalog.visibleRecords(rows).contains { $0.relativePath == "WizardDiagnostics/current.json" })
+        XCTAssertEqual(Set(EvidenceCatalog.wizardExportRecords(session: id, records: rows).map(\.relativePath)), Set([path, original]))
+        XCTAssertTrue(EvidenceCatalog.wizardExportRecords(session: UUID(), records: rows).isEmpty)
+        try FileManager.default.removeItem(at: support.appendingPathComponent(path))
+        let recovery = try EvidenceCatalog.scan(applicationSupport: support).records
+        XCTAssertTrue(EvidenceCatalog.visibleRecords(recovery).contains { $0.relativePath == "WizardDiagnostics/current.json" })
+        XCTAssertEqual(EvidenceCatalog.wizardExportRecords(session: id, records: recovery).count, 2)
+    }
+    func testB81LatestIgnoresIntegritySidecars() throws {
+        let url = try putJSON("ReturnKeyLab-v2/latest.json", minimal())
+        let sidecar = try putJSON("GATTObservations/a.jsonl.sha256.json", ["expectedSHA256": "test"])
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1000)], ofItemAtPath: url.path)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2000)], ofItemAtPath: sidecar.path)
+        let rows = try EvidenceCatalog.scan(applicationSupport: support).records
+        XCTAssertEqual(EvidenceCatalog.latestExportRecords(rows).map(\.name), ["latest.json"])
+    }
+
     func testReadOnlyInventoryDistinguishesZeroUnknownCorruptAndUnrelated() throws {
         let raw = Data([0, 1, 2, 3])
         try put("WizardDiagnostics/Originals/session/raw.pklg", raw)
@@ -110,7 +137,7 @@ final class EvidenceCatalogB72Tests: XCTestCase {
         let link = temp.appendingPathComponent("link.pklg")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
         XCTAssertThrowsError(try EvidenceCatalog.retainExternal(from: link, applicationSupport: support))
-        let bad = temp.appendingPathComponent("bad.txt"); try Data([1]).write(to: bad)
+        let bad = temp.appendingPathComponent("bad.exe"); try Data([1]).write(to: bad)
         XCTAssertThrowsError(try EvidenceCatalog.retainExternal(from: bad, applicationSupport: support))
         try Data().write(to: source)
         XCTAssertThrowsError(try EvidenceCatalog.retainExternal(from: source, applicationSupport: support))

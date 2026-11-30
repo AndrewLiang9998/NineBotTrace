@@ -104,7 +104,7 @@ def stream_pklg_summary(path: Path, max_bytes: int = 128 * 1024 * 1024, max_time
     if first is not None:
         for stage, epoch in (("log_interval_start", first), ("log_interval_end", last)):
             events.append({"epoch": epoch, "timeBasis": "hci-record-timestamp", "source": "packetlogger-pklg", "stage": stage, "category": "log_coverage"})
-    return {"tool": "NineBotTrace-DesktopCompanion-0.9.49-B77", "fileBytes": size,
+    return {"tool": "NineBotTrace-DesktopCompanion-0.9.60-B88", "fileBytes": size,
             "integrityStatus": integrity, "corruptOffset": corrupt, "totalRecords": total,
             "aclRecordCount": acl, "bytesInspected": offset, "fileFullyInspected": integrity == "valid",
             "timelineEvents": events[:max(0, max_timeline_events)],
@@ -450,7 +450,7 @@ def sanitize_extended_wizard_metadata(wizard):
             try: result[output] = validator(wizard[field])
             except ValueError: failures.append(field + "_invalid")
     if "captureBuild" in wizard:
-        if wizard["captureBuild"] in ("0.9.24-B52","0.9.25-B53","0.9.26-B54","0.9.27-B55","0.9.28-B56","0.9.29-B57","0.9.30-B58","0.9.31-B59","0.9.32-B60","0.9.33-B61","0.9.34-B62","0.9.35-B63","0.9.36-B64","0.9.37-B65","0.9.38-B66","0.9.39-B67","0.9.40-B68","0.9.41-B69","0.9.42-B70","0.9.43-B71","0.9.44-B72","0.9.45-B73","0.9.46-B74","0.9.47-B75","0.9.48-B76","0.9.49-B77"): result["wizardCaptureBuild"] = wizard["captureBuild"]
+        if wizard["captureBuild"] in ("0.9.24-B52","0.9.25-B53","0.9.26-B54","0.9.27-B55","0.9.28-B56","0.9.29-B57","0.9.30-B58","0.9.31-B59","0.9.32-B60","0.9.33-B61","0.9.34-B62","0.9.35-B63","0.9.36-B64","0.9.37-B65","0.9.38-B66","0.9.39-B67","0.9.40-B68","0.9.41-B69","0.9.42-B70","0.9.43-B71","0.9.44-B72","0.9.45-B73","0.9.46-B74","0.9.47-B75","0.9.48-B76","0.9.49-B77","0.9.53-B81","0.9.54-B82","0.9.55-B83","0.9.56-B84","0.9.57-B85","0.9.58-B86","0.9.59-B87","0.9.60-B88"): result["wizardCaptureBuild"] = wizard["captureBuild"]
         else: failures.append("captureBuild_invalid")
     if "buttonOnly" in wizard:
         value=wizard["buttonOnly"];op=wizard.get("operationEvidence")
@@ -1141,7 +1141,7 @@ def merge_multi_source(wizard_json: Optional[Path], desktop_jsonl: Optional[Path
             if capture.get("queueDroppedEvents", 0): mobile_health["reasons"].append("inputCapture_queueDroppedEvents")
             if any(i["state"] == "paused" for i in capture["intervals"]): mobile_health["reasons"].append("inputListeningPaused")
         if mobile_health["reasons"] and not wizard_operation["simulated"]: mobile_health["status"] = "partialObservation"
-    return {"tool":"NineBotTrace-MultiSourceMerger-0.9.49-B77","allowlistSanitized":True,"gattObservation":gatt_summary,
+    return {"tool":"NineBotTrace-MultiSourceMerger-0.9.60-B88","allowlistSanitized":True,"gattObservation":gatt_summary,
             "sourcesPresent":sources,"mergedTimelineCount":total,"emittedTimelineCount":len(events),"omittedTimelineCount":omitted,"rejectedEventCount":rejected,
             "untimedEventCount":untimed,"wizardPreviouslyOmittedEvents":wizard_omitted,"timeline":events,"inputErrors":input_errors,"wizardClockValid":clock_valid,"wizardOutcome":wizard_outcome,
             "pklgIntegrityStatus":summary["integrityStatus"] if summary else None,
@@ -1159,7 +1159,7 @@ def merge_multi_source(wizard_json: Optional[Path], desktop_jsonl: Optional[Path
             "clockAlignment":"unverified_separate_time_bases","syncNote":"No cross-source clock calibration established. Events are sorted within each clock basis only; missing times remain null. Do not infer exact event ordering across sources."}
 
 def main():
-    ap = argparse.ArgumentParser(description="NineBotTrace v0.9.49 Cross-Platform Desktop Companion (Windows/macOS/Linux)")
+    ap = argparse.ArgumentParser(description="NineBotTrace v0.9.60 Cross-Platform Desktop Companion (Windows/macOS/Linux)")
     ap.add_argument("--check-env", action="store_true", help="Check installed desktop diagnostic backends")
     ap.add_argument("--devices", action="store_true", help="List connected iOS USB devices (anonymized count)")
     ap.add_argument("--udid", type=str, default=None, help="Target iPhone UDID for live session")

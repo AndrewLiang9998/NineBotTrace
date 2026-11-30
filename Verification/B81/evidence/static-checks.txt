@@ -1,0 +1,6 @@
+Swift syntax parse PASS
+PASS: NineBotTraceLiveActivity: 2 source files, 0 resources, no duplicate basenames
+PASS: NineBotTraceUITests: 1 source files, 0 resources, no duplicate basenames
+PASS: NineBotTrace: 35 source files, 5 resources, no duplicate basenames
+PASS: source attribution guard (not a signature or runtime license check)
+PASS: B77 source scope guard (isolated GATT/media ownership, explicit radio survey, gated single TCP endpoint, user-directed transfer)

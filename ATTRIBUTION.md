@@ -6,11 +6,11 @@
 
 **推荐格式：**
 
-> 来源：AndrewLiang9998，*NineBotTrace*（v0.9.49 / B77），GitHub：https://github.com/AndrewLiang9998/NineBotTrace （访问日期：YYYY-MM-DD）。如有修改，请注明“基于 NineBotTrace 修改，非原项目正式发布”。
+> 来源：AndrewLiang9998，*NineBotTrace*（v0.9.57 / B85），GitHub：https://github.com/AndrewLiang9998/NineBotTrace （访问日期：YYYY-MM-DD）。如有修改，请注明“基于 NineBotTrace 修改，非原项目正式发布”。
 
 **英文格式：**
 
-> Based on **NineBotTrace**, maintained by **AndrewLiang9998**, v0.9.49 (B77), source: https://github.com/AndrewLiang9998/NineBotTrace (accessed YYYY-MM-DD). Modified version; not an official upstream release.
+> Based on **NineBotTrace**, maintained by **AndrewLiang9998**, v0.9.57 (B85), source: https://github.com/AndrewLiang9998/NineBotTrace (accessed YYYY-MM-DD). Modified version; not an official upstream release.
 
 ## 2. 不得模糊已验证与未验证的范围
 
@@ -33,7 +33,7 @@ App 首页、关于页与新生成的统一证据包声明原项目、公开维�
 
 - 仓库：https://github.com/AndrewLiang9998/NineBotTrace
 - 维护者／公开署名：**AndrewLiang9998**
-- 当前整合版：**NineBotTrace NoRoot v0.9.49 / Build 77**
+- 当前整合版：**NineBotTrace NoRoot v0.9.59 / Build 87**
 - 对应研究范围：iPhone 公开输入与蓝牙观察、用户系统日志导入、仪表投屏背景条件、证据包整理与检验
 - 非九号官方产品；不代表 Apple、Segway-Ninebot 或任何设备厂商立场。
 
@@ -42,3 +42,6 @@ GitHub 支持在根目录放置 `CITATION.cff`；对有权限浏览本仓库的�
 ## English summary
 
 For authorized reuse, redistribution, modified versions, tutorials and publications, retain the original project name, maintainer, repository and version and identify any modifications. Citation does not grant a software license; existing copyright and third-party terms remain in effect. Source checks and declared generator identity are not unremovable watermarks, digital signatures or remote licensing.
+
+
+B83 复用 NineBotPlay 用户提供的 B119 组件，保留 AGPLv3 许可文本与来源。对外发行前须解决整体许可兼容性与源代码义务；参见 [Reuse](Verification/B83/Reuse.md)。

@@ -1,0 +1,80 @@
+Building for debugging...
+[0/17] Write sources
+[3/17] Compiling CSHA dummy.c
+[4/17] Compiling ArchiveReader ArchiveReader.c
+[5/17] Write swift-version--1BA0962812E73E12.txt
+[7/19] Emitting module CryptoKit
+[8/19] Compiling CryptoKit SHA.swift
+/tmp/trace-b81-probe.ExMdOr91/CryptoKit/SHA.swift:5:45: warning: 'SHA256_Init' is deprecated [#DeprecatedDeclaration]
+ 3 | public struct SHA256 {
+ 4 |     private var ctx: SHA256_CTX
+ 5 |     public init() { ctx = SHA256_CTX(); _ = SHA256_Init(&ctx) }
+   |                                             `- warning: 'SHA256_Init' is deprecated [#DeprecatedDeclaration]
+ 6 |     public mutating func update(data: Data) {
+ 7 |         data.withUnsafeBytes { p in _ = SHA256_Update(&ctx, p.baseAddress, p.count) }
+
+/tmp/trace-b81-probe.ExMdOr91/CryptoKit/SHA.swift:7:41: warning: 'SHA256_Update' is deprecated [#DeprecatedDeclaration]
+ 5 |     public init() { ctx = SHA256_CTX(); _ = SHA256_Init(&ctx) }
+ 6 |     public mutating func update(data: Data) {
+ 7 |         data.withUnsafeBytes { p in _ = SHA256_Update(&ctx, p.baseAddress, p.count) }
+   |                                         `- warning: 'SHA256_Update' is deprecated [#DeprecatedDeclaration]
+ 8 |     }
+ 9 |     public func finalize() -> [UInt8] {
+
+/tmp/trace-b81-probe.ExMdOr91/CryptoKit/SHA.swift:11:13: warning: 'SHA256_Final' is deprecated [#DeprecatedDeclaration]
+ 9 |     public func finalize() -> [UInt8] {
+10 |         var copy = ctx; var output = [UInt8](repeating: 0, count: 32)
+11 |         _ = SHA256_Final(&output, &copy); return output
+   |             `- warning: 'SHA256_Final' is deprecated [#DeprecatedDeclaration]
+12 |     }
+13 |     public static func hash(data: Data) -> [UInt8] { var h = Self(); h.update(data: data); return h.finalize() }
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[9/20] Wrapping AST for CryptoKit for debugging
+[11/34] Emitting module TraceCore
+[12/38] Compiling TraceCore ArchiveImport.swift
+[13/38] Compiling TraceCore CaptureSession.swift
+[14/38] Compiling TraceCore EvidenceBundle.swift
+[15/38] Compiling TraceCore EvidenceCatalog.swift
+[16/38] Compiling TraceCore GuidedKeys.swift
+[17/38] Compiling TraceCore LocalCaptureStore.swift
+[18/38] Compiling TraceCore MediaDiagnostics.swift
+[19/38] Compiling TraceCore PacketLogger.swift
+[20/38] Compiling TraceCore ProjectionSurveyEvidence.swift
+[21/38] Compiling TraceCore RadioSurveyEvidence.swift
+/tmp/trace-b81-probe.ExMdOr91/Core/SpeedBenchmarkEvidence.swift:325:16: error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+323 |         let sm = speed.filter { ($0.value ?? 0) > 2 }.count
+324 |         let gm = Set(gps.filter { $0.speedMPS*3.6 > 2 }.map(\.sampleEpoch)).count
+325 |         return .init(rideSeconds: duration, speedMaxGapMS: s, gpsMaxGapMS: g, imuMaxGapMS: m,
+    |                `- error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+326 |                      speedMovingSamples: sm, gpsMovingSamples: gm, powerReplies: reads.filter { $0.register == SpeedReplyPolicy.power }.count,
+327 |                      gpsAbove25Samples: uniqueGPS.filter { $0.speedMPS*3.6 > 25 }.count,
+[22/38] Compiling TraceCore ReturnLabEvidence.swift
+/tmp/trace-b81-probe.ExMdOr91/Core/SpeedBenchmarkEvidence.swift:325:16: error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+323 |         let sm = speed.filter { ($0.value ?? 0) > 2 }.count
+324 |         let gm = Set(gps.filter { $0.speedMPS*3.6 > 2 }.map(\.sampleEpoch)).count
+325 |         return .init(rideSeconds: duration, speedMaxGapMS: s, gpsMaxGapMS: g, imuMaxGapMS: m,
+    |                `- error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+326 |                      speedMovingSamples: sm, gpsMovingSamples: gm, powerReplies: reads.filter { $0.register == SpeedReplyPolicy.power }.count,
+327 |                      gpsAbove25Samples: uniqueGPS.filter { $0.speedMPS*3.6 > 25 }.count,
+[23/38] Compiling TraceCore ReturnLabInputEvidence.swift
+/tmp/trace-b81-probe.ExMdOr91/Core/SpeedBenchmarkEvidence.swift:325:16: error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+323 |         let sm = speed.filter { ($0.value ?? 0) > 2 }.count
+324 |         let gm = Set(gps.filter { $0.speedMPS*3.6 > 2 }.map(\.sampleEpoch)).count
+325 |         return .init(rideSeconds: duration, speedMaxGapMS: s, gpsMaxGapMS: g, imuMaxGapMS: m,
+    |                `- error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+326 |                      speedMovingSamples: sm, gpsMovingSamples: gm, powerReplies: reads.filter { $0.register == SpeedReplyPolicy.power }.count,
+327 |                      gpsAbove25Samples: uniqueGPS.filter { $0.speedMPS*3.6 > 25 }.count,
+[24/38] Compiling TraceCore SpeedBenchmarkEvidence.swift
+/tmp/trace-b81-probe.ExMdOr91/Core/SpeedBenchmarkEvidence.swift:325:16: error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+323 |         let sm = speed.filter { ($0.value ?? 0) > 2 }.count
+324 |         let gm = Set(gps.filter { $0.speedMPS*3.6 > 2 }.map(\.sampleEpoch)).count
+325 |         return .init(rideSeconds: duration, speedMaxGapMS: s, gpsMaxGapMS: g, imuMaxGapMS: m,
+    |                `- error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+326 |                      speedMovingSamples: sm, gpsMovingSamples: gm, powerReplies: reads.filter { $0.register == SpeedReplyPolicy.power }.count,
+327 |                      gpsAbove25Samples: uniqueGPS.filter { $0.speedMPS*3.6 > 25 }.count,
+[25/38] Compiling TraceCore StudioArchiveExtract.swift
+[26/38] Compiling TraceCore TraceCore.swift
+[27/38] Compiling TraceCore WizardEvidence.swift
+[28/38] Compiling TraceCore WizardMetadataBudget.swift
+error: fatalError

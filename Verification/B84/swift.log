@@ -1,0 +1,145 @@
+Building for debugging...
+[0/17] Write sources
+[3/17] Compiling CSHA dummy.c
+[4/17] Compiling ArchiveReader ArchiveReader.c
+[5/17] Write swift-version--1BA0962812E73E12.txt
+[7/19] Compiling CryptoKit SHA.swift
+/tmp/trace-b81-probe.DhlQCTIH/CryptoKit/SHA.swift:5:45: warning: 'SHA256_Init' is deprecated [#DeprecatedDeclaration]
+ 3 | public struct SHA256 {
+ 4 |     private var ctx: SHA256_CTX
+ 5 |     public init() { ctx = SHA256_CTX(); _ = SHA256_Init(&ctx) }
+   |                                             `- warning: 'SHA256_Init' is deprecated [#DeprecatedDeclaration]
+ 6 |     public mutating func update(data: Data) {
+ 7 |         data.withUnsafeBytes { p in _ = SHA256_Update(&ctx, p.baseAddress, p.count) }
+
+/tmp/trace-b81-probe.DhlQCTIH/CryptoKit/SHA.swift:7:41: warning: 'SHA256_Update' is deprecated [#DeprecatedDeclaration]
+ 5 |     public init() { ctx = SHA256_CTX(); _ = SHA256_Init(&ctx) }
+ 6 |     public mutating func update(data: Data) {
+ 7 |         data.withUnsafeBytes { p in _ = SHA256_Update(&ctx, p.baseAddress, p.count) }
+   |                                         `- warning: 'SHA256_Update' is deprecated [#DeprecatedDeclaration]
+ 8 |     }
+ 9 |     public func finalize() -> [UInt8] {
+
+/tmp/trace-b81-probe.DhlQCTIH/CryptoKit/SHA.swift:11:13: warning: 'SHA256_Final' is deprecated [#DeprecatedDeclaration]
+ 9 |     public func finalize() -> [UInt8] {
+10 |         var copy = ctx; var output = [UInt8](repeating: 0, count: 32)
+11 |         _ = SHA256_Final(&output, &copy); return output
+   |             `- warning: 'SHA256_Final' is deprecated [#DeprecatedDeclaration]
+12 |     }
+13 |     public static func hash(data: Data) -> [UInt8] { var h = Self(); h.update(data: data); return h.finalize() }
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[8/19] Emitting module CryptoKit
+[9/20] Wrapping AST for CryptoKit for debugging
+[11/34] Emitting module TraceCore
+[12/38] Compiling TraceCore RadioSurveyEvidence.swift
+[13/38] Compiling TraceCore ReturnLabEvidence.swift
+[14/38] Compiling TraceCore ReturnLabInputEvidence.swift
+[15/38] Compiling TraceCore SpeedBenchmarkEvidence.swift
+[16/38] Compiling TraceCore LocalCaptureStore.swift
+[17/38] Compiling TraceCore MediaDiagnostics.swift
+[18/38] Compiling TraceCore PacketLogger.swift
+[19/38] Compiling TraceCore ProjectionSurveyEvidence.swift
+[20/38] Compiling TraceCore ArchiveImport.swift
+[21/38] Compiling TraceCore CaptureSession.swift
+[22/38] Compiling TraceCore EvidenceBundle.swift
+[23/38] Compiling TraceCore EvidenceCatalog.swift
+[24/38] Compiling TraceCore GuidedKeys.swift
+[25/38] Compiling TraceCore StudioArchiveExtract.swift
+[26/38] Compiling TraceCore TraceCore.swift
+[27/38] Compiling TraceCore WizardEvidence.swift
+[28/38] Compiling TraceCore WizardMetadataBudget.swift
+[29/39] Wrapping AST for TraceCore for debugging
+[31/63] Emitting module TraceCoreTests
+[32/70] Compiling TraceCoreTests MetadataBudgetB49Tests.swift
+[33/70] Compiling TraceCoreTests ParserB49Tests.swift
+[34/70] Compiling TraceCoreTests ProjectionSurveyB72Tests.swift
+[35/70] Compiling TraceCoreTests RadioSurveyB72Tests.swift
+[36/70] Compiling TraceCoreTests ResponsivenessB52Tests.swift
+[37/70] Compiling TraceCoreTests ReturnLabB67Tests.swift
+[38/70] Compiling TraceCoreTests ReturnLabB69GuideTests.swift
+[39/70] Compiling TraceCoreTests GuidedB53Tests.swift
+[40/70] Compiling TraceCoreTests InputB49Tests.swift
+[41/70] Compiling TraceCoreTests IntegrationB49Tests.swift
+[42/70] Compiling TraceCoreTests LifecycleB49Tests.swift
+[43/70] Compiling TraceCoreTests LocalCaptureStoreTests.swift
+[44/70] Compiling TraceCoreTests MediaB50Tests.swift
+[45/70] Compiling TraceCoreTests MediaB51Tests.swift
+[46/70] Compiling TraceCoreTests MediaB67Tests.swift
+[47/70] Compiling TraceCoreTests ArchiveImportTests.swift
+[48/70] Compiling TraceCoreTests B81ArchiveProbe.swift
+[49/70] Compiling TraceCoreTests B82AutomaticTests.swift
+[50/70] Compiling TraceCoreTests B83SpeedArchiveProbe.swift
+[51/70] Compiling TraceCoreTests B84MaxArchiveProbe.swift
+[52/70] Compiling TraceCoreTests BudgetProbeB49Tests.swift
+[53/70] Compiling TraceCoreTests CaptureSessionTests.swift
+[54/70] Compiling TraceCoreTests EvidenceCatalogB72Tests.swift
+[55/70] Compiling TraceCoreTests ReturnLabInputB67Tests.swift
+[56/70] Compiling TraceCoreTests SDKB49Tests.swift
+[57/70] Compiling TraceCoreTests SpeedBenchmarkB83Tests.swift
+[58/70] Compiling TraceCoreTests SpeedBenchmarkB84Tests.swift
+[59/70] Compiling TraceCoreTests TraceCoreTests.swift
+[60/70] Compiling TraceCoreTests UploadTransactionTests.swift
+[61/70] Compiling TraceCoreTests WizardEvidenceTests.swift
+[62/71] /tmp/trace-b81-probe.DhlQCTIH/.build/x86_64-unknown-linux-gnu/debug/TraceLinuxEvidenceProbePackageDiscoveredTests.derived/all-discovered-tests.swift
+[63/71] Write sources
+[64/71] Wrapping AST for TraceCoreTests for debugging
+[66/74] Compiling TraceLinuxEvidenceProbePackageDiscoveredTests all-discovered-tests.swift
+[67/74] Emitting module TraceLinuxEvidenceProbePackageDiscoveredTests
+[68/74] Compiling TraceLinuxEvidenceProbePackageDiscoveredTests TraceCoreTests.swift
+[69/75] /tmp/trace-b81-probe.DhlQCTIH/.build/x86_64-unknown-linux-gnu/debug/TraceLinuxEvidenceProbePackageTests.derived/runner.swift
+[70/75] Write sources
+[71/77] Wrapping AST for TraceLinuxEvidenceProbePackageDiscoveredTests for debugging
+[73/77] Compiling TraceLinuxEvidenceProbePackageTests runner.swift
+[74/77] Emitting module TraceLinuxEvidenceProbePackageTests
+[75/78] Wrapping AST for TraceLinuxEvidenceProbePackageTests for debugging
+[76/78] Write Objects.LinkFileList
+[77/78] Linking TraceLinuxEvidenceProbePackageTests.xctest
+Build complete! (29.34s)
+Test Suite 'Selected tests' started at 2026-11-30 18:23:15.987
+Test Suite 'B81ArchiveProbe' started at 2026-11-30 18:23:15.989
+Test Case 'B81ArchiveProbe.testSHAKnownVector' started at 2026-11-30 18:23:15.989
+Test Case 'B81ArchiveProbe.testSHAKnownVector' passed (0.001 seconds)
+Test Case 'B81ArchiveProbe.testVerifiedArchiveRoundTripAndMutation' started at 2026-11-30 18:23:15.990
+Test Case 'B81ArchiveProbe.testVerifiedArchiveRoundTripAndMutation' passed (0.019 seconds)
+Test Suite 'B81ArchiveProbe' passed at 2026-11-30 18:23:16.009
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.02 (0.02) seconds
+Test Suite 'B83SpeedArchiveProbe' started at 2026-11-30 18:23:16.009
+Test Case 'B83SpeedArchiveProbe.testFullSizeRunArchive' started at 2026-11-30 18:23:16.009
+Test Case 'B83SpeedArchiveProbe.testFullSizeRunArchive' passed (3.272 seconds)
+Test Suite 'B83SpeedArchiveProbe' passed at 2026-11-30 18:23:19.281
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.272 (3.272) seconds
+Test Suite 'B84MaxArchiveProbe' started at 2026-11-30 18:23:19.281
+Test Case 'B84MaxArchiveProbe.testFullCapacityArchiveAndRepeatExport' started at 2026-11-30 18:23:19.281
+B84 full capacity JSON bytes: 8271971
+Test Case 'B84MaxArchiveProbe.testFullCapacityArchiveAndRepeatExport' passed (15.902 seconds)
+Test Suite 'B84MaxArchiveProbe' passed at 2026-11-30 18:23:35.183
+	 Executed 1 test, with 0 failures (0 unexpected) in 15.902 (15.902) seconds
+Test Suite 'SpeedBenchmarkB83Tests' started at 2026-11-30 18:23:35.183
+Test Case 'SpeedBenchmarkB83Tests.testFrequencyIsMeasuredNotAdvertised' started at 2026-11-30 18:23:35.183
+Test Case 'SpeedBenchmarkB83Tests.testFrequencyIsMeasuredNotAdvertised' passed (0.0 seconds)
+Test Case 'SpeedBenchmarkB83Tests.testPartialRunIsExportableButNotComplete' started at 2026-11-30 18:23:35.183
+Test Case 'SpeedBenchmarkB83Tests.testPartialRunIsExportableButNotComplete' passed (0.018 seconds)
+Test Case 'SpeedBenchmarkB83Tests.testRejectsMismatchedDirectionCommandAndPayload' started at 2026-11-30 18:23:35.201
+Test Case 'SpeedBenchmarkB83Tests.testRejectsMismatchedDirectionCommandAndPayload' passed (0.0 seconds)
+Test Case 'SpeedBenchmarkB83Tests.testRideOnlySummaryAndIncompleteFlags' started at 2026-11-30 18:23:35.201
+Test Case 'SpeedBenchmarkB83Tests.testRideOnlySummaryAndIncompleteFlags' passed (0.001 seconds)
+Test Case 'SpeedBenchmarkB83Tests.testSpeedAndPowerReplyVariants' started at 2026-11-30 18:23:35.202
+Test Case 'SpeedBenchmarkB83Tests.testSpeedAndPowerReplyVariants' passed (0.0 seconds)
+Test Suite 'SpeedBenchmarkB83Tests' passed at 2026-11-30 18:23:35.202
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.019 (0.019) seconds
+Test Suite 'SpeedBenchmarkB84Tests' started at 2026-11-30 18:23:35.202
+Test Case 'SpeedBenchmarkB84Tests.testLegacyAndSpecificBudget' started at 2026-11-30 18:23:35.202
+Test Case 'SpeedBenchmarkB84Tests.testLegacyAndSpecificBudget' passed (0.0 seconds)
+Test Case 'SpeedBenchmarkB84Tests.testQualityDistinguishesStaleDuplicateAndSimulatedGPS' started at 2026-11-30 18:23:35.202
+Test Case 'SpeedBenchmarkB84Tests.testQualityDistinguishesStaleDuplicateAndSimulatedGPS' passed (0.16 seconds)
+Test Case 'SpeedBenchmarkB84Tests.testRateFinalizedOnceAndInvalidSamplesCannotPass' started at 2026-11-30 18:23:35.362
+Test Case 'SpeedBenchmarkB84Tests.testRateFinalizedOnceAndInvalidSamplesCannotPass' passed (0.0 seconds)
+Test Suite 'SpeedBenchmarkB84Tests' passed at 2026-11-30 18:23:35.362
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.16 (0.16) seconds
+Test Suite 'Selected tests' passed at 2026-11-30 18:23:35.362
+	 Executed 12 tests, with 0 failures (0 unexpected) in 19.373 (19.373) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.2.1 (c9d57c83568b06d)
+↳ Target Platform: x86_64-unknown-linux-gnu
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.

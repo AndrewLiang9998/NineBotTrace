@@ -1,0 +1,17 @@
+....................................................................................................................................................................................................F......................................................................................................................................................................
+======================================================================
+FAIL: test_13_cli_merge_gatt_full_timeline_and_b62_capabilities (test_b58_gatt_capture.B62ClosedLoopAnd12AdversarialTests.test_13_cli_merge_gatt_full_timeline_and_b62_capabilities)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/trace_b87_work/NineBotTrace/Tools/test_b58_gatt_capture.py", line 177, in test_13_cli_merge_gatt_full_timeline_and_b62_capabilities
+    self.assertEqual(hashlib.sha256((ROOT / rel).read_bytes()).hexdigest(), d, f"SHA mismatch: {rel}")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: '3e5a96308d6d21444aa8d52e6a189bc95ef19074e4c97416dfcdaaac06d48780' != '8b2791199b7b849029f597d8e8f5579cf6eb1bccb4d0d8a882feec261cb2e75b'
+- 3e5a96308d6d21444aa8d52e6a189bc95ef19074e4c97416dfcdaaac06d48780
++ 8b2791199b7b849029f597d8e8f5579cf6eb1bccb4d0d8a882feec261cb2e75b
+ : SHA mismatch: ATTRIBUTION.md
+
+----------------------------------------------------------------------
+Ran 363 tests in 9.005s
+
+FAILED (failures=1)

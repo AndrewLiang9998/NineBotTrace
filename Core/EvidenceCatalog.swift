@@ -9,7 +9,7 @@ struct TraceProjectIdentity: Codable, Sendable, Equatable {
     let version: String
     let build: String
     static let current = TraceProjectIdentity(project: "NineBotTrace", maintainer: "AndrewLiang9998",
-        repository: "https://github.com/AndrewLiang9998/NineBotTrace", version: "0.9.49", build: "77")
+        repository: "https://github.com/AndrewLiang9998/NineBotTrace", version: "0.9.60", build: "88")
     var displayVersion: String { version + " / B" + build }
     var citation: String { project + " · " + maintainer + " · " + displayVersion + " · " + repository }
 }
@@ -60,6 +60,10 @@ enum EvidenceCatalog {
         // Local identity only; omitted from bundle entries. Rechecked before export.
         var snapshotToken: String?
         var relatedOriginalPath: String? = nil
+        var wizardSessionID: UUID? = nil
+        // Internal selection metadata. Bundle entries contain only original
+        // files; this binds a B88 summary to its required sealed raw streams.
+        var speedStreamManifest: SpeedStreamManifest? = nil
     }
 
     struct Inventory: Sendable {
@@ -88,8 +92,27 @@ enum EvidenceCatalog {
         }
     }
 
+    static let speedJSONBytes = 48 * 1024 * 1024
+    static let speedJSONNodes = 2_000_000
+    static func isSpeedEvidencePath(_ path: String) -> Bool {
+        let prefix = "SessionDiagnostics-v1/speed-"
+        guard path.hasPrefix(prefix), path.hasSuffix(".json") else { return false }
+        return UUID(uuidString: String(path.dropFirst(prefix.count).dropLast(5))) != nil
+    }
+    static func speedSession(relativePath: String) -> UUID? {
+        if isSpeedEvidencePath(relativePath) {
+            return UUID(uuidString: String(relativePath.dropFirst("SessionDiagnostics-v1/speed-".count).dropLast(5)))
+        }
+        let parts = relativePath.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0] == "SpeedStreams-v2",
+              parts[2] == "Manifest.json" || SpeedStreamArchive.names.contains(String(parts[2].dropLast(6))) && parts[2].hasSuffix(".jsonl") else { return nil }
+        return UUID(uuidString: String(parts[1]))
+    }
+    static func jsonBudget(relativePath: String, limits: Limits) -> Int {
+        isSpeedEvidencePath(relativePath) && limits.maxJSONBytes == Limits().maxJSONBytes ? speedJSONBytes : limits.maxJSONBytes
+    }
     static let sourceDirectories = ["WizardDiagnostics", "ReturnKeyLab-v2", "GATTObservations", "NineBotTraceGATT",
-        "NineBotTrace-LocalCaptures", "NineBotTrace", "RadioSurvey-v1", "ProjectionSurvey-v1", "EvidenceImports-v1", "SessionDiagnostics-v1"]
+        "NineBotTrace-LocalCaptures", "NineBotTrace", "RadioSurvey-v1", "ProjectionSurvey-v1", "EvidenceImports-v1", "SessionDiagnostics-v1", "SpeedStreams-v2"]
 
     static func scan(applicationSupport: URL, limits: Limits = .init()) throws -> Inventory {
         guard limits.valid else { throw Failure.invalidLimits }
@@ -131,7 +154,12 @@ enum EvidenceCatalog {
                     result.warnings.append("Inventory limit reached; omittedRecords is a lower bound, remaining count unknown.")
                     stopped = true; break
                 }
-                let relative = String(url.path.dropFirst(root.path.count + 1))
+                let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+                let candidatePath = url.path.hasPrefix(rootPrefix) ? url.path : url.standardizedFileURL.resolvingSymlinksInPath().path
+                guard candidatePath.hasPrefix(rootPrefix) else {
+                    result.unreadableFiles += 1; result.warnings.append("Skipped out-of-root entry in: \(source)"); continue
+                }
+                let relative = String(candidatePath.dropFirst(rootPrefix.count))
                 do {
                     let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey])
                     if values.isSymbolicLink == true {
@@ -151,7 +179,7 @@ enum EvidenceCatalog {
                     let size = try EvidenceFileIO.snapshotRelative(relative, root: root).bytes
                     let anticipated: Int64
                     if lower.hasSuffix(".jsonl") || lower.hasSuffix(".jsonl.tmp") { anticipated = min(size, limits.maxJSONLBytes) }
-                    else if lower.hasSuffix(".json") || lower.hasSuffix(".nbtsdk") { anticipated = size <= limits.maxJSONBytes ? size : 0 }
+                    else if lower.hasSuffix(".json") || lower.hasSuffix(".nbtsdk") { anticipated = size <= jsonBudget(relativePath: relative, limits: limits) ? size : 0 }
                     else { anticipated = 0 }
                     let allowParsing = anticipated <= parsingBudget
                     if allowParsing { parsingBudget -= anticipated }
@@ -178,6 +206,59 @@ enum EvidenceCatalog {
             result.warnings = Array(result.warnings.prefix(128)) + ["\(dropped) additional inventory warnings omitted."]
         }
         return result
+    }
+
+    static func isExportable(_ record: Record) -> Bool {
+        record.bytes >= 0 && record.bytes <= Limits().maxFileBytes && record.snapshotToken != nil && !["changed", "unreadable"].contains(record.parseStatus)
+    }
+
+    // The pointer and import/checksum sidecars are recovery/metadata files, not
+    // independent sessions. Explicit manual selection remains possible.
+    static func isAuxiliary(_ record: Record) -> Bool {
+        record.relativePath == "WizardDiagnostics/current.json" || record.category == "integrity" || record.name == "integrity-manifest.json" || record.relativePath.hasSuffix(".import.json") || record.relativePath.hasSuffix(".sha256.json")
+    }
+    static func visibleRecords(_ records: [Record]) -> [Record] {
+        records.filter { record in
+            guard record.relativePath == "WizardDiagnostics/current.json", let id = record.wizardSessionID else { return true }
+            // Never hide a recovery pointer unless a usable corresponding archive exists.
+            return !records.contains { $0.relativePath == "WizardDiagnostics/" + id.uuidString + ".json" && $0.wizardSessionID == id && $0.parseStatus == "parsedMetadata" && isExportable($0) }
+        }
+    }
+    static func wizardExportRecords(session: UUID, records: [Record]) -> [Record] {
+        let path = "WizardDiagnostics/" + session.uuidString + ".json"
+        let prefix = "WizardDiagnostics/Originals/" + session.uuidString + "/"
+        let canonical = records.first { $0.relativePath == path && $0.wizardSessionID == session && $0.parseStatus == "parsedMetadata" && isExportable($0) }
+        let pointer = records.first { $0.relativePath == "WizardDiagnostics/current.json" && $0.wizardSessionID == session && $0.parseStatus == "parsedMetadata" && isExportable($0) }
+        guard let primary = canonical ?? pointer else { return [] }
+        let originals = records.filter { $0.relativePath.hasPrefix(prefix) }
+        // Fail closed if a related file changed, is unreadable or exceeds bounds.
+        guard originals.allSatisfy(isExportable) else { return [] }
+        let ridePath = "SessionDiagnostics-v1/ride-" + session.uuidString + ".json"
+        let ride = records.filter { $0.relativePath == ridePath }
+        guard ride.allSatisfy({ $0.category == "rideTelemetry" && $0.wizardSessionID == session && $0.parseStatus == "parsedMetadata" && isExportable($0) }) else { return [] }
+        return [primary] + (originals + ride).sorted { $0.relativePath < $1.relativePath }
+    }
+    static func latestExportRecords(_ records: [Record]) -> [Record] {
+        let eligible = visibleRecords(records).filter { isExportable($0) && (!isAuxiliary($0) || ($0.relativePath == "WizardDiagnostics/current.json" && $0.wizardSessionID != nil && $0.parseStatus == "parsedMetadata")) && !$0.relativePath.hasPrefix("WizardDiagnostics/Originals/") }
+        guard let latest = eligible.max(by: {
+            ($0.modifiedEpoch ?? $0.startEpoch ?? 0, $0.relativePath) < ($1.modifiedEpoch ?? $1.startEpoch ?? 0, $1.relativePath)
+        }) else { return [] }
+        if ["wizard", "rideTelemetry"].contains(latest.category), let id = latest.wizardSessionID { return wizardExportRecords(session: id, records: records) }
+        if let id = speedSession(relativePath: latest.relativePath) { return speedExportRecords(session: id, records: records) }
+        // Import and GATT sidecars are automatically included by EvidenceCatalog.export.
+        if let linked = latest.relatedOriginalPath {
+            guard let original = records.first(where: { $0.relativePath == linked && isExportable($0) }) else { return [] }
+            return [latest, original]
+        }
+        return [latest]
+    }
+
+    static func speedExportRecords(session: UUID, records: [Record]) -> [Record] {
+        let path = "SessionDiagnostics-v1/speed-" + session.uuidString + ".json"
+        guard let primary = records.first(where: { $0.relativePath == path && isExportable($0) }) else { return [] }
+        let companions = records.filter { $0.source == "SpeedStreams-v2" && speedSession(relativePath: $0.relativePath) == session }
+        guard companions.allSatisfy(isExportable) else { return [] }
+        return [primary] + companions.sorted { $0.relativePath < $1.relativePath }
     }
 
     static func safeDisplayName(_ original: String) -> String? {
@@ -220,6 +301,10 @@ enum EvidenceCatalog {
             parseStatus: "originalOnly", incomplete: false, notes: ["Only retained original bytes; communication content not parsed."],
             snapshotToken: initial.token)
         let lower = name.lowercased()
+        if source == "SpeedStreams-v2", let id = speedSession(relativePath: relativePath) {
+            record.category = "speedStream"; record.wizardSessionID = id
+            record.relatedOriginalPath = "SessionDiagnostics-v1/speed-" + id.uuidString + ".json"
+        }
         if source == "NineBotTraceGATT" && lower.hasSuffix(".jsonl") {
             record.category = "legacyGATT"
             record.notes = ["Legacy B58 kind/payload(base64) original; modern GATT semantics do not apply."]
@@ -240,17 +325,19 @@ enum EvidenceCatalog {
         do {
             if lower.hasSuffix(".jsonl") || lower.hasSuffix(".jsonl.tmp") {
                 record.category = source == "NineBotTraceGATT" ? "legacyGATT" :
-                    source == "GATTObservations" || lower.hasPrefix("ninebot-gatt-") ? "gatt" : "jsonl"
+                    source == "GATTObservations" || lower.hasPrefix("ninebot-gatt-") ? "gatt" :
+                    source == "SpeedStreams-v2" && record.wizardSessionID != nil ? "speedStream" : "jsonl"
                 try inspectLines(input, record: &record, limits: limits)
             } else if lower.hasSuffix(".json") || lower.hasSuffix(".nbtsdk") {
-                guard initial.bytes <= Int64(limits.maxJSONBytes) else {
+                let budget = jsonBudget(relativePath: relativePath, limits: limits)
+                guard initial.bytes <= Int64(budget) else {
                     record.parseStatus = "limited"; record.incomplete = true
                     record.notes = ["JSON parsing byte limit reached; original retained without parsing."]
                     return record
                 }
-                let data = try input.read(upToCount: limits.maxJSONBytes + 1) ?? Data()
+                let data = try input.read(upToCount: budget + 1) ?? Data()
                 guard data.count == initial.bytes else { throw Failure.sourceChanged }
-                try inspectJSON(strictJSONObject(data), record: &record)
+                try inspectJSON(strictJSONObject(data, speedBudget: isSpeedEvidencePath(relativePath)), record: &record)
             }
             guard try EvidenceFileIO.snapshot(input).token == initial.token,
                   try EvidenceFileIO.snapshotRelative(relativePath, root: root).token == initial.token else {
@@ -269,6 +356,41 @@ enum EvidenceCatalog {
 
     private static func inspectJSON(_ object: [String: Any], record: inout Record) throws {
         let schema = object["schema"] as? String
+        if record.category == "speedStream", record.name == "Manifest.json" {
+            let data = try JSONSerialization.data(withJSONObject: object)
+            let manifest = try JSONDecoder().decode(SpeedStreamManifest.self, from: data)
+            guard manifest.valid, manifest.sessionID == record.wizardSessionID else { throw Failure.invalidJSON }
+            record.parseStatus = "parsedMetadata"; record.incomplete = !manifest.complete
+            record.eventCount = manifest.metrics.durable; record.countBasis = "manifestDeclaredDurableRecords"
+            record.notes = ["Stream hashes and actual record counts are verified again when exporting this session."]
+            return
+        }
+        if record.source == "SessionDiagnostics-v1", schema == "SpeedBenchmark-v1" {
+            let data = try JSONSerialization.data(withJSONObject: object)
+            let speed = try JSONDecoder().decode(SpeedBenchmarkEvidence.self, from: data)
+            guard speed.validClosed, record.name == "speed-" + speed.id.uuidString + ".json" else { throw Failure.invalidJSON }
+            record.category = "speedBenchmark"; record.wizardSessionID = speed.id
+            record.speedStreamManifest = speed.streams
+            record.startEpoch = speed.createdEpoch; record.endEpoch = speed.endEpoch
+            record.eventCount = speed.reads.count + speed.locations.count + speed.motion.count
+            record.omittedEvents = speed.omittedReads + speed.omittedMotion + speed.omittedLocations + speed.omittedMarkers + (speed.omittedUnmatched ?? 0)
+            record.incomplete = speed.incomplete; record.parseStatus = "parsedMetadata"
+            record.notes = ["Standalone authorized read-only vehicle speed/power and phone sensor timestamps. No vehicle internal clock or NineBotPlay rendering timing."]
+            return
+        }
+        if record.source == "SessionDiagnostics-v1", schema == "RideTelemetry-v1" {
+            let data = try JSONSerialization.data(withJSONObject: object)
+            let ride = try JSONDecoder().decode(B82RideEvidence.self, from: data)
+            guard ride.validClosed, record.name == "ride-" + ride.id.uuidString + ".json" else { throw Failure.invalidJSON }
+            record.category = "rideTelemetry"; record.wizardSessionID = ride.id
+            record.startEpoch = ride.createdEpoch; record.endEpoch = ride.endEpoch
+            record.eventCount = ride.locations.count + ride.motion.count
+            record.omittedEvents = ride.omittedLocations + ride.omittedMotion
+            record.incomplete = ride.locationErrorCount > 0 || ride.motionErrorCount > 0 || ride.locations.isEmpty || ride.motion.isEmpty || record.omittedEvents != 0 || ride.stopReason == "background" || ride.stopReason == "viewLeft"
+            record.parseStatus = "parsedMetadata"
+            record.notes = ["Phone GNSS and motion only; not authenticated vehicle speed. No coordinates."]
+            return
+        }
         if record.source == "SessionDiagnostics-v1", let schema,
            ["GuidedBatch-v1", "NetworkCheck-v1", "PKLGAnalysis-v1"].contains(schema) {
             guard let created = finiteNumber(object["createdEpoch"]), created >= 0 else { throw Failure.invalidJSON }
@@ -317,6 +439,7 @@ enum EvidenceCatalog {
         if let timeline = object["timeline"] as? [[String: Any]],
             (record.source == "WizardDiagnostics" || (object["tool"] as? String)?.contains("OneButtonWizard") == true) {
             record.category = "wizard"; record.parseStatus = "parsedMetadata"
+            if let id = object["id"] as? String { record.wizardSessionID = UUID(uuidString: id) }
             record.eventCount = timeline.count; record.countBasis = "retainedTimelineRecords"
             record.startEpoch = finiteNumber(object["startedWall"])
             record.omittedEvents = nonnegativeInteger(object["omittedEvents"])
@@ -424,7 +547,7 @@ enum EvidenceCatalog {
 
     // JSONSerialization alone accepts duplicate keys. Reject those, excessive
     // nesting, and non-finite/overflow numeric values before using metadata.
-    static func strictJSONObject(_ data: Data) throws -> [String: Any] {
+    static func strictJSONObject(_ data: Data, speedBudget: Bool = false) throws -> [String: Any] {
         let bytes = [UInt8](data)
         struct Frame { var object: Bool; var expectingKey: Bool; var keys = Set<String>() }
         var stack: [Frame] = []; var i = 0
@@ -456,7 +579,7 @@ enum EvidenceCatalog {
         guard stack.isEmpty, let result = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw Failure.invalidJSON }
         var visited = 0
         func validate(_ value: Any) throws {
-            visited += 1; guard visited <= 200_000 else { throw Failure.invalidJSON }
+            visited += 1; guard visited <= (speedBudget && result["schema"] as? String == "SpeedBenchmark-v1" ? speedJSONNodes : 200_000) else { throw Failure.invalidJSON }
             if let number = value as? NSNumber, !number.doubleValue.isFinite { throw Failure.invalidJSON }
             if let dictionary = value as? [String: Any] { for item in dictionary.values { try validate(item) } }
             else if let array = value as? [Any] { for item in array { try validate(item) } }

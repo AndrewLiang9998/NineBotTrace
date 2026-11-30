@@ -34,7 +34,7 @@ enum WizardMetadataBudget {
             logChecks:draft.logChecks,beforeQuality:.assess(draft.before?.bleWindow),afterQuality:.assess(draft.after?.bleWindow),
             userNotes:draft.userNotes,operationEvidence:draft.operationEvidence,vehicleProfile:draft.vehicleProfile,
             bleBroadcastStats:draft.bleBroadcastStats,sdkEvidence:draft.sdkEvidence,metadataBudget:draft.metadataBudget,
-            captureBuild:draft.captureBuild,buttonOnly:draft.buttonOnly)
+            captureBuild:draft.captureBuild,buttonOnly:draft.buttonOnly,automaticGuidance:draft.automaticGuidance)
     }
     static func sizes(of draft: WizardDraft) throws -> Sizes {
         let encoder = JSONEncoder(), report = report(for:draft)

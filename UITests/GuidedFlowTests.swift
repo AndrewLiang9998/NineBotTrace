@@ -3,7 +3,12 @@ final class GuidedFlowTests:XCTestCase {
     // Real UIKit/WKWebView integration gates. These require an Apple Simulator;
     // they never represent a successful physical vehicle key capture.
     private func returnLab(_ app: XCUIApplication) {
-        studioTab("studio.tab.capture", label: "采集", in: app)
+        if !app.buttons["returnLab.open"].exists {
+            studioTab("studio.tab.capture", label: "采集", in: app)
+            let entry = app.buttons["studio.home.returnLab"]
+            if !entry.exists { app.descendants(matching: .any)["studio.home.specialist"].firstMatch.tap() }
+            visible(entry, in: app); enabled(entry); entry.tap()
+        }
         let open = app.buttons["returnLab.open"]
         XCTAssertTrue(open.waitForExistence(timeout: 8)); visible(open, in: app); open.tap()
         XCTAssertTrue(app.staticTexts["returnLab.status"].waitForExistence(timeout: 8))
@@ -80,6 +85,7 @@ final class GuidedFlowTests:XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: stopped, object: summary)], timeout: 12), .completed)
         let close = app.buttons["returnLab.close"]
         visible(close, in: app); enabled(close); close.tap()
+        app.navigationBars.buttons.firstMatch.tap()
         studioTab("studio.tab.records", label: "记录", in: app)
         let select = app.buttons["studio.records.selectAll"]
         visible(select, in: app); enabled(select); select.tap()
@@ -228,10 +234,22 @@ final class GuidedFlowTests:XCTestCase {
         visible(start,in:app);enabled(start);start.tap()
         return app
     }
+    func testB82HomeOneTapAndPartialExport() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--wizard-test-id=" + UUID().uuidString]; app.launch()
+        let entry = app.buttons["studio.home.keys"]; visible(entry, in: app); entry.tap()
+        // UI test mode intentionally cannot claim vehicle/media availability.
+        let partial = app.buttons["wizard.auto.partial"]
+        enabled(partial, timeout: 20); visible(partial, in: app)
+        partial.tap()
+        let save = app.buttons["wizard.auto.save"]; enabled(save, timeout: 60)
+        let share = app.buttons["wizard.auto.share"]; visible(share, in: app); enabled(share)
+    }
+
     func testR11HomeGuideIsOptionalAndDoesNotStartCapture() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "--wizard-test-id=" + UUID().uuidString]; app.launch()
-        let start = app.buttons["returnLab.open"]; visible(start, in: app); enabled(start)
+        let start = app.buttons["studio.home.keys"]; visible(start, in: app); enabled(start)
         let help = app.buttons["studio.home.help"]; visible(help, in: app); help.tap()
         XCTAssertTrue(app.navigationBars["操作指南"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["returnLab.status"].exists)
@@ -257,7 +275,7 @@ final class GuidedFlowTests:XCTestCase {
     }
     func testB72HomeAndToolsStaySeparated() {
         let app=XCUIApplication();app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString];app.launch()
-        visible(app.buttons["returnLab.open"], in: app)
+        visible(app.buttons["studio.home.keys"], in: app)
         for id in ["studio.fullCapture", "studio.buttons", "studio.returnLab", "studio.bluetooth", "studio.projection", "studio.logs"] {
             XCTAssertFalse(app.buttons[id].exists, "Home should not duplicate advanced routes")
         }
@@ -303,9 +321,9 @@ final class GuidedFlowTests:XCTestCase {
         XCTAssertFalse(app.buttons["wizard.end"].exists)
         XCTAssertFalse(app.tabBars.buttons["操作指南"].exists)
         studioTab("studio.tab.capture", label:"采集", in:app)
-        XCTAssertTrue(app.buttons["returnLab.open"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.buttons["studio.home.keys"].waitForExistence(timeout:5))
         openTools(app)
-        let help = app.buttons["studio.help"]; visible(help, in: app); help.tap()
+        let help = app.buttons["guide.directory"]; visible(help, in: app); help.tap()
         XCTAssertTrue(app.navigationBars["操作指南"].waitForExistence(timeout:5))
         app.navigationBars.buttons["高级工具"].tap()
         app.buttons["advanced.close"].tap()

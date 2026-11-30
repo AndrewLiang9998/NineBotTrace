@@ -134,16 +134,43 @@ extension EvidenceCatalog {
             guard record.parseStatus != "unreadable", record.parseStatus != "changed",
                   record.bytes >= 0, record.snapshotToken != nil,
                   try EvidenceFileIO.snapshotRelative(record.relativePath, root: root).token == record.snapshotToken else { throw Failure.sourceChanged }
+            // A selected final speed summary always travels with its sealed raw
+            // streams, even if the inventory was capped or only the summary was
+            // manually selected. Verify every original against the sealed manifest.
+            if isSpeedEvidencePath(record.relativePath), let id = speedSession(relativePath: record.relativePath) {
+                let fresh = try inspect(relativePath: record.relativePath, root: root, limits: limits)
+                guard fresh.snapshotToken == record.snapshotToken else { throw Failure.sourceChanged }
+                let expected = fresh.speedStreamManifest ?? record.speedStreamManifest
+                if expected != nil || SpeedStreamArchive.exists(sessionID: id, root: root) {
+                    let actual = try SpeedStreamArchive.recover(sessionID: id, root: root)
+                    guard expected == nil || expected == actual else { throw Failure.invalidJSON }
+                    for companion in try SpeedStreamArchive.exportRecords(sessionID: id, root: root) {
+                        if let earlier = selected[companion.relativePath], earlier.snapshotToken != companion.snapshotToken {
+                            throw Failure.sourceChanged
+                        }
+                        selected[companion.relativePath] = companion
+                    }
+                }
+            }
             for suffix in [record.category == "gatt" && record.relativePath.hasSuffix(".jsonl") ? ".sha256.json" : nil,
                            record.source == "EvidenceImports-v1" && !record.relativePath.hasSuffix(".import.json") ? ".import.json" : nil].compactMap({ $0 }) {
                 let relative = record.relativePath + suffix
-                if let companion = inventory.records.first(where: { $0.relativePath == relative }) {
+                if let companion = inventory.records.first(where: { $0.relativePath == relative }),
+                   companion.parseStatus != "unreadable", companion.parseStatus != "changed",
+                   companion.bytes >= 0, companion.snapshotToken != nil {
                     selected[relative] = companion
                 } else {
-                    // A capped inventory must not turn an existing sidecar into a false absence.
+                    // A capped inventory must not turn an existing sidecar into a false absence;
+                    // if a companion sidecar is unreadable or damaged, warn instead of blocking the primary file.
                     let url = root.appendingPathComponent(relative)
                     if FileManager.default.fileExists(atPath: url.path) {
-                        selected[relative] = try inspect(relativePath: relative, root: root, limits: limits)
+                        if let fresh = try? inspect(relativePath: relative, root: root, limits: limits),
+                           fresh.parseStatus != "unreadable", fresh.parseStatus != "changed",
+                           fresh.bytes >= 0, fresh.snapshotToken != nil {
+                            selected[relative] = fresh
+                        } else {
+                            warnings.append("Related metadata unreadable and omitted: \(relative)")
+                        }
                     } else { warnings.append("Related metadata not present: \(relative)") }
                 }
             }
@@ -210,13 +237,13 @@ extension EvidenceCatalog {
     // This directory is part of the evidence inventory, but the internal
     // checklist baseline is not. No raw log or endpoint is uploaded here.
     static func storeDiagnostic<T: Encodable>(_ value: T, id: UUID, kind: String, applicationSupport: URL) throws {
-        guard ["batch", "network", "pklg"].contains(kind) else { throw Failure.invalidSource }
+        guard ["batch", "network", "pklg", "ride", "speed"].contains(kind) else { throw Failure.invalidSource }
         try Task.checkCancellation()
         let directory = try localPrivateDirectory(applicationSupport, name: "SessionDiagnostics-v1")
         let url = directory.appendingPathComponent(kind + "-" + id.uuidString + ".json")
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let data = try encoder.encode(value)
-        guard data.count <= Limits().maxJSONBytes else { throw Failure.tooLarge }
+        guard data.count <= (kind == "speed" ? speedJSONBytes : Limits().maxJSONBytes) else { throw Failure.tooLarge }
         if FileManager.default.fileExists(atPath: url.path) {
             let file = try EvidenceFileIO.openExternal(url); defer { try? file.close() }
             let snapshot = try EvidenceFileIO.snapshot(file)
@@ -228,7 +255,7 @@ extension EvidenceCatalog {
         try data.write(to: url, options: .atomic)
     }
     static func localPrivateDirectory(_ applicationSupport: URL, name: String) throws -> URL {
-        guard ["SessionDiagnostics-v1", "BatchWorkflow-v1"].contains(name) else { throw Failure.unsafePath }
+        guard ["SessionDiagnostics-v1", "BatchWorkflow-v1", "SpeedRecovery-v1", "SpeedStreams-v2"].contains(name) else { throw Failure.unsafePath }
         let fm = FileManager.default
         try fm.createDirectory(at: applicationSupport, withIntermediateDirectories: true)
         let root = try EvidenceFileIO.canonicalDirectory(applicationSupport)
@@ -377,5 +404,64 @@ enum EvidenceFileIO {
         }
         guard verified == expected.bytes, verify.finalize().map({ String(format: "%02x", $0) }).joined() == result else { throw EvidenceCatalog.Failure.ioFailure }
         return result
+    }
+}
+
+
+// A rolling crash-recovery copy is not a final diagnostic, and is deliberately
+// outside the evidence inventory. Final reports are immutable. Only remove a
+// checkpoint after its final original has been persisted AND the ZIP verified.
+enum SpeedRecoveryJournal {
+    private static let folder = "SpeedRecovery-v1"
+    static func hasPending(root: URL) -> Bool {
+        FileManager.default.fileExists(atPath: root.appendingPathComponent(folder, isDirectory: true).appendingPathComponent("current.json").path)
+    }
+    private static func file(root: URL) throws -> URL {
+        try EvidenceCatalog.localPrivateDirectory(root, name: folder).appendingPathComponent("current.json")
+    }
+    private static func read(_ url: URL) throws -> SpeedBenchmarkEvidence {
+        let input = try EvidenceFileIO.openExternal(url); defer { try? input.close() }
+        let snap = try EvidenceFileIO.snapshot(input)
+        guard snap.bytes > 0, snap.bytes <= EvidenceCatalog.speedJSONBytes,
+              let bytes = try input.read(upToCount: Int(snap.bytes)+1), bytes.count == snap.bytes else { throw EvidenceCatalog.Failure.invalidJSON }
+        let value = try JSONDecoder().decode(SpeedBenchmarkEvidence.self, from: bytes)
+        guard value.validClosed else { throw EvidenceCatalog.Failure.invalidJSON }
+        return value
+    }
+    static func save(_ snapshot: SpeedBenchmarkEvidence, root: URL) throws {
+        guard snapshot.recoverySnapshot == true, snapshot.validClosed else { throw EvidenceCatalog.Failure.invalidJSON }
+        let url = try file(root: root)
+        if FileManager.default.fileExists(atPath: url.path) {
+            let prior = try read(url)
+            guard prior.id == snapshot.id, (prior.endUptime ?? 0) <= (snapshot.endUptime ?? 0) else { throw EvidenceCatalog.Failure.sourceChanged }
+        }
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let bytes = try encoder.encode(snapshot)
+        guard bytes.count <= EvidenceCatalog.speedJSONBytes else { throw EvidenceCatalog.Failure.tooLarge }
+        try EvidenceFileIO.checkSpace(at: url.deletingLastPathComponent(), bytes: Int64(bytes.count), reserve: EvidenceCatalog.Limits().reserveBytes)
+        try bytes.write(to: url, options: .atomic)
+    }
+    static func recover(root: URL) throws -> SpeedBenchmarkEvidence? {
+        guard hasPending(root: root) else { return nil }
+        let pending = try read(file(root: root))
+        guard pending.recoverySnapshot == true else { throw EvidenceCatalog.Failure.invalidJSON }
+        let final = root.appendingPathComponent("SessionDiagnostics-v1/speed-"+pending.id.uuidString+".json")
+        // A previous save may have committed the final JSON but not the ZIP.
+        // Never overwrite it with an older recovery snapshot.
+        if FileManager.default.fileExists(atPath: final.path) {
+            let committed = try read(final)
+            guard committed.id == pending.id else { throw EvidenceCatalog.Failure.sourceChanged }
+            return committed
+        }
+        return pending
+    }
+    static func removeCommitted(id: UUID, root: URL) throws {
+        guard hasPending(root: root) else { return }
+        let url = try file(root: root)
+        let pending = try read(url)
+        let final = root.appendingPathComponent("SessionDiagnostics-v1/speed-"+id.uuidString+".json")
+        let committed = try read(final)
+        guard pending.id == id, committed.id == id else { throw EvidenceCatalog.Failure.sourceChanged }
+        try FileManager.default.removeItem(at: url)
     }
 }

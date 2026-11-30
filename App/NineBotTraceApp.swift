@@ -8,11 +8,31 @@ import NetworkExtension
 import Darwin
 import GameController
 
-@main struct NineBotTraceApp: App {
-    init() {
-        GATTObservationController.shared.activateRestorationCentralIfNeeded()
+@MainActor
+final class NineBotTraceAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // Only activate CoreBluetooth synchronously at launch if iOS relaunched the app for BLE restoration.
+        if launchOptions?[.bluetoothCentrals] != nil {
+            GATTObservationController.shared.activateRestorationCentralIfNeeded()
+        }
+        return true
     }
-    var body:some Scene { WindowGroup { TraceHome() } }
+}
+
+@main struct NineBotTraceApp: App {
+    @UIApplicationDelegateAdaptor(NineBotTraceAppDelegate.self) private var appDelegate
+    var body: some Scene {
+        WindowGroup {
+            TraceHome()
+                .task {
+                    // Defer BLE restoration activation until after the first SwiftUI frame renders,
+                    // and avoid triggering a Bluetooth permission prompt on first launch.
+                    if CBCentralManager.authorization == .allowedAlways {
+                        GATTObservationController.shared.activateRestorationCentralIfNeeded()
+                    }
+                }
+        }
+    }
 }
 // Shared presentation tokens. System surfaces remain adaptive to light/dark mode.
 enum TraceAppearance {
@@ -52,8 +72,8 @@ enum TraceAppearance {
     }
 }
 private struct TraceSuccessTick: Shape {
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
+    func path(in rect: CGRect) -> SwiftUI.Path {
+        var p = SwiftUI.Path()
         p.move(to: CGPoint(x: rect.width * 0.25, y: rect.height * 0.52))
         p.addLine(to: CGPoint(x: rect.width * 0.43, y: rect.height * 0.69))
         p.addLine(to: CGPoint(x: rect.width * 0.75, y: rect.height * 0.34))
@@ -438,9 +458,6 @@ struct UnifiedAdvancedTools: View {
                     Link(destination: URL(string: "https://developer.apple.com/documentation/network/recording-a-packet-trace")!) {
                         TraceFeatureRow(title: "Mac 网络采集", subtitle: "通过 USB 记录本人 iPhone 的网络诊断", icon: "network")
                     }
-                    NavigationLink { StudioGuideView() } label: {
-                        Label("使用帮助", systemImage: "questionmark.circle").frame(minHeight: 44)
-                    }.accessibilityIdentifier("studio.help")
                     Link(destination: URL(string: "https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios")!) {
                         Label("Apple 日志说明", systemImage: "doc.text").frame(minHeight: 44)
                     }

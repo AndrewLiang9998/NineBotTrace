@@ -2,13 +2,15 @@
 
 [简体中文](README.md) · [Features](Documentation/Features.en.md) · [User guide](Documentation/UserGuide.en.md) · [Attribution](ATTRIBUTION.md)
 
-**NoRoot R14 · v0.9.49 / Build 77 · iPhone · iOS 17+**
+**NoRoot R14 · v0.9.60 / Build 88 · iPhone · iOS 17+**
 
 NineBotTrace is an independent diagnostic and evidence collection tool for compatible Ninebot vehicles. It brings public handlebar input, Bluetooth advertisements, read-only GATT notifications, projection context, user-supplied system logs and offline analysis into one local evidence workflow. Follow the guided steps, save each result locally and export one verified bundle at the end. No jailbreak is required.
 
-> Source candidate. This main-branch publication performs static preflight and browser-prototype checks only. No Xcode build, IPA generation, signing, installation or vehicle acceptance is claimed.
+> B88 extends B87 with continuous JSONL recording, separate queued/written/durable counts, raw accelerometer and gyroscope streams, an isolated BLE I/O queue, bounded rate discovery through 50 Hz, 30-second confirmation and 180-second rides. Actual source rates, missing data and storage failures remain explicit. See `Verification/B88/ACCEPTANCE.md` for observed verification, not a physical-device certification.
 
-## Interface preview
+A standard CSC wheel reference can be configured once and then collected automatically. No reference hardware is required for the normal workflow. Geographic coordinates and pairing credentials are not exported; optional relative displacement is still location-related data.
+
+## Historical R14 prototype (not the B88 interface)
 
 ![R14 Home, capture goals and live feedback](Documentation/images/r14/01-capture.jpg)
 
@@ -23,19 +25,24 @@ Rendered from the supplied interactive HTML prototype with demonstration data; t
 | Module | What it does |
 | --- | --- |
 | Handlebar and Back key | Records public keyboard, controller, pointer and media observations separately from manual dashboard markers |
-| Guided round | Three goals: handlebar keys, projection/connectivity, or full capture; resume, skip and retry steps |
+| Guided round | Automatic baseline, timed media keys and double press, optional phone speed capture, final context and ZIP; specialist tools remain |
 | Bluetooth advertisements | Retains selected authorized target's advertisement fields, RSSI, timestamps and bytes |
 | Read-only GATT | Select an accessible peripheral and notification characteristics, establish baseline, record and finalize |
 | Projection and network | Phone-side context and manual dashboard outcome; single authorized endpoint comparison |
 | System logs | Retain user-provided PKLG, sysdiagnose, PCAP/PCAPNG and JSON originals for offline analysis |
+| Vehicle speed | Verified owner BLE, read-only vehicle speed and optional power, stationary frequency sweep, GPS and requested 100 Hz motion samples, coverage and ZIP |
 | Evidence library | Select local records, validate originals, generate ZIP with staged progress, save/share and retry |
 | Interaction | 19 contextual guides, real data counters, throttled haptics, animated checks and Reduce Motion support |
 
-## Quick start
+## Vehicle speed quick start
 
-1. Park safely and power on your vehicle. Keep normal connections. Select a guided round on Home or start an individual handlebar capture.
-2. Follow the current instruction. Stop and save locally, return to the task list, then confirm the relevant files or record no result / skip. Wait for Bluetooth and pending writes before switching tools.
-3. Open Records, select this round's candidates, review the files, generate the ZIP and wait for verification. Save to Files or share once. Split oversized bundles when necessary.
+Park and power on your vehicle. Open Vehicle Speed and allow the app to verify the remembered vehicle. Tap Next for the stationary benchmark, Next for ride capture (wait for the go-ahead, do not interact with the phone while riding), and Next for Save to Files after the ZIP is ready. See [the B88 operating card (Chinese)](本轮实车操作卡.md).
+
+## Handlebar capture
+
+1. Park and power on the vehicle, confirm system Bluetooth media connection, pause other music, set moderate volume, and tap Start full capture.
+2. Follow the automatic prompts for up, down, left, right, center single, center double and physical Back, three trials each. No callback does not mean success. Use the separate Vehicle Speed workflow for ride telemetry.
+3. Mark the final dashboard state. The app prepares the matching session ZIP; confirm Save to Files or Share. Attach existing NineBotPlay/system logs if useful. GATT target selection and system-log generation remain separate authorized tasks.
 
 [Detailed guide](Documentation/UserGuide.en.md) · [MMAX2 and Mac notes (Chinese)](MMAX2_手机采集与Mac分析.md)
 

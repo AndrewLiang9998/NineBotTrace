@@ -1,0 +1,92 @@
+[0/1] Planning build
+Building for debugging...
+[0/14] Write sources
+[2/14] Write swift-version--1BA0962812E73E12.txt
+[4/27] Emitting module TraceCore
+[5/31] Compiling TraceCore LocalCaptureStore.swift
+[6/31] Compiling TraceCore MediaDiagnostics.swift
+[7/31] Compiling TraceCore PacketLogger.swift
+[8/31] Compiling TraceCore ProjectionSurveyEvidence.swift
+[9/31] Compiling TraceCore RadioSurveyEvidence.swift
+[10/31] Compiling TraceCore ReturnLabEvidence.swift
+[11/31] Compiling TraceCore ReturnLabInputEvidence.swift
+[12/31] Compiling TraceCore SpeedBenchmarkEvidence.swift
+[13/31] Compiling TraceCore ArchiveImport.swift
+[14/31] Compiling TraceCore CaptureSession.swift
+[15/31] Compiling TraceCore EvidenceBundle.swift
+[16/31] Compiling TraceCore EvidenceCatalog.swift
+[17/31] Compiling TraceCore GuidedKeys.swift
+[18/31] Compiling TraceCore StudioArchiveExtract.swift
+[19/31] Compiling TraceCore TraceCore.swift
+[20/31] Compiling TraceCore WizardEvidence.swift
+[21/31] Compiling TraceCore WizardMetadataBudget.swift
+[22/32] Wrapping AST for TraceCore for debugging
+[24/54] Emitting module TraceCoreTests
+[25/60] Compiling TraceCoreTests MetadataBudgetB49Tests.swift
+[26/60] Compiling TraceCoreTests ParserB49Tests.swift
+[27/60] Compiling TraceCoreTests ProjectionSurveyB72Tests.swift
+[28/60] Compiling TraceCoreTests RadioSurveyB72Tests.swift
+[29/60] Compiling TraceCoreTests ResponsivenessB52Tests.swift
+[30/60] Compiling TraceCoreTests ReturnLabB67Tests.swift
+[31/60] Compiling TraceCoreTests ReturnLabB69GuideTests.swift
+[32/60] Compiling TraceCoreTests InputB49Tests.swift
+[33/60] Compiling TraceCoreTests IntegrationB49Tests.swift
+[34/60] Compiling TraceCoreTests LifecycleB49Tests.swift
+[35/60] Compiling TraceCoreTests LocalCaptureStoreTests.swift
+[36/60] Compiling TraceCoreTests MediaB50Tests.swift
+[37/60] Compiling TraceCoreTests MediaB51Tests.swift
+[38/60] Compiling TraceCoreTests MediaB67Tests.swift
+[39/60] Compiling TraceCoreTests ArchiveImportTests.swift
+[40/60] Compiling TraceCoreTests B81ArchiveProbe.swift
+[41/60] Compiling TraceCoreTests B82AutomaticTests.swift
+[42/60] Compiling TraceCoreTests BudgetProbeB49Tests.swift
+[43/60] Compiling TraceCoreTests CaptureSessionTests.swift
+[44/60] Compiling TraceCoreTests EvidenceCatalogB72Tests.swift
+[45/60] Compiling TraceCoreTests GuidedB53Tests.swift
+[46/60] Compiling TraceCoreTests ReturnLabInputB67Tests.swift
+[47/60] Compiling TraceCoreTests SDKB49Tests.swift
+[48/60] Compiling TraceCoreTests SpeedBenchmarkB83Tests.swift
+[49/60] Compiling TraceCoreTests TraceCoreTests.swift
+[50/60] Compiling TraceCoreTests UploadTransactionTests.swift
+[51/60] Compiling TraceCoreTests WizardEvidenceTests.swift
+[52/61] /tmp/traceb81_crypto/.build/x86_64-unknown-linux-gnu/debug/TraceLinuxEvidenceProbePackageDiscoveredTests.derived/all-discovered-tests.swift
+[53/61] Write sources
+[54/61] Wrapping AST for TraceCoreTests for debugging
+[56/64] Emitting module TraceLinuxEvidenceProbePackageDiscoveredTests
+[57/64] Compiling TraceLinuxEvidenceProbePackageDiscoveredTests all-discovered-tests.swift
+[58/64] Compiling TraceLinuxEvidenceProbePackageDiscoveredTests TraceCoreTests.swift
+[59/65] /tmp/traceb81_crypto/.build/x86_64-unknown-linux-gnu/debug/TraceLinuxEvidenceProbePackageTests.derived/runner.swift
+[60/65] Write sources
+[61/65] Wrapping AST for TraceLinuxEvidenceProbePackageDiscoveredTests for debugging
+[63/67] Compiling TraceLinuxEvidenceProbePackageTests runner.swift
+[64/67] Emitting module TraceLinuxEvidenceProbePackageTests
+[65/67] Write Objects.LinkFileList
+[66/67] Linking TraceLinuxEvidenceProbePackageTests.xctest
+Build complete! (27.11s)
+Test Suite 'Selected tests' started at 2026-11-30 18:05:51.741
+Test Suite 'B81ArchiveProbe' started at 2026-11-30 18:05:51.743
+Test Case 'B81ArchiveProbe.testSHAKnownVector' started at 2026-11-30 18:05:51.743
+Test Case 'B81ArchiveProbe.testSHAKnownVector' passed (0.001 seconds)
+Test Case 'B81ArchiveProbe.testVerifiedArchiveRoundTripAndMutation' started at 2026-11-30 18:05:51.744
+Test Case 'B81ArchiveProbe.testVerifiedArchiveRoundTripAndMutation' passed (0.014 seconds)
+Test Suite 'B81ArchiveProbe' passed at 2026-11-30 18:05:51.758
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.015 (0.015) seconds
+Test Suite 'SpeedBenchmarkB83Tests' started at 2026-11-30 18:05:51.758
+Test Case 'SpeedBenchmarkB83Tests.testFrequencyIsMeasuredNotAdvertised' started at 2026-11-30 18:05:51.758
+Test Case 'SpeedBenchmarkB83Tests.testFrequencyIsMeasuredNotAdvertised' passed (0.001 seconds)
+Test Case 'SpeedBenchmarkB83Tests.testPartialRunIsExportableButNotComplete' started at 2026-11-30 18:05:51.759
+Test Case 'SpeedBenchmarkB83Tests.testPartialRunIsExportableButNotComplete' passed (0.105 seconds)
+Test Case 'SpeedBenchmarkB83Tests.testRejectsMismatchedDirectionCommandAndPayload' started at 2026-11-30 18:05:51.864
+Test Case 'SpeedBenchmarkB83Tests.testRejectsMismatchedDirectionCommandAndPayload' passed (0.0 seconds)
+Test Case 'SpeedBenchmarkB83Tests.testRideOnlySummaryAndIncompleteFlags' started at 2026-11-30 18:05:51.864
+Test Case 'SpeedBenchmarkB83Tests.testRideOnlySummaryAndIncompleteFlags' passed (0.001 seconds)
+Test Case 'SpeedBenchmarkB83Tests.testSpeedAndPowerReplyVariants' started at 2026-11-30 18:05:51.866
+Test Case 'SpeedBenchmarkB83Tests.testSpeedAndPowerReplyVariants' passed (0.0 seconds)
+Test Suite 'SpeedBenchmarkB83Tests' passed at 2026-11-30 18:05:51.866
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.107 (0.107) seconds
+Test Suite 'Selected tests' passed at 2026-11-30 18:05:51.866
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.123 (0.123) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.2.1 (c9d57c83568b06d)
+↳ Target Platform: x86_64-unknown-linux-gnu
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.

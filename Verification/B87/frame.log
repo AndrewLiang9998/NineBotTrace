@@ -1,0 +1,1 @@
+PASS: 14 notification split points, coalescing/noise, reset, decoded speed, zero and invalid replies. Synthetic framing only; no authentication or BLE radio claim.

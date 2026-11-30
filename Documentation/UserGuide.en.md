@@ -1,4 +1,4 @@
-# R14 B77 illustrated user guide
+# B81 illustrated user guide
 
 [Home](../README.en.md) · [中文](图文使用指南.md)
 
@@ -14,7 +14,7 @@ On Home select a handlebar, projection/connectivity or full-capture goal. Open t
 
 | Tool | Procedure |
 |---|---|
-| Handlebar | Start, mark known key, press and release it three times, mark Back, repeat, record dashboard reaction, save |
+| Handlebar | Home → Start six-key test → optionally play test tone → follow three presses per key → finish and save → Records |
 | Full/media | Establish baseline, follow actual key prompts, optional media comparison, mark projection outcome and save |
 | Back lab | Select current dashboard mode; compare known key and short/long/double Back presses; confirm only actual operations |
 | Advertisements | Find and select your target, choose duration, start recording, wait for stop/save |
@@ -28,7 +28,7 @@ On Home select a handlebar, projection/connectivity or full-capture goal. Open t
 
 ## Export once
 
-Records → Select this round → Review originals → Generate ZIP. Wait for copy, archive and final validation. Save to Files or share once. If new files were imported after an archive was prepared, clear only the generated copy and rebuild. Originals remain. Split large batches or preserve oversized originals on Mac.
+After six-key test → Records → Export this session ZIP. For other tools export latest evidence or select files manually; batch selection remains available. Wait for copy, archive and final validation. Save to Files or share once. If new files were imported after an archive was prepared, clear only the generated copy and rebuild. Originals remain. Split large batches or preserve oversized originals on Mac.
 
 ![Evidence and export](images/r14/03-export.jpg)
 
@@ -41,4 +41,4 @@ Records → Select this round → Review originals → Generate ZIP. Wait for co
 - ZIP failure or cancellation: originals are retained; check storage, refresh and retry.
 - Feedback: data and procedure haptics have separate settings; Reduce Motion is respected.
 
-Images are rendered from the supplied offline prototype, not native screenshots. Native iPhone and vehicle acceptance remain pending.
+Images depict the historical R14 prototype, not B81 native screens. Follow the updated text. Native iPhone and vehicle acceptance remain pending.

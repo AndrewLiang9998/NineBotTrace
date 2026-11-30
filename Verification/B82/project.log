@@ -1,0 +1,3 @@
+PASS: NineBotTraceLiveActivity: 2 source files, 0 resources, no duplicate basenames
+PASS: NineBotTraceUITests: 1 source files, 0 resources, no duplicate basenames
+PASS: NineBotTrace: 35 source files, 5 resources, no duplicate basenames

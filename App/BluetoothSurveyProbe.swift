@@ -136,12 +136,16 @@ private final class RadioSurveyFinalWriteLease {
     }
 }
 
+private final class RadioDeinitManagerBox: @unchecked Sendable {
+    let manager: CBCentralManager?
+    init(_ manager: CBCentralManager?) { self.manager = manager }
+}
 @MainActor
 final class BluetoothSurveyController: NSObject, ObservableObject, CBCentralManagerDelegate {
     enum Phase: String { case idle, waiting, discovering, ready, preparing, recording, saving, finished }
     private enum ScanMode { case discovery, capture }
     private static weak var activeOwner: BluetoothSurveyController?
-    static var radioInUse: Bool { activeOwner != nil }
+    static var radioInUse: Bool { activeOwner != nil || SpeedVehicleConnection.radioInUse }
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var status = "先查找附近设备，再选择一台开始记录。"
     @Published private(set) var devices: [BluetoothSurveyDevice] = []
@@ -518,7 +522,7 @@ final class BluetoothSurveyController: NSObject, ObservableObject, CBCentralMana
         for token in notifications { NotificationCenter.default.removeObserver(token) }
         // Normal navigation calls leave() synchronously. A fallback only stops
         // this module's scan and never touches another module's central manager.
-        let owned = manager
-        DispatchQueue.main.async { if owned?.isScanning == true { owned?.stopScan() }; owned?.delegate = nil }
+        let ownedBox = RadioDeinitManagerBox(manager)
+        DispatchQueue.main.async { if ownedBox.manager?.isScanning == true { ownedBox.manager?.stopScan() }; ownedBox.manager?.delegate = nil }
     }
 }

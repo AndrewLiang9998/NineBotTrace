@@ -114,6 +114,9 @@ run_logged 06-swift-python-roundtrip python3 Tools/verify_b49_roundtrip.py "$NBT
 run_logged 07-iphoneos-build xcodebuild -project NineBotTrace.xcodeproj -scheme NineBotTrace \
     -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
     -derivedDataPath "$NBT_OUTPUT/DerivedData" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ARCHS=arm64 build
+run_logged 07b-iphoneos-debug-build xcodebuild -project NineBotTrace.xcodeproj -scheme NineBotTrace \
+    -configuration Debug -sdk iphoneos -destination 'generic/platform=iOS' \
+    -derivedDataPath "$NBT_OUTPUT/DeviceDebugDerived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ARCHS=arm64 build
 NBT_APP="$NBT_OUTPUT/DerivedData/Build/Products/Release-iphoneos/NineBotTrace.app"
 check_product() {
     test -f "$NBT_APP/NineBotTrace"
