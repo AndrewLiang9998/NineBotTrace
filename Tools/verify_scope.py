@@ -68,4 +68,18 @@ assert "self.draft.before = value" in app_txt and "self.draft.after = value" in 
 assert "WizardOperationBudget.permits" in app_txt and "endOperationMonitor()" in app_txt
 assert "startWirelessControllerDiscovery" not in app_txt
 assert "toggleMediaTest()" in app_txt and "mediaProbe?.suspend()" in app_txt
-print("PASS: B72 source scope guard (isolated GATT/media ownership, explicit radio survey, gated single TCP endpoint, user-directed transfer)")
+identity = (root/"Core/EvidenceCatalog.swift").read_text(encoding="utf-8")
+maintainer = "AndrewLiang9998"
+repository = "https://github.com/AndrewLiang9998/NineBotTrace"
+assert p.get("NBTProjectMaintainer") == maintainer and p.get("NBTSourceRepository") == repository
+assert p.get("NSHumanReadableCopyright") == "NineBotTrace · Original project: " + maintainer
+assert f'maintainer: "{maintainer}"' in identity and f'repository: "{repository}"' in identity
+assert f'version: "{p["CFBundleShortVersionString"]}", build: "{p["CFBundleVersion"]}"' in identity
+assert "TraceProjectIdentity.current" in (root/"App/NineBotTraceApp.swift").read_text(encoding="utf-8")
+assert "studio.home.source" in (root/"App/CaptureStudioView.swift").read_text(encoding="utf-8")
+assert "generator: TraceProjectIdentity.current" in (root/"Core/EvidenceBundle.swift").read_text(encoding="utf-8")
+for name in ("ATTRIBUTION.md", "CITATION.cff"):
+    notice = (root/name).read_text(encoding="utf-8")
+    assert maintainer in notice and repository in notice, "Missing original project attribution: " + name
+print("PASS: source attribution guard (not a signature or runtime license check)")
+print("PASS: B77 source scope guard (isolated GATT/media ownership, explicit radio survey, gated single TCP endpoint, user-directed transfer)")

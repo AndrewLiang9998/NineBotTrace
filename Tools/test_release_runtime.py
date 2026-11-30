@@ -158,10 +158,17 @@ class ProductValidationTests(unittest.TestCase):
         identity = plistlib.loads(source.read_bytes())
         self.info['CFBundleShortVersionString'] = identity['CFBundleShortVersionString']
         self.info['CFBundleVersion'] = identity['CFBundleVersion']
+        for key in ('NBTProjectMaintainer', 'NBTSourceRepository', 'NSHumanReadableCopyright'):
+            self.info[key] = identity[key]
         self.write_info()
         for name in ('DiagnosticTone0.wav', 'DiagnosticTone1.wav', 'ReturnKeyLab.html'):
             (self.app / name).write_bytes((ROOT / 'App' / 'Resources' / name).read_bytes())
         self.assertTrue(all(check_product(self.app, source).values()))
+        original = self.info.pop('NBTSourceRepository')
+        self.write_info()
+        self.assertFalse(check_product(self.app, source)['source_attribution'])
+        self.info['NBTSourceRepository'] = original
+        self.write_info()
         html = self.app / 'ReturnKeyLab.html'
         data = html.read_bytes(); html.write_bytes(b'X' + data[1:])
         self.assertFalse(check_product(self.app, source)['resource_bytes'])

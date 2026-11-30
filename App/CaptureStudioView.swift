@@ -73,18 +73,287 @@ enum StudioRoute: String, CaseIterable, Identifiable {
     }
 }
 
+// A guided round routes to the existing independent capture pages, never
+// starts hardware implicitly, and persists user decisions independently of logs.
+@MainActor
+private final class StudioBatchModel: ObservableObject {
+    @Published private(set) var plan: StudioBatchPlan?
+    @Published private(set) var busy = false
+    @Published private(set) var error: String?
+    @Published private(set) var restoreFailed = false
+    @Published private(set) var reviewedStep: StudioBatchStep?
+    @Published private(set) var reviewedFiles: [EvidenceCatalog.Record] = []
+    @Published private(set) var reviewError: String?
+    @Published private(set) var reviewing = false
+    @Published private(set) var latestConfirmed: StudioBatchStep?
+    private var reviewID = UUID()
+    private var reviewTask: Task<Void, Never>?
+    func invalidateReview() {
+        reviewTask?.cancel(); reviewTask = nil; reviewID = UUID(); reviewedStep = nil; reviewedFiles = []; reviewError = nil; reviewing = false
+    }
+    func review(_ step: StudioBatchStep) {
+        guard !busy, !restoreFailed, let plan, plan.current == step, !GATTObservationController.shared.blocksOtherCapture, !BluetoothSurveyController.radioInUse else { return }
+        invalidateReview(); reviewing = true
+        let token = reviewID, root = StudioStorage.applicationSupport
+        reviewTask = Task { [weak self] in
+            do {
+                let job = Task.detached(priority: .utility) {
+                    let inventory = try EvidenceCatalog.scan(applicationSupport: root)
+                    guard inventory.omittedRecords == 0 && inventory.unreadableFiles == 0 else { throw EvidenceCatalog.Failure.ioFailure }
+                    return plan.stepCandidates(for: step, in: inventory.records)
+                }
+                let files = try await withTaskCancellationHandler(operation: { try await job.value }, onCancel: { job.cancel() })
+                guard let self, self.reviewID == token, self.plan?.id == plan.id, self.plan?.current == step else { return }
+                self.reviewTask = nil; self.reviewing = false; self.reviewedStep = step; self.reviewedFiles = files
+            } catch {
+                guard let self, self.reviewID == token else { return }
+                self.reviewTask = nil; self.reviewing = false; self.reviewedStep = step; self.reviewError = "暂时无法核对本轮文件。请刷新重试；已有原件不会删除。"
+            }
+        }
+    }
+    init() { reload() }
+    func reload() {
+        guard !busy else { return }
+        do { plan = try EvidenceCatalog.loadBatchPlan(applicationSupport: StudioStorage.applicationSupport); restoreFailed = false; error = nil }
+        catch { restoreFailed = true; error = "无法读取上次任务。解锁手机后重试；原始采集文件不受影响。" }
+    }
+    func start(_ goal: StudioBatchGoal) {
+        guard !busy, !restoreFailed, !GATTObservationController.shared.blocksOtherCapture, !BluetoothSurveyController.radioInUse else { return }
+        invalidateReview(); latestConfirmed = nil; busy = true; error = nil
+        let root = StudioStorage.applicationSupport
+        Task { [weak self] in
+            do {
+                let next = try await Task.detached(priority: .utility) {
+                    let inventory = try EvidenceCatalog.scan(applicationSupport: root)
+                    // Do not claim a clean baseline if some history was not enumerated.
+                    guard inventory.omittedRecords == 0 && inventory.unreadableFiles == 0 else { throw EvidenceCatalog.Failure.ioFailure }
+                    let plan = StudioBatchPlan(goal: goal, records: inventory.records)
+                    try EvidenceCatalog.saveBatchPlan(plan, applicationSupport: root)
+                    return plan
+                }.value
+                self?.plan = next; TraceUXFeedback.step()
+            } catch { self?.error = "无法建立本轮文件基线。请解锁手机、检查空间或到记录页检查不可读文件；仍可单独采集并手动批量导出。" }
+            self?.busy = false
+        }
+    }
+    func set(_ outcome: StudioBatchOutcome?, for step: StudioBatchStep) {
+        guard !busy, !restoreFailed, var next = plan else { return }
+        guard !reviewing, !GATTObservationController.shared.blocksOtherCapture, !BluetoothSurveyController.radioInUse else { return }
+        // A late confirmation must never advance a different current step.
+        guard outcome == nil || next.current == step else { return }
+        if outcome == .operated { guard reviewedStep == step, !reviewedFiles.isEmpty, reviewError == nil else { return } }
+        next.set(outcome, for: step)
+        do {
+            try EvidenceCatalog.saveBatchPlan(next, applicationSupport: StudioStorage.applicationSupport); plan = next; error = nil
+            invalidateReview()
+            latestConfirmed = outcome == .operated ? step : nil
+            if outcome == .operated { TraceUXFeedback.saved() } else { TraceUXFeedback.step() }
+        }
+        catch { self.error = "步骤状态未保存，请重试；采集原件仍保留。" }
+    }
+    func finish(_ completion: @escaping () -> Void) {
+        guard !busy, !restoreFailed, !reviewing, !GATTObservationController.shared.blocksOtherCapture, !BluetoothSurveyController.radioInUse, let plan, plan.current == nil else { return }
+        busy = true; error = nil
+        let root = StudioStorage.applicationSupport
+        Task { [weak self] in
+            do {
+                try await Task.detached(priority: .utility) {
+                    try EvidenceCatalog.storeDiagnostic(plan.summary, id: plan.reportID, kind: "batch", applicationSupport: root)
+                }.value
+                self?.busy = false; TraceUXFeedback.saved(); completion()
+            } catch { self?.busy = false; self?.error = "任务清单尚未保存。请检查空间并重试；也可直接到记录页查看已有原件。" }
+        }
+    }
+}
+private extension StudioBatchGoal {
+    var title: String { switch self { case .keys: return "车把按键"; case .projection: return "投屏与连接"; case .complete: return "完整采集" } }
+    var subtitle: String { switch self {
+        case .keys: return "按键、返回键与蓝牙证据"
+        case .projection: return "出画、启动、蓝牙与网络对照"
+        case .complete: return "按键、投屏、连接及补充日志"
+    } }
+    var symbol: String { switch self { case .keys: return "gamecontroller"; case .projection: return "display"; case .complete: return "checklist" } }
+}
+private extension StudioBatchStep {
+    var guide: TraceTaskGuide { switch self {
+        case .full: return .full; case .buttons: return .buttons; case .returnLab: return .returnLab
+        case .radio: return .radio; case .gatt: return .gatt; case .projection: return .projection
+        case .legacyCapture: return .legacyCapture; case .network: return .network; case .logs: return .logs; case .pklg: return .pklg
+    } }
+    @ViewBuilder var destination: some View {
+        switch self {
+        case .full: OneButtonWizardView(launchMode: .full, studioMode: true, batchMode: true)
+        case .buttons: OneButtonWizardView(launchMode: .buttons, studioMode: true, batchMode: true)
+        case .returnLab: StudioReturnEntryView()
+        case .radio: BluetoothSurveyView()
+        case .gatt: GATTHandlebarLabView()
+        case .projection: ProjectionSurveyView()
+        case .legacyCapture: CaptureGuide()
+        case .network: DashboardLANProbeView()
+        case .logs: StudioLogImportView()
+        case .pklg: PKLGQuickFilterView()
+        }
+    }
+    var optionalNote: String {
+        switch self {
+        case .radio: return "仅选自己的设备；不需要与 GATT 同时运行。"
+        case .gatt: return "先结束占用车辆连接的其他实验；无法获准订阅就跳过。"
+        case .network: return "仅在已知本人端点时使用；先测投屏前，再测投屏后。"
+        case .legacyCapture: return "需要系统日志时才做认证 / 启动 / 保活。每种目标分别操作，原件可最后打包。"
+        case .logs, .pklg: return "没有日志可以跳过，稍后从记录页补充；不必重复导入相同文件。"
+        default: return "完成本页操作并等待保存；无回调也可以保留真实记录。"
+        }
+    }
+}
+private extension StudioBatchOutcome {
+    var title: String { switch self { case .operated: return "已处理"; case .noResult: return "未取得结果"; case .skipped: return "已跳过" } }
+    var symbol: String { switch self { case .operated: return "checkmark.circle"; case .noResult: return "exclamationmark.circle"; case .skipped: return "forward.end" } }
+}
+private struct StudioBatchView: View {
+    @ObservedObject var model: StudioBatchModel
+    var openRecords: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var opened: StudioBatchStep?
+    @State private var presentingStep = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var newGoal: StudioBatchGoal?
+    @State private var replacing = false
+    @State private var showGoals = false
+    @ObservedObject private var gatt = GATTObservationController.shared
+    private var gattBusy: Bool { gatt.blocksOtherCapture }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let plan = model.plan, !showGoals {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(plan.goal.title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                        Text("\(plan.handled) / \(plan.goal.steps.count) 项已处理 · \(plan.skipped) 项跳过").font(.headline).monospacedDigit()
+                        ProgressView(value: Double(plan.handled), total: Double(plan.goal.steps.count)).accessibilityLabel("任务处理进度，非信号采集成功率")
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: plan.handled)
+                        Text("已操作 \(plan.outcomes.values.filter { $0 == .operated }.count) · 无结果 \(plan.outcomes.values.filter { $0 == .noResult }.count)")
+                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                        Text("每项结束后保存本机，不用逐项分享。旧版操作标记不代表文件已核对。") .font(.subheadline).foregroundStyle(.secondary)
+                    }.studioCard()
+                    if let confirmed = model.latestConfirmed {
+                        TraceUXGuide(title: "记录已确认 · " + confirmed.guide.content.title, detail: "步骤状态已保存；最后统一导出。", symbol: "checkmark.circle.fill", tint: .green).studioCard().id(confirmed)
+                    }
+                    if let step = plan.current {
+                        currentCard(step, plan: plan)
+                    } else {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Label("已处理所有计划步骤", systemImage: "checklist").font(.title2.bold())
+                            Text("这只是操作清单，不代表各项采集成功。到记录页检查本轮候选文件，补齐需要的原件，再统一生成 ZIP。") .font(.subheadline).foregroundStyle(.secondary)
+                            Button { model.finish { dismiss(); openRecords() } } label: {
+                                Label("检查记录并统一导出", systemImage: "archivebox").frame(maxWidth: .infinity, minHeight: 44)
+                            }.buttonStyle(.borderedProminent).disabled(model.busy || model.restoreFailed || gattBusy).accessibilityIdentifier("batch.review")
+                        }.studioCard()
+                    }
+                    DisclosureGroup("全部任务 · 可重做") {
+                        VStack(alignment: .leading, spacing: 14) {
+                            ForEach(plan.goal.steps) { step in
+                                HStack(alignment: .top) {
+                                    TraceStateIcon(symbol: plan.outcomes[step] == .operated ? "checkmark.circle.fill" : plan.outcomes[step]?.symbol ?? "circle", tint: plan.outcomes[step] == .operated ? .green : plan.outcomes[step] == .noResult ? .orange : .secondary, token: plan.outcomes[step] == .operated ? 1 : 0)
+                                    Text(step.guide.content.title).font(.subheadline.weight(.medium))
+                                    Spacer(minLength: 8)
+                                    if let outcome = plan.outcomes[step] {
+                                        Button { model.set(nil, for: step); if model.plan?.outcomes[step] == nil { opened = nil } } label: { Text(outcome.title + " · 重做").font(.caption).frame(minHeight: 44) }.disabled(model.busy || model.restoreFailed || model.reviewing || gattBusy)
+                                    } else { Text(step == plan.current ? "当前" : "待处理").font(.caption).foregroundStyle(.secondary).frame(minHeight: 44) }
+                                }
+                            }
+                        }.padding(.top, 8)
+                    }.studioCard()
+                    Button("另建采集计划") { showGoals = true }.disabled(model.busy || model.restoreFailed || gattBusy).frame(minHeight: 44)
+                } else {
+                    Text("想采集什么？").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                    Text("停车通电后选一个目标。App 会安排顺序，你只需操作车辆并确认实际结果。") .font(.subheadline).foregroundStyle(.secondary)
+                    ForEach(StudioBatchGoal.allCases) { goal in
+                        Button {
+                            if model.plan == nil { model.start(goal); showGoals = false }
+                            else { newGoal = goal; replacing = true }
+                        } label: {
+                            StudioDestinationCard(title: goal.title, detail: goal.subtitle + " · \(goal.steps.count) 项", symbol: goal.symbol, tint: TraceAppearance.accent)
+                        }.buttonStyle(.plain).disabled(model.busy || model.restoreFailed || gattBusy).accessibilityIdentifier("batch.goal." + goal.rawValue)
+                    }
+                    if model.plan != nil { Button("继续上次计划") { showGoals = false }.frame(minHeight: 44) }
+                }
+                if model.busy { ProgressView("正在保留任务状态…") }
+                if let error = model.error {
+                    TraceUXGuide(title: "需要检查", detail: error, symbol: "exclamationmark.circle", tint: .orange).studioCard()
+                    if model.restoreFailed { Button("重新读取计划") { model.reload() }.frame(minHeight: 44) }
+                }
+                Button("查看已保存记录") { dismiss(); openRecords() }.disabled(model.busy || model.reviewing).frame(minHeight: 44)
+                Text("本轮候选按文件身份差异及本轮 PKLG 明确引用的原件筛选，不自动判断车辆或日志轮次。导出前可增删；仅分享给授权接收方。") .font(.footnote).foregroundStyle(.secondary)
+            }.padding(20).frame(maxWidth: 660).frame(maxWidth: .infinity)
+        }.background(TraceAppearance.canvas).navigationTitle("本轮采集").navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(model.busy).interactiveDismissDisabled(model.busy)
+        .navigationDestination(isPresented: $presentingStep) {
+            if let opened { opened.destination.toolbar(.hidden, for: .tabBar) }
+        }
+        .onChange(of: presentingStep) { _, visible in
+            if !visible, let opened { model.review(opened) }
+        }
+        .onChange(of: gatt.phase) { _, _ in
+            if !gattBusy && !presentingStep, let opened { model.review(opened) }
+        }
+        .confirmationDialog("另建采集计划？", isPresented: $replacing, titleVisibility: .visible) {
+            Button("新建计划") { if let goal = newGoal { model.start(goal); showGoals = false; opened = nil }; newGoal = nil }
+            Button("取消", role: .cancel) { newGoal = nil }
+        } message: { Text("只替换任务清单及本轮候选范围，之前保存的采集文件和 ZIP 均保留。") }
+    }
+    private func currentCard(_ step: StudioBatchStep, plan: StudioBatchPlan) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("当前任务 · " + step.guide.content.title, systemImage: step.guide.content.symbol).font(.title2.bold())
+            let content = step.guide.content
+            if let first = content.steps.first, model.reviewedStep != step { TraceUXGuide(title: first.0, detail: first.1) }
+            if model.reviewedStep != step { Text(step.optionalNote).font(.caption).foregroundStyle(.secondary) }
+            if gattBusy {
+                TraceUXGuide(title: "蓝牙直连尚未结束", detail: "先结束并等候保存完成，再继续其他步骤。", symbol: "antenna.radiowaves.left.and.right", tint: .orange)
+                Button("结束蓝牙直连并保存") { gatt.stopAll(reason: "batch_transition") }.disabled(gatt.finalizing).frame(minHeight: 44)
+            }
+            if model.reviewing { ProgressView("正在核对本轮保存的文件…") }
+            if model.reviewedStep == step {
+                if let error = model.reviewError {
+                    TraceUXGuide(title: "暂未核对", detail: error, symbol: "exclamationmark.circle", tint: .orange)
+                } else if !model.reviewedFiles.isEmpty {
+                    TraceUXGuide(title: "找到 \(model.reviewedFiles.count) 份本轮相关文件", detail: "核对后确认本项；其中 \(model.reviewedFiles.filter(\.incomplete).count) 份标记不完整。文件关联不是硬件成功证明。", symbol: "doc.badge.checkmark", tint: TraceAppearance.accent)
+                    DisclosureGroup("查看相关文件") { ForEach(model.reviewedFiles) { file in Text(file.name).font(.caption).textSelection(.enabled) } }
+                } else {
+                    TraceUXGuide(title: "未找到本轮相关文件", detail: "可以返回测试页重做，或按实际情况选择无结果。", symbol: "exclamationmark.circle", tint: .orange)
+                }
+            }
+            if model.reviewedStep == step && !model.reviewedFiles.isEmpty && model.reviewError == nil {
+                Button("确认记录，继续下一项") { model.set(.operated, for: step); if model.plan?.outcomes[step] == .operated { opened = nil } }
+                    .buttonStyle(.borderedProminent).frame(maxWidth: .infinity, minHeight: 44).disabled(model.busy || model.restoreFailed || model.reviewing || gattBusy).accessibilityIdentifier("batch.operated")
+            }
+            Button {
+                guard !presentingStep else { return }
+                model.invalidateReview(); opened = step; presentingStep = true
+            } label: {
+                Label(opened == step ? "返回本项 / 重测" : "打开本项", systemImage: "arrow.right.circle").frame(maxWidth: .infinity, minHeight: 44)
+            }.buttonStyle(.borderedProminent).tint(model.reviewedStep == step && !model.reviewedFiles.isEmpty && model.reviewError == nil ? .secondary : TraceAppearance.accent).disabled(model.busy || model.restoreFailed || model.reviewing || (gattBusy && step != .gatt)).accessibilityIdentifier("batch.openStep")
+            Button(opened == step || model.reviewedStep == step ? "刷新核对结果" : "已测试过？核对本轮文件") { model.review(step) }.disabled(model.busy || model.reviewing || gattBusy).frame(minHeight: 44)
+            if opened == step || model.reviewedStep == step {
+                Button("未取得结果，继续") { model.set(.noResult, for: step); if model.plan?.outcomes[step] == .noResult { opened = nil } }.frame(minHeight: 44).disabled(model.busy || model.restoreFailed || model.reviewing || gattBusy).accessibilityIdentifier("batch.noResult")
+            }
+            Button("暂不测试，跳过") { model.set(.skipped, for: step); if model.plan?.outcomes[step] == .skipped { opened = nil } }.frame(minHeight: 44).disabled(model.busy || model.restoreFailed || model.reviewing || gattBusy).accessibilityIdentifier("batch.skip")
+            TraceTaskHelp(task: step.guide)
+        }.studioCard()
+    }
+}
+
 struct CaptureStudioView: View {
     @State private var tab = 0
     @State private var capturePath: [StudioRoute] = []
+    @StateObject private var batch = StudioBatchModel()
     var body: some View {
         TabView(selection: $tab) {
             NavigationStack(path: $capturePath) {
-                StudioHomeView(path: $capturePath)
+                StudioHomeView(path: $capturePath, batch: batch, openRecords: { tab = 1 })
                     .navigationDestination(for: StudioRoute.self) { route in route.destination.toolbar(.hidden, for: .tabBar) }
             }
                 .tabItem { Label("采集", systemImage: "waveform") }.tag(0)
                 .accessibilityIdentifier("studio.tab.capture")
-            NavigationStack { StudioDataCenterView() }
+            NavigationStack { StudioDataCenterView(batch: batch) }
                 .tabItem { Label("记录", systemImage: "tray.full") }.tag(1)
                 .accessibilityIdentifier("studio.tab.records")
         }.tint(TraceAppearance.accent)
@@ -93,17 +362,21 @@ struct CaptureStudioView: View {
 
 private struct StudioHomeView: View {
     @Binding var path: [StudioRoute]
+    @ObservedObject var batch: StudioBatchModel
+    var openRecords: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @ObservedObject private var gatt = GATTObservationController.shared
     @State private var tools = false
-    private var gattBusy: Bool { switch gatt.phase { case .idle, .disconnected: return false; default: return true } }
+    @State private var homeVisible = true
+    private var gattBusy: Bool { gatt.blocksOtherCapture }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 VStack(spacing: 24) {
                     VStack(spacing: 6) {
                         Text("车把采集").font(.system(.largeTitle, design: .rounded).weight(.bold)).accessibilityAddTraits(.isHeader)
-                        Text("停车 · 操作车把 · 保存证据").font(.subheadline).foregroundStyle(.secondary)
+                        Text("停车通电，正常连接车辆后开始").font(.subheadline).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
                     }
                     ReturnLabLaunchButton(enabled: !gattBusy, circular: true)
                         .frame(width: typeSize.isAccessibilitySize ? 208 : 188,
@@ -119,22 +392,40 @@ private struct StudioHomeView: View {
                         }.accessibilityIdentifier("studio.activeBluetooth")
                     }
                 }.frame(maxWidth: .infinity).padding(.vertical, 24)
+                if !gattBusy {
+                    VStack(spacing: 8) {
+                        StudioStepStrip(titles: ["开始采集", "按确认 / 返回", "停止保存"], current: 0)
+                        NavigationLink { StudioGuideView().toolbar(.hidden, for: .tabBar) } label: {
+                            Label("第一次使用？", systemImage: "questionmark.circle").frame(minHeight: 44)
+                        }.accessibilityIdentifier("studio.home.help")
+                    }
+                }
+                NavigationLink { StudioBatchView(model: batch, openRecords: openRecords).toolbar(.hidden, for: .tabBar) } label: {
+                    StudioDestinationCard(title: batch.plan == nil ? "按步骤完成一轮" : "继续本轮采集",
+                        detail: batch.plan.map { "\($0.goal.title) · \($0.handled)/\($0.goal.steps.count) 项已处理" } ?? "选择目标 · 逐项采集 · 最后统一导出",
+                        symbol: "checklist", tint: TraceAppearance.accent)
+                }.buttonStyle(.plain).accessibilityIdentifier("studio.home.batch")
                 HStack(spacing: 8) {
                     Image(systemName: "lock.shield").accessibilityHidden(true)
-                    Text("仅本机保存")
+                    Text("仅本机保存 · 不用逐项导出")
                 }.font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                NavigationLink { TraceProjectAboutView().toolbar(.hidden, for: .tabBar) } label: {
+                    Text("原项目 · " + TraceProjectIdentity.current.maintainer + "  ·  " + TraceProjectIdentity.current.displayVersion)
+                        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 44)
+                }.accessibilityIdentifier("studio.home.source")
             }.padding(20).frame(maxWidth: 720).frame(maxWidth: .infinity)
         }
         .background(TraceAppearance.canvas)
         .navigationTitle("NineBotTrace").navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if path.isEmpty {
+            if path.isEmpty && homeVisible {
                 ToolbarItem(placement: .primaryAction) {
                     Button { tools = true } label: { Image(systemName: "slider.horizontal.3") }
                         .accessibilityLabel("高级工具").accessibilityIdentifier("home.tools")
                 }
             }
         }
+        .onAppear { homeVisible = true }.onDisappear { homeVisible = false }
         .sheet(isPresented: $tools) { UnifiedAdvancedTools() }
     }
 }
@@ -149,6 +440,7 @@ private struct StudioReturnEntryView: View {
                     .font(.subheadline).foregroundStyle(.secondary)
                 StudioStepStrip(titles: ["开始采集", "操作车把", "保存结果"], current: 0)
                 ReturnLabLaunchButton().frame(minHeight: 62)
+                TraceTaskHelp(task: .returnLab).studioCard()
                 VStack(alignment: .leading, spacing: 12) {
                     Label("自由操作，不必等待倒计时", systemImage: "hand.tap")
                     Label("实时回调与可选媒体对照", systemImage: "rectangle.stack")
@@ -171,7 +463,7 @@ private struct StudioBluetoothEntryView: View {
             VStack(alignment: .leading, spacing: 20) {
                 StudioPathIllustration(kind: .radio)
                 Text("选择蓝牙数据来源").font(.title2.bold())
-                Text("找设备或广播变化，选广播；观察车辆主动通知，选 GATT。两者分轮运行。")
+                Text("不确定选哪个？先用广播确认自己的设备；需要看连接后的通知再用 GATT。两者分轮运行。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 NavigationLink { BluetoothSurveyView() } label: {
                     StudioDestinationCard(title: "原始蓝牙广播", detail: "发现附近设备，选中自己的目标，记录广告字节与信号变化。", symbol: "dot.radiowaves.left.and.right", tint: .teal)
@@ -179,7 +471,7 @@ private struct StudioBluetoothEntryView: View {
                 NavigationLink { GATTHandlebarLabView() } label: {
                     StudioDestinationCard(title: "GATT 原始通知", detail: "连接选定设备，选择可通知特征，保存系统交付的原始值。", symbol: "point.3.connected.trianglepath.dotted", tint: .blue)
                 }.buttonStyle(.plain).accessibilityIdentifier("home.gattLab")
-                Text("先结束当前蓝牙实验，再切换通道。系统蓝牙日志仍可从「系统日志」板块导入。")
+                Text("先结束当前蓝牙实验，再切换通道。系统蓝牙日志可从「记录」→「导入文件」加入。")
                     .font(.footnote).foregroundStyle(.secondary)
             }.padding(20).frame(maxWidth: 600).frame(maxWidth: .infinity)
         }.background(Color(uiColor: .systemGroupedBackground))
@@ -211,22 +503,29 @@ private final class StudioEvidenceModel: ObservableObject {
     @Published private(set) var records: [EvidenceCatalog.Record] = []
     @Published private(set) var inventory: EvidenceCatalog.Inventory?
     @Published private(set) var loading = false
+    @Published private(set) var inventoryFresh = false
     @Published private(set) var working = false
+    @Published private(set) var lastImportRetainedCount = 0
+    @Published private(set) var exportProgress: StudioExportProgress?
+    private var exportID = UUID()
     @Published private(set) var message = ""
     @Published private(set) var errorMessage: String?
     @Published private(set) var archiveURL: URL?
+    @Published private(set) var archiveNeedsRebuild = false
     @Published var selection: Set<String> = []
     private var scanTask: Task<Void, Never>?
     private var operation: Task<Void, Never>?
     @Published private(set) var preparedProblem = false
     @Published private(set) var checkingArchive = false
     private var archiveCheckTask: Task<Void, Never>?
+    private var archiveCheckID = UUID()
+    private var archiveErrorMessage: String?
     private var scanID = UUID()
-    var canExport: Bool { !working && !loading && !checkingArchive && !selection.isEmpty && archiveURL == nil && !preparedProblem }
+    var canExport: Bool { inventoryFresh && !working && !loading && !checkingArchive && !selection.isEmpty && archiveURL == nil && !preparedProblem }
     func showError(_ error: Error) { errorMessage = error.localizedDescription }
     func refresh(clearError: Bool = true) {
         guard !working else { return }
-        scanTask?.cancel(); loading = true
+        scanTask?.cancel(); loading = true; inventoryFresh = false
         if clearError { errorMessage = nil }
         let root = StudioStorage.applicationSupport, token = UUID(); scanID = token
         scanTask = Task { [weak self] in
@@ -234,12 +533,12 @@ private final class StudioEvidenceModel: ObservableObject {
             do {
                 let result = try await withTaskCancellationHandler(operation: { try await job.value }, onCancel: { job.cancel() })
                 guard !Task.isCancelled, let self, self.scanID == token else { return }
-                self.records = result.records; self.inventory = result
+                self.records = result.records; self.inventory = result; self.inventoryFresh = true
                 self.selection.formIntersection(Set(result.records.filter(StudioEvidenceLabels.selectable).map(\.id)))
-                self.loading = false
+                self.loading = false; self.scanTask = nil
             } catch {
                 guard !Task.isCancelled, let self, self.scanID == token else { return }
-                self.loading = false; self.errorMessage = error.localizedDescription
+                self.loading = false; self.scanTask = nil; self.errorMessage = error.localizedDescription
             }
         }
     }
@@ -247,112 +546,200 @@ private final class StudioEvidenceModel: ObservableObject {
     func importFiles(_ urls: [URL]) {
         guard !working, !checkingArchive, !urls.isEmpty else { return }
         guard urls.count <= 16 else { errorMessage = "一次最多导入 16 份原件，请分批选择。"; return }
-        scanTask?.cancel(); scanID = UUID(); loading = false; working = true; errorMessage = nil
+        scanTask?.cancel(); scanID = UUID(); loading = false; inventoryFresh = false; working = true; errorMessage = nil
+        lastImportRetainedCount = 0
         message = "正在保留原始文件"; let root = StudioStorage.applicationSupport
         operation = Task { [weak self] in
             var succeeded = 0, failures: [String] = [], cancelled = false
+            var rebuildWarning: String?
             for url in urls {
                 if Task.isCancelled { cancelled = true; break }
                 let accessed = url.startAccessingSecurityScopedResource()
-                let job = Task.detached(priority: .utility) { () throws -> EvidenceCatalog.Record in
-                    var readError: NSError?, outcome: Result<EvidenceCatalog.Record, Error>?
+                let job = Task.detached(priority: .utility) { () throws -> (needsRebuild: Bool, warning: String?) in
+                    var readError: NSError?, outcome: Result<(needsRebuild: Bool, warning: String?), Error>?
                     NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &readError) { coordinated in
-                        outcome = Result { try EvidenceCatalog.retainExternal(from: coordinated, applicationSupport: root) }
+                        outcome = Result {
+                            _ = try EvidenceCatalog.retainExternal(from: coordinated, applicationSupport: root)
+                            // This file is committed. Check the disk rather than
+                            // this view's restore state, and persist the marker
+                            // before another import or a cancelled UI can run.
+                            // Do not add a cancellation check after this commit.
+                            do {
+                                let archive = try StudioExportArchive.destination(root: root)
+                                guard FileManager.default.fileExists(atPath: archive.path) else { return (false, nil) }
+                                do {
+                                    try StudioExportArchive.markNeedsRebuild(root: root)
+                                    return (true, nil)
+                                } catch {
+                                    return (true, "原件已保留，但未能保存待重建提醒。请到「记录」清除旧导出副本并重新生成；关闭 App 后可能无法继续显示本次提醒。")
+                                }
+                            } catch {
+                                return (false, "原件已保留，但暂时无法检查已有证据包。请到「记录」重新校验；需要加入新文件时，请清除旧副本后重新生成。")
+                            }
+                        }
                     }
                     if let readError { throw readError }
                     guard let outcome else { throw CocoaError(.fileReadUnknown) }
                     return try outcome.get()
                 }
                 do {
-                    _ = try await withTaskCancellationHandler(operation: { try await job.value }, onCancel: { job.cancel() })
+                    let update = try await withTaskCancellationHandler(operation: { try await job.value }, onCancel: { job.cancel() })
                     succeeded += 1
+                    let previousWarning = rebuildWarning
+                    rebuildWarning = update.warning
+                    if let self {
+                        self.lastImportRetainedCount = succeeded
+                        if update.needsRebuild || self.archiveURL != nil || self.preparedProblem { self.archiveNeedsRebuild = true }
+                        if let warning = update.warning { self.errorMessage = warning }
+                        else if self.errorMessage == previousWarning { self.errorMessage = nil }
+                    }
                 } catch is CancellationError { cancelled = true }
                 catch { failures.append(error.localizedDescription) }
                 if accessed { url.stopAccessingSecurityScopedResource() }
+                if Task.isCancelled { cancelled = true }
                 self?.message = "已保留 \(succeeded) / \(urls.count) 份原件"
                 if cancelled { break }
             }
             guard let self else { return }
-            self.working = false
-            self.message = cancelled ? "已取消；已保留 \(succeeded) 份。" : "已保留 \(succeeded) 份。可与采集记录一起导出。"
+            self.working = false; self.operation = nil
+            self.message = cancelled ? "已取消；已保留 \(succeeded) 份。" : "已保留 \(succeeded) 份。"
+            if succeeded > 0 && self.archiveNeedsRebuild {
+                self.message += "现有证据包未加入新文件；清除导出副本后可重新生成。"
+            } else if !cancelled { self.message += "可与采集记录一起导出。" }
             if !cancelled && failures.isEmpty && succeeded > 0 { TraceUXFeedback.saved() }
             self.refresh(clearError: false)
             if !failures.isEmpty { self.errorMessage = "\(failures.count) 份未能导入：" + failures.prefix(2).joined(separator: "；") }
+            if let rebuildWarning, self.errorMessage != rebuildWarning {
+                self.errorMessage = [self.errorMessage, rebuildWarning].compactMap { $0 }.joined(separator: "；")
+            }
         }
     }
-    func restorePrepared() {
+    private func clearArchiveError() {
+        // A successful ZIP check must not erase a newer inventory/import error.
+        if errorMessage == archiveErrorMessage { errorMessage = nil }
+        archiveErrorMessage = nil
+    }
+    private func reportArchiveError(_ detail: String) {
+        let message = "证据包暂不可用：" + detail + " 可解锁手机后重新校验；原件仍保留。"
+        archiveErrorMessage = message; errorMessage = message
+    }
+    func restorePrepared(recoveringExportError: String? = nil) {
         guard !working, !checkingArchive else { return }
         do {
             let url = try StudioExportArchive.destination(root: StudioStorage.applicationSupport)
             guard FileManager.default.fileExists(atPath: url.path) else {
-                archiveURL = nil; preparedProblem = false; return
+                archiveURL = nil; preparedProblem = false; archiveNeedsRebuild = false; clearArchiveError(); return
             }
+            if !archiveNeedsRebuild { archiveNeedsRebuild = try StudioExportArchive.needsRebuild(root: StudioStorage.applicationSupport) }
             // Do not make a damaged ZIP shareable merely because its header and trailer exist.
             archiveURL = nil; preparedProblem = false; checkingArchive = true
+            let token = UUID(), startingMessage = message
+            archiveCheckID = token
             archiveCheckTask = Task { [weak self] in
                 let job = Task.detached(priority: .utility) { try TraceStoredZIP.verifyContents(url, requireManifest: true) }
                 var failure: String?
                 do {
                     try await withTaskCancellationHandler(operation: { try await job.value }, onCancel: { job.cancel() })
                 } catch { failure = error.localizedDescription }
-                guard let self, !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled, self.archiveCheckID == token else { return }
                 self.checkingArchive = false; self.archiveCheckTask = nil
                 self.archiveURL = failure == nil ? url : nil; self.preparedProblem = failure != nil
-                if let failure { self.errorMessage = "证据包暂不可用：" + failure + "。可解锁手机后重新校验；原件仍保留。" }
-                else if self.message.hasPrefix("已取消") || self.message.hasPrefix("未完成导出") || self.errorMessage != nil {
-                    self.errorMessage = nil
-                    self.message = "已恢复通过校验的证据包。可继续存储或分享。"
+                if let failure { self.reportArchiveError(failure) }
+                else {
+                    self.clearArchiveError()
+                    if let recoveringExportError, self.errorMessage == recoveringExportError { self.errorMessage = nil }
+                    // Preserve an actual save/share result that arrived while
+                    // this independent integrity check was running.
+                    if self.message == startingMessage && !self.archiveNeedsRebuild {
+                        self.message = "已恢复通过校验的证据包。可继续存储或分享。"
+                    }
                 }
             }
-        } catch { errorMessage = error.localizedDescription; preparedProblem = true; archiveURL = nil }
+        } catch { reportArchiveError(error.localizedDescription); preparedProblem = true; archiveURL = nil }
     }
     func clearPrepared() {
         guard !working, !checkingArchive else { return }
         do {
             let url = try StudioExportArchive.destination(root: StudioStorage.applicationSupport)
             if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
-            archiveURL = nil; preparedProblem = false; errorMessage = nil
+            try? StudioExportArchive.clearRebuildMarker(root: StudioStorage.applicationSupport)
+            archiveURL = nil; preparedProblem = false; archiveNeedsRebuild = false; clearArchiveError()
             message = "已清除导出副本。原始记录仍保留。"
         } catch { errorMessage = error.localizedDescription }
     }
     func noteDelivery(_ result: String) { message = result; TraceUXFeedback.step() }
     func exportSelection() {
         guard canExport else { return }
+        guard !GATTObservationController.shared.blocksOtherCapture, !BluetoothSurveyController.radioInUse else {
+            errorMessage = "先结束蓝牙采集并保存，再生成 ZIP。"; return
+        }
         let chosen = records.filter { selection.contains($0.id) }
         guard chosen.count == selection.count else { errorMessage = "选择已变化，请刷新后重试。"; return }
         let selectedBytes = chosen.reduce(Int64(0)) { $0 + max(0, $1.bytes) }
         guard selectedBytes < Int64(UInt32.max) - 1024 * 1024 else {
             errorMessage = "所选原件接近 ZIP 上限，请分批选择后再导出。"; return
         }
-        working = true; errorMessage = nil; message = "正在复制、校验并生成 ZIP"
-        let root = StudioStorage.applicationSupport
+        working = true; errorMessage = nil; message = "正在准备证据包"
+        let root = StudioStorage.applicationSupport, token = UUID()
+        exportID = token; exportProgress = .init(stage: 0, completed: 0, total: 0)
         operation = Task { [weak self] in
-            let job = Task.detached(priority: .utility) { try StudioExportArchive.prepare(records: chosen, root: root) }
+            let job = Task.detached(priority: .utility) {
+                try StudioExportArchive.prepare(records: chosen, root: root) { update in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.exportID == token, self.working,
+                              let previous = self.exportProgress, update.follows(previous) else { return }
+                        self.exportProgress = update
+                    }
+                }
+            }
             do {
                 let url = try await withTaskCancellationHandler(operation: { try await job.value }, onCancel: { job.cancel() })
                 guard let self else { return } // committed archive remains on disk
-                self.working = false
-                self.archiveURL = url; self.preparedProblem = false
+                self.exportProgress = nil; self.exportID = UUID()
+                self.working = false; self.operation = nil
+                self.archiveURL = url; self.preparedProblem = false; self.archiveNeedsRebuild = false
                 self.message = "证据包已准备好。选择存储到文件或分享。"
                 TraceUXFeedback.saved()
             } catch is CancellationError {
                 guard let self else { return }
-                self.working = false; self.restorePrepared()
-                self.message = self.archiveURL == nil ? "已取消，原始记录保持不变。" : "证据包已完成，可继续存储。"
+                self.exportProgress = nil; self.exportID = UUID()
+                self.working = false; self.operation = nil
+                self.message = "已取消，原始记录保持不变。"
+                self.restorePrepared()
             } catch {
                 guard let self else { return }
-                self.working = false; self.restorePrepared()
-                self.errorMessage = error.localizedDescription; self.message = "未完成导出，原始记录仍保留。"
+                self.exportProgress = nil; self.exportID = UUID()
+                self.working = false; self.operation = nil
+                let failure = error.localizedDescription
+                self.errorMessage = failure; self.message = "未完成导出，原始记录仍保留。"
+                self.restorePrepared(recoveringExportError: failure)
             }
         }
     }
-    func cancel() { operation?.cancel(); message = "正在取消；原始记录保持不变。" }
-    func leave() { scanTask?.cancel(); operation?.cancel() }
+    func cancel() {
+        if checkingArchive {
+            archiveCheckID = UUID(); archiveCheckTask?.cancel(); archiveCheckTask = nil
+            checkingArchive = false; archiveURL = nil; preparedProblem = true
+            clearArchiveError()
+            message = "已取消校验。证据包仍保留，重新校验后可存储或分享。"
+            return
+        }
+        guard working else { return }
+        exportProgress = nil; exportID = UUID()
+        operation?.cancel(); message = "正在取消；原始记录保持不变。"
+    }
+    func leave() {
+        scanTask?.cancel(); scanTask = nil; scanID = UUID(); loading = false
+        operation?.cancel()
+        if checkingArchive { cancel() }
+    }
     deinit { scanTask?.cancel(); operation?.cancel(); archiveCheckTask?.cancel() }
 }
 
 private struct StudioDataCenterView: View {
+    @ObservedObject var batch: StudioBatchModel
     @StateObject private var model = StudioEvidenceModel()
+    @ObservedObject private var gatt = GATTObservationController.shared
     @State private var filter = "all"
     @State private var query = ""
     @State private var importer = false
@@ -368,11 +755,15 @@ private struct StudioDataCenterView: View {
     @State private var presentation: Presentation?
     @State private var modalGate = StudioModalGate()
     @State private var confirmClear = false
+    @State private var selectBatchAfterClear = false
+    @State private var refreshPending = false
+    @State private var archiveCheckPending = false
     @Environment(\.scenePhase) private var scenePhase
     private var filtered: [EvidenceCatalog.Record] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let batchIDs = filter == "batch" ? Set(batchCandidates.map(\.id)) : []
         return model.records.filter { record in
-            let categoryMatch = filter == "all" || (filter == "capture" ? record.source != "EvidenceImports-v1" : record.source == "EvidenceImports-v1")
+            let categoryMatch = filter == "all" || (filter == "batch" ? batchIDs.contains(record.id) : filter == "capture" ? record.source != "EvidenceImports-v1" : record.source == "EvidenceImports-v1")
             return categoryMatch && (term.isEmpty || record.name.localizedCaseInsensitiveContains(term) || StudioEvidenceLabels.title(record).localizedCaseInsensitiveContains(term))
         }
     }
@@ -385,8 +776,32 @@ private struct StudioDataCenterView: View {
         guard let url = model.archiveURL, let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return "大小未知" }
         return ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
     }
-    private var locked: Bool { model.working || model.checkingArchive || importer || modalGate.isLocked }
-    private var selectionLocked: Bool { locked || model.archiveURL != nil || model.preparedProblem }
+    private var locked: Bool { model.working || model.checkingArchive || importer || modalGate.isLocked || confirmClear }
+    private var selectionLocked: Bool { locked || !model.inventoryFresh || model.archiveURL != nil || model.preparedProblem }
+    private var batchCandidates: [EvidenceCatalog.Record] { guard let plan = batch.plan else { return [] }; return plan.candidates(in: model.records) }
+    private var batchEligible: [EvidenceCatalog.Record] { batchCandidates.filter(StudioEvidenceLabels.selectable) }
+    private func selectBatch() {
+        guard !selectionLocked, batch.plan != nil else { return }
+        modalGate.discardDismissedDelivery()
+        filter = "batch"; query = ""
+        model.selection = Set(batchEligible.map(\.id)); TraceUXFeedback.step()
+    }
+    private var refreshBlocked: Bool { locked || model.loading }
+    private func requestRefresh(checkArchive: Bool = false) {
+        refreshPending = true
+        archiveCheckPending = archiveCheckPending || checkArchive
+        flushPendingRefresh()
+    }
+    private func flushPendingRefresh() {
+        guard refreshPending, !refreshBlocked, scenePhase == .active else { return }
+        let checkArchive = archiveCheckPending
+        refreshPending = false; archiveCheckPending = false
+        // A foreground notification must not start verification while a
+        // document picker, delivery sheet or destructive confirmation is open.
+        // Coalesce notifications so a completed capture is not lost while busy.
+        if checkArchive { model.restorePrepared() }
+        model.refresh(clearError: false)
+    }
     private func present(_ destination: Destination) {
         guard !locked else { return }
         let request = Presentation(destination: destination)
@@ -408,18 +823,57 @@ private struct StudioDataCenterView: View {
         if modalGate.dismiss() { model.noteDelivery("已关闭系统窗口。证据包仍保留，可再次存储或分享。") }
         presentation = nil
     }
+    private var nextRecordGuide: String {
+        if gatt.blocksOtherCapture && model.archiveURL == nil && !model.working { return "蓝牙实验尚未结束。先回采集页结束并保存，再生成本轮 ZIP。" }
+        if model.checkingArchive { return "等待上次证据包校验，或在下方取消校验。" }
+        if model.working { return "等待文件处理完成；需要中止可点取消处理。" }
+        if model.loading { return "正在读取本机文件，完成后即可选择。" }
+        if model.preparedProblem { return "先重新校验旧副本；确认损坏后清除副本再重建。" }
+        if model.archiveURL != nil { return "这是生成时的 ZIP 快照，不会自动加入之后的记录。可存储、分享或重新准备本轮导出。" }
+        if model.errorMessage != nil { return "查看错误提示，再刷新记录或重试原操作。" }
+        if model.records.isEmpty { return "先完成一轮采集，或点导入文件。" }
+        if !model.inventoryFresh { return "先刷新记录再导出；上次列表可能不是最新内容。" }
+        if model.selection.isEmpty { return batch.plan != nil ? "点击一键选择本轮，再检查候选文件。也可手动勾选历史原件。" : "选择所有可导出文件，或手动勾选同轮记录。无需逐项导出。" }
+        if hiddenSelectionCount > 0 { return "含筛选外已选文件；确认选择范围后再生成 ZIP。" }
+        return "已选记录，点底部生成 ZIP 证据包。"
+    }
     @ViewBuilder private var overviewSection: some View {
         Section {
             VStack(alignment: .leading, spacing: 14) {
                 Text("证据记录").font(.system(.largeTitle, design: .rounded).weight(.bold)).accessibilityAddTraits(.isHeader)
                 HStack(spacing: 16) {
-                    StudioMetric(value: String(model.records.count), title: "本机文件")
+                    StudioMetric(value: model.inventory == nil ? "—" : String(model.records.count), title: "本机文件")
                     Spacer(minLength: 4)
                     StudioMetric(value: String(model.selection.count), title: "已选 · \(selectedSize)")
                 }
-                Button { importer = true } label: {
+                Text(nextRecordGuide).font(.subheadline).foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("guide.records.next")
+                if batch.plan != nil {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("本轮候选 · \(model.inventoryFresh ? String(batchCandidates.count) : "—") 份").font(.headline)
+                        Text("选取本轮新增或变化的文件及本轮 PKLG 分析明确引用的原件；仍须核对文件归属。") .font(.caption).foregroundStyle(.secondary)
+                        if batchCandidates.count > batchEligible.count { Text("其中 \(batchCandidates.count - batchEligible.count) 份暂不可导出，原件保留，请检查详情。") .font(.caption).foregroundStyle(.orange) }
+                        Button { selectBatch() } label: {
+                            Label("一键选择本轮 \(batchEligible.count) 份", systemImage: "checklist").frame(maxWidth: .infinity, minHeight: 44)
+                        }.buttonStyle(.borderedProminent).disabled(selectionLocked || model.loading || batchEligible.isEmpty).accessibilityIdentifier("studio.records.selectBatch")
+                        if model.archiveURL != nil || model.preparedProblem {
+                            Button("清除旧副本，准备本轮导出") { selectBatchAfterClear = true; confirmClear = true }.disabled(locked || !model.inventoryFresh || batchEligible.isEmpty).frame(minHeight: 44)
+                        }
+                    }
+                }
+                Button { query = ""; filter = "all"; model.selectAll(); TraceUXFeedback.step() } label: {
+                    Label("选择全部可导出文件（含历史）", systemImage: "checkmark.circle").frame(maxWidth: .infinity, minHeight: 44)
+                }.buttonStyle(.bordered).disabled(selectionLocked || model.loading || model.records.filter(StudioEvidenceLabels.selectable).isEmpty).accessibilityIdentifier("studio.records.allFiles")
+                Button { modalGate.discardDismissedDelivery(); importer = true } label: {
                     Label("导入文件", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity, minHeight: 44)
                 }.buttonStyle(.bordered).disabled(locked || model.loading).accessibilityIdentifier("studio.records.import")
+                TraceTaskHelp(task: .records)
+                if !locked && !model.loading {
+                    NavigationLink { StudioLogImportView().toolbar(.hidden, for: .tabBar) } label: {
+                        Label("还没取得系统日志？", systemImage: "doc.text.magnifyingglass").font(.subheadline).frame(minHeight: 44)
+                    }.accessibilityIdentifier("studio.records.logHelp")
+                }
             }.padding(.vertical, 8)
         }
     }
@@ -427,14 +881,22 @@ private struct StudioDataCenterView: View {
         if model.archiveURL != nil {
             Section("导出中心") {
                 VStack(alignment: .leading, spacing: 12) {
-                    Label("证据包已准备好", systemImage: "checkmark.seal.fill").font(.headline).foregroundStyle(.green)
-                    Text("ZIP · \(readySize) · 含原件与校验清单").font(.subheadline).foregroundStyle(.secondary)
+                    HStack {
+                        TraceStateIcon(symbol: model.archiveNeedsRebuild || model.checkingArchive ? "archivebox" : "checkmark.circle.fill", tint: model.archiveNeedsRebuild || model.checkingArchive ? .orange : .green, token: model.archiveNeedsRebuild || model.checkingArchive ? 0 : 1)
+                        Text(model.checkingArchive ? "正在核对证据包" : model.archiveNeedsRebuild ? "上次证据包仍保留" : "证据包已准备好")
+                    }.font(.headline).foregroundStyle(model.archiveNeedsRebuild || model.checkingArchive ? Color.orange : Color.green)
+                    Text("ZIP · \(readySize) · 含生成时选中的原件与校验清单").font(.subheadline).foregroundStyle(.secondary)
+                    Text("后续采集不会自动加入此 ZIP；新一轮请重新选择并生成。") .font(.caption).foregroundStyle(.secondary)
+                    if model.archiveNeedsRebuild {
+                        TraceUXGuide(title: "新导入文件尚未加入此包", detail: "此包保留生成时的内容。要加入新文件，请先清除副本，再勾选所需记录并重新生成。", symbol: "exclamationmark.circle", tint: .orange)
+                            .accessibilityIdentifier("studio.records.archiveNeedsRebuild")
+                    }
                     Button { if let url = model.archiveURL { present(.share(url)) } } label: {
-                        Label("分享证据包", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity, minHeight: 44)
+                        Label(model.archiveNeedsRebuild ? "分享上次证据包" : "分享证据包", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity, minHeight: 44)
                     }.buttonStyle(.bordered).disabled(locked).accessibilityIdentifier("studio.records.shareReady")
                     Text("底部按钮存储到文件。取消分享不会删除此包；新建导出前先清除副本。")
                         .font(.caption).foregroundStyle(.secondary)
-                    Button("清除副本 / 准备新导出", role: .destructive) { confirmClear = true }
+                    Button("清除副本 / 准备新导出", role: .destructive) { selectBatchAfterClear = false; confirmClear = true }
                         .disabled(locked).accessibilityIdentifier("studio.records.clearExport")
                 }.padding(.vertical, 6)
             }
@@ -442,18 +904,34 @@ private struct StudioDataCenterView: View {
             Section("导出中心") {
                 Label("证据包暂不可用", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                     Text("先解锁手机并重试校验。若确认副本损坏，可清除后重建；原件仍保留。").font(.subheadline).foregroundStyle(.secondary)
-                Button("重新校验证据包") { model.restorePrepared() }.disabled(locked)
-                Button("清除导出副本", role: .destructive) { confirmClear = true }.disabled(locked)
+                Button("重新校验证据包") { modalGate.discardDismissedDelivery(); model.restorePrepared() }.disabled(locked)
+                    .accessibilityIdentifier("studio.records.retryArchive")
+                Button("清除导出副本", role: .destructive) { selectBatchAfterClear = false; confirmClear = true }.disabled(locked)
+                    .accessibilityIdentifier("studio.records.clearExport")
             }
         }
     }
     @ViewBuilder private var progressSections: some View {
         if model.checkingArchive {
-            Section { ProgressView("正在复核上次 ZIP 的完整性") }
+            Section {
+                ProgressView("正在复核上次 ZIP 的完整性")
+                Button("取消校验") { archiveCheckPending = false; modalGate.discardDismissedDelivery(); model.cancel() }
+                    .accessibilityIdentifier("studio.records.cancelArchiveCheck")
+            }
         } else if model.working {
             Section {
-                ProgressView(model.message.isEmpty ? "正在处理" : model.message)
-                Button("取消处理") { model.cancel() }
+                if let progress = model.exportProgress {
+                    VStack(alignment: .leading, spacing: 12) {
+                        StudioStepStrip(titles: ["复制原件", "生成 ZIP", "最终校验"], current: min(2, progress.stage), completed: Set(0..<min(2, progress.stage)))
+                        Text(progress.title).font(.headline)
+                        if progress.total > 0 && progress.stage < 2 {
+                            ProgressView(value: Double(progress.completed), total: Double(progress.total))
+                            Text("\(progress.completed) / \(progress.total) 份文件").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        } else { ProgressView().accessibilityLabel("正在处理，完成时间未知") }
+                        Text("最终校验通过才显示证据包已就绪；原件保留。文件计数不是剩余时间。") .font(.caption).foregroundStyle(.secondary)
+                    }.padding(.vertical, 5).accessibilityIdentifier("studio.records.exportProgress")
+                } else { ProgressView(model.message.isEmpty ? "正在处理" : model.message) }
+                Button("取消处理") { model.cancel() }.accessibilityIdentifier("studio.records.cancel")
             }
         } else if model.loading {
             Section { ProgressView("正在读取本机记录") }
@@ -461,7 +939,8 @@ private struct StudioDataCenterView: View {
         if let error = model.errorMessage {
             Section {
                 TraceUXGuide(title: "未能完成", detail: error, symbol: "exclamationmark.circle.fill", tint: .orange)
-                Button("刷新记录并重试") { model.refresh() }.disabled(locked)
+                Button("刷新记录") { model.refresh() }.disabled(locked || model.loading)
+                    .accessibilityHint("重新读取本机文件列表；导入或导出需要再次选择对应操作")
             }
         }
         if !model.message.isEmpty && !model.working {
@@ -478,12 +957,15 @@ private struct StudioDataCenterView: View {
     }
     @ViewBuilder private var recordsSection: some View {
         Section {
-            Picker("记录类型", selection: $filter) { Text("全部").tag("all"); Text("采集").tag("capture"); Text("导入").tag("imports") }.pickerStyle(.segmented)
-            if !model.loading && model.records.isEmpty {
+            Picker("记录类型", selection: $filter) {
+                Text("全部").tag("all"); if batch.plan != nil { Text("本轮").tag("batch") }; Text("采集").tag("capture"); Text("导入").tag("imports")
+            }.pickerStyle(.segmented)
+            if !model.loading && model.records.isEmpty && (model.inventory != nil || model.errorMessage != nil) {
                 VStack(spacing: 10) {
                     Image(systemName: "tray").font(.system(size: 36)).foregroundStyle(.secondary).accessibilityHidden(true)
-                    Text("还没有采集记录").font(.headline)
-                    Text("开始采集或导入文件后，记录会出现在这里。") .font(.subheadline).foregroundStyle(.secondary)
+                    Text(model.inventory == nil && model.errorMessage != nil ? "记录暂未读出" : "还没有本机记录").font(.headline)
+                    Text(model.inventory == nil && model.errorMessage != nil ? "请检查上方原因并刷新。读取失败不表示本机没有文件。" : "开始采集或导入文件后，记录会出现在这里。")
+                        .font(.subheadline).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity).padding(.vertical, 28).accessibilityIdentifier("studio.records.empty")
             }
             ForEach(filtered) { record in
@@ -496,6 +978,9 @@ private struct StudioDataCenterView: View {
                             .font(.title2).frame(width: 44, height: 44)
                     }.buttonStyle(.plain).disabled(selectionLocked || model.loading || !StudioEvidenceLabels.selectable(record))
                         .accessibilityLabel((model.selection.contains(record.id) ? "取消选择 " : "选择 ") + record.name)
+                        .accessibilityValue(model.selection.contains(record.id) ? "已选择" : "未选择")
+                        .accessibilityAddTraits(model.selection.contains(record.id) ? .isSelected : [])
+                        .accessibilityHint(!StudioEvidenceLabels.selectable(record) ? "此文件暂不可导出，请查看记录详情" : model.archiveURL != nil || model.preparedProblem ? "先清除导出副本，再调整选择" : "添加或移出本次导出")
                     Button { present(.detail(record)) } label: {
                         VStack(alignment: .leading, spacing: 5) {
                             Text(StudioEvidenceLabels.title(record)).font(.headline).foregroundStyle(.primary)
@@ -505,6 +990,7 @@ private struct StudioDataCenterView: View {
                             if record.incomplete { Label("记录可能不完整", systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.orange) }
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }.buttonStyle(.plain).disabled(locked)
+                        .accessibilityHint("查看记录详情与完整文件名")
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary).accessibilityHidden(true)
                 }.padding(.vertical, 5)
             }
@@ -541,31 +1027,38 @@ private struct StudioDataCenterView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
-                    Text(model.archiveURL != nil ? "证据包已就绪" : "已选 \(model.selection.count) 份").font(.subheadline.weight(.semibold))
+                    Text(model.archiveURL != nil ? (model.archiveNeedsRebuild ? "上次证据包" : "证据包已就绪") : "已选 \(model.selection.count) 份").font(.subheadline.weight(.semibold))
                     Spacer()
                     Text(model.archiveURL != nil ? readySize : selectedSize).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 if model.archiveURL != nil {
                     Button { if let url = model.archiveURL { present(.save(url)) } } label: {
-                        Label("存储到文件", systemImage: "folder").frame(maxWidth: .infinity, minHeight: 44)
+                        Label(model.archiveNeedsRebuild ? "存储上次证据包" : "存储到文件", systemImage: "folder").frame(maxWidth: .infinity, minHeight: 44)
                     }.buttonStyle(.borderedProminent).disabled(locked).accessibilityIdentifier("studio.records.primarySave")
                 } else {
-                    Button { model.exportSelection() } label: {
+                    Button { guard !gatt.blocksOtherCapture, !BluetoothSurveyController.radioInUse else { return }; modalGate.discardDismissedDelivery(); model.exportSelection() } label: {
                         Label(model.checkingArchive ? "正在校验上次证据包…" : model.preparedProblem ? "先校验或清除副本" : model.working ? "正在处理…" : model.selection.isEmpty ? "先勾选记录" : "生成 ZIP 证据包", systemImage: "archivebox")
                             .frame(maxWidth: .infinity, minHeight: 44)
-                    }.buttonStyle(.borderedProminent).disabled(!model.canExport || locked).accessibilityIdentifier("studio.records.export")
+                    }.buttonStyle(.borderedProminent).disabled(!model.canExport || locked || gatt.blocksOtherCapture).accessibilityIdentifier("studio.records.export")
                 }
             }.padding(.horizontal, 20).padding(.vertical, 10).background(.regularMaterial)
         }
-        .toolbar { ToolbarItem(placement: .primaryAction) { Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("刷新记录").disabled(locked) } }
-        .task { model.restorePrepared(); model.refresh(clearError: false) }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("NineBotTrace.ReturnLab.saved"))) { _ in if !model.working { model.refresh(clearError: false) } }
+        .toolbar(locked ? .hidden : .visible, for: .tabBar)
+        .toolbar { ToolbarItem(placement: .primaryAction) { Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("刷新记录").disabled(locked || model.loading) } }
+        .onAppear { requestRefresh(checkArchive: true) }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("NineBotTrace.ReturnLab.saved"))) { _ in requestRefresh() }
         .onChange(of: scenePhase) { _, value in
-            if value == .active && !model.working && !importer && !modalGate.isLocked { model.restorePrepared(); model.refresh(clearError: false) }
+            if value == .active { requestRefresh(checkArchive: true) }
         }
+        .onChange(of: refreshBlocked) { _, blocked in if !blocked { flushPendingRefresh() } }
         .onChange(of: model.errorMessage) { _, value in if value != nil { TraceUXFeedback.issue() } }
         .fileImporter(isPresented: $importer, allowedContentTypes: [.data, .archive, .json], allowsMultipleSelection: true) { result in
-            switch result { case .success(let urls): model.importFiles(urls); case .failure(let error): if (error as NSError).code != NSUserCancelledError { model.showError(error) } }
+            switch result {
+            case .success(let urls): model.importFiles(urls)
+            case .failure(let error):
+                let failure = error as NSError
+                if failure.domain != NSCocoaErrorDomain || failure.code != NSUserCancelledError { model.showError(error) }
+            }
         }
         .sheet(item: $presentation, onDismiss: presentationDismissed) { request in
             switch request.destination {
@@ -577,9 +1070,15 @@ private struct StudioDataCenterView: View {
             }
         }
         .confirmationDialog("只清除上次生成的 ZIP 副本？", isPresented: $confirmClear, titleVisibility: .visible) {
-            Button("清除导出副本", role: .destructive) { model.clearPrepared() }
-            Button("取消", role: .cancel) { }
-        } message: { Text("所有采集记录和导入原件都会保留。之后可以重新勾选并生成。") }
+            Button("清除导出副本", role: .destructive) {
+                modalGate.discardDismissedDelivery(); model.clearPrepared()
+                if selectBatchAfterClear && model.archiveURL == nil && !model.preparedProblem && model.inventoryFresh {
+                    query = ""; filter = "batch"; model.selection = Set(batchEligible.map(\.id)); TraceUXFeedback.step()
+                }
+                selectBatchAfterClear = false
+            }
+            Button("取消", role: .cancel) { selectBatchAfterClear = false }
+        } message: { Text("所有采集记录和导入原件都会保留。清除后可以调整选择并重新生成。") }
     }
 }
 
@@ -595,6 +1094,9 @@ private enum StudioEvidenceLabels {
         case "legacyGATT": return "旧版 GATT 原件"
         case "radioSurvey": return "蓝牙原始广播"
         case "projectionSurvey": return "投屏与网络"
+        case "batchChecklist": return "本轮任务清单（人工标记）"
+        case "networkCheck": return "网络端点检查"
+        case "pklgAnalysis": return "PKLG 离线分析摘要"
         case "integrity": return "文件校验记录"
         case "localCapture", "trace": return "历史诊断记录"
         default: return record.source == "EvidenceImports-v1" ? "导入原件" : "本机原始文件"
@@ -650,7 +1152,11 @@ private struct StudioLogImportView: View {
                 Text("把系统层证据补进来").font(.title2.bold())
                 Text("选择已经获取的 PacketLogger、sysdiagnose、网络抓包或查询文件。保留原件后，可在数据中心与本轮采集一起导出。")
                     .font(.subheadline).foregroundStyle(.secondary)
-                StudioStepStrip(titles: ["获取系统日志", "选择文件", "统一导出"], current: 1)
+                StudioStepStrip(titles: ["取得日志", "选择并保留", "记录页导出"],
+                                current: model.working ? 1 : model.lastImportRetainedCount > 0 ? 2 : 0)
+                TraceUXGuide(title: model.working ? "正在保留原件" : model.lastImportRetainedCount > 0 ? "本轮已保留 \(model.lastImportRetainedCount) 份" : "先取得同轮日志",
+                             detail: model.working ? "可等待完成或取消；已成功写入的原件保留。" : model.lastImportRetainedCount > 0 ? "继续其他测试即可；最后到记录选择本轮文件并统一导出。若有错误请先查看原因。" : "已有文件就点下方选择；还没有请打开 Apple 日志获取说明。", symbol: !model.working && model.lastImportRetainedCount > 0 && model.errorMessage == nil ? "checkmark.circle.fill" : "arrow.right.circle.fill", tint: !model.working && model.lastImportRetainedCount > 0 && model.errorMessage == nil ? .green : TraceAppearance.accent)
+                TraceTaskHelp(task: .logs).studioCard()
                 Button { importer = true } label: { Label("选择并保留原件", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity, minHeight: 44) }
                     .buttonStyle(.borderedProminent).disabled(model.working).accessibilityIdentifier("studio.logs.import")
                 if model.working { ProgressView(model.message); Button("取消导入") { model.cancel() } }
@@ -673,9 +1179,15 @@ private struct StudioLogImportView: View {
         }.background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("系统日志").navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(model.working)
+            .interactiveDismissDisabled(model.working)
             .onDisappear { if !importer { model.leave() } }
             .fileImporter(isPresented: $importer, allowedContentTypes: [.data, .archive, .json], allowsMultipleSelection: true) { result in
-                switch result { case .success(let urls): model.importFiles(urls); case .failure(let error): if (error as NSError).code != NSUserCancelledError { model.showError(error) } }
+                switch result {
+                case .success(let urls): model.importFiles(urls)
+                case .failure(let error):
+                    let failure = error as NSError
+                    if failure.domain != NSCocoaErrorDomain || failure.code != NSUserCancelledError { model.showError(error) }
+                }
             }
     }
 }
@@ -686,8 +1198,8 @@ struct StudioGuideView: View {
             VStack(alignment: .leading, spacing: 20) {
                 Text("一次采集，三步完成").font(.largeTitle.bold())
                 guideStep("1", "开始", "停车通电，打开采集。", icon: "parkingsign.circle")
-                guideStep("2", "操作车把", "收到公开输入时会高亮并短震。无回调不等于车辆未发送。", icon: "hand.tap")
-                guideStep("3", "保存分享", "停止后分享；也可到记录中导入同轮系统日志。", icon: "archivebox")
+                guideStep("2", "操作车把", "收到公开输入时更新数据；已开启反馈时可短震。无回调不等于车辆未发送。", icon: "hand.tap")
+                guideStep("3", "统一导出", "每项停止并保存本机，继续下一项；最后到记录选择本轮文件、补充日志并生成 ZIP。", icon: "archivebox")
                 DisclosureGroup("怎样判断结果") {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("收到事件：公开接口或原始日志中实际存在的记录。")
@@ -697,6 +1209,10 @@ struct StudioGuideView: View {
                         Text("非 Root 范围：公开接口实时观察本 App 可见的数据，系统级蓝牙与其他 App 网络流量通过导入日志补充。")
                     }.font(.subheadline).foregroundStyle(.secondary).padding(.top, 12)
                 }.studioCard()
+                Text("按功能查看指引").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                ForEach(TraceTaskGuide.allCases) { task in
+                    TraceTaskHelp(task: task).studioCard()
+                }
                 Text("版本 \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") · B\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")")
                     .font(.footnote).foregroundStyle(.secondary)
             }.padding(20).frame(maxWidth: 600).frame(maxWidth: .infinity)
@@ -756,6 +1272,7 @@ private struct StudioArchiveShareSheet: UIViewControllerRepresentable {
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
+
 struct StudioMetric: View {
     let value: String
     let title: String
@@ -765,19 +1282,29 @@ struct StudioMetric: View {
 struct StudioStepStrip: View {
     let titles: [String]
     let current: Int
+    var completed: Set<Int> = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
         layout {
             ForEach(Array(titles.enumerated()), id: \.offset) { index, title in
                 HStack(alignment: .top, spacing: 6) {
-                    Text(String(index + 1)).font(.caption.bold()).frame(width: 22, height: 22)
-                        .background(index == current ? TraceAppearance.accent : Color.secondary.opacity(0.12), in: Circle())
-                        .foregroundStyle(index == current ? Color.white : Color.secondary)
+                    Group {
+                        if completed.contains(index) {
+                            TraceStateIcon(symbol: "checkmark.circle.fill", tint: .green, token: 1).transition(.scale.combined(with: .opacity))
+                        } else {
+                            Text(String(index + 1)).font(.caption.bold())
+                                .background(index == current ? TraceAppearance.accent.opacity(0.16) : Color.secondary.opacity(0.12), in: Circle())
+                                .foregroundStyle(index == current ? TraceAppearance.accent : Color.secondary)
+                        }
+                    }.frame(width: 24, height: 24)
                     Text(title).font(.caption.weight(index == current ? .semibold : .regular)).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(completed.contains(index) ? "已处理：" + title : index == current ? "当前步骤：" + title : title)
                 }.frame(maxWidth: typeSize.isAccessibilitySize ? nil : .infinity, alignment: .leading)
             }
         }.accessibilityElement(children: .combine)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: completed)
     }
 }
 
@@ -850,6 +1377,8 @@ extension View { func studioCard() -> some View { modifier(StudioCardModifier())
 
 // Foundation-only ZIP STORE encoder. Uses bounded memory and does not ask
 // NSFileCoordinator to create an opaque temporary archive.
+// Foundation-only ZIP STORE encoder. Uses bounded memory and does not ask
+// NSFileCoordinator to create an opaque temporary archive.
 struct TraceStoredZIP {
     struct Entry {
         let relativePath: String
@@ -892,6 +1421,24 @@ struct TraceStoredZIP {
         return !value.isEmpty && !value.contains("\\") && !value.contains(":") &&
             !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) &&
             parts.allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." } && value.utf8.count <= Int(UInt16.max)
+    }
+    // Only call while the archive-preparation lock is held, before starting a
+    // new writer. A process termination cannot execute write()'s defer, so its
+    // uncommitted copies otherwise accumulate indefinitely across launches.
+    static func removeAbandonedPartials(in directory: URL) throws {
+        let fm = FileManager.default
+        let values = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard values.isDirectory == true, values.isSymbolicLink != true else { throw Failure.invalidEntry }
+        for file in try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]) {
+            try Task.checkCancellation()
+            let name = file.lastPathComponent
+            guard name.hasPrefix(".partial-"),
+                  let identifier = UUID(uuidString: String(name.dropFirst(".partial-".count))),
+                  name == ".partial-" + identifier.uuidString else { continue }
+            let item = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard item.isRegularFile == true, item.isSymbolicLink != true else { continue }
+            try fm.removeItem(at: file)
+        }
     }
     static func predictedSize(_ entries: [Entry]) throws -> UInt64 {
         guard !entries.isEmpty, entries.count < Int(UInt16.max) else { throw Failure.invalidEntry }
@@ -1036,6 +1583,11 @@ struct TraceStoredZIP {
         guard after.fileSize == values.fileSize, after.contentModificationDate == values.contentModificationDate else { throw Failure.sourceChanged }
     }
     static func write(_ entries: [Entry], to destination: URL, requireManifest: Bool = false, progress: ((Int, Int) -> Void)? = nil) throws {
+        try Task.checkCancellation()
+        #if !canImport(CryptoKit)
+        // Never silently omit a requested hash check on a Foundation-only host.
+        if requireManifest || entries.contains(where: { $0.sha256 != nil }) { throw Failure.hashUnavailable }
+        #endif
         let expected = try predictedSize(entries)
         let fm = FileManager.default
         guard !fm.fileExists(atPath: destination.path) else { throw Failure.exists }
@@ -1127,7 +1679,41 @@ struct TraceStoredZIP {
 
 // A durable, explicitly cleared local export. Do not delete it when a share
 // sheet disappears: file providers may still need the URL, and users may retry.
+// A stage-local file count, not a byte or time estimate. Late updates cannot
+// regress the displayed stage or arrive after cancellation/completion.
+struct StudioExportProgress: Sendable, Equatable {
+    let stage: Int
+    let completed: Int
+    let total: Int
+    var title: String { stage == 0 ? "正在复制并核验原件" : stage == 1 ? "正在生成 ZIP" : "正在收尾并校验 ZIP" }
+    func follows(_ previous: Self) -> Bool {
+        guard (0...2).contains(stage), total >= 0, completed >= 0, completed <= total else { return false }
+        if stage > previous.stage { return true }
+        return stage == previous.stage && completed >= previous.completed && (previous.total == 0 || previous.total == total)
+    }
+}
 private enum StudioExportArchive {
+    private static let preparationLock = NSLock()
+    private enum Failure: LocalizedError {
+        case busy
+        var errorDescription: String? { "另一项导出正在处理，请稍后重试。" }
+    }
+    // EvidenceCatalog.export creates only derived snapshot copies under this
+    // exact temporary-directory prefix. Never visit a source-record directory.
+    static func removeAbandonedBundles(in temporaryRoot: URL) throws {
+        let fm = FileManager.default
+        try EvidenceFileIO.validateDirectory(temporaryRoot)
+        let prefix = "NineBotTrace-Evidence-"
+        for directory in try fm.contentsOfDirectory(at: temporaryRoot, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) {
+            try Task.checkCancellation()
+            let name = directory.lastPathComponent
+            guard name.hasPrefix(prefix), let identifier = UUID(uuidString: String(name.dropFirst(prefix.count))),
+                  name == prefix + identifier.uuidString else { continue }
+            let item = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard item.isDirectory == true, item.isSymbolicLink != true else { continue }
+            try fm.removeItem(at: directory)
+        }
+    }
     static func destination(root: URL) throws -> URL {
         let fm = FileManager.default
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
@@ -1139,13 +1725,38 @@ private enum StudioExportArchive {
         try EvidenceFileIO.validateDirectory(dir)
         var values = URLResourceValues(); values.isExcludedFromBackup = true
         try dir.setResourceValues(values)
+        #if os(iOS)
         try fm.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: dir.path)
+        #endif
         return dir.appendingPathComponent("NineBotTrace-Evidence.zip")
     }
-    static func prepare(records: [EvidenceCatalog.Record], root: URL) throws -> URL {
+    static func needsRebuild(root: URL) throws -> Bool {
+        FileManager.default.fileExists(atPath: try destination(root: root).appendingPathExtension("rebuild-needed").path)
+    }
+    static func markNeedsRebuild(root: URL) throws {
+        let archive = try destination(root: root)
+        guard FileManager.default.fileExists(atPath: archive.path) else { return }
+        try Data([1]).write(to: archive.appendingPathExtension("rebuild-needed"), options: .atomic)
+    }
+    static func clearRebuildMarker(root: URL) throws {
+        let marker = try destination(root: root).appendingPathExtension("rebuild-needed")
+        if FileManager.default.fileExists(atPath: marker.path) { try FileManager.default.removeItem(at: marker) }
+    }
+    static func prepare(records: [EvidenceCatalog.Record], root: URL, progress: ((StudioExportProgress) -> Void)? = nil) throws -> URL {
+        // Multiple scenes can own different models. Serialize the whole
+        // transaction so recovery never removes another live writer's partial.
+        guard preparationLock.try() else { throw Failure.busy }
+        defer { preparationLock.unlock() }
+        try Task.checkCancellation()
         let destination = try destination(root: root)
         guard !FileManager.default.fileExists(atPath: destination.path) else { throw TraceStoredZIP.Failure.exists }
-        let bundle = try EvidenceCatalog.export(records: records, applicationSupport: root)
+        try clearRebuildMarker(root: root)
+        try TraceStoredZIP.removeAbandonedPartials(in: destination.deletingLastPathComponent())
+        let temporaryRoot = try EvidenceFileIO.canonicalDirectory(FileManager.default.temporaryDirectory)
+        try removeAbandonedBundles(in: temporaryRoot)
+        let bundle = try EvidenceCatalog.export(records: records, applicationSupport: root, temporaryRoot: temporaryRoot) { done, total in
+            progress?(.init(stage: 0, completed: done, total: total))
+        }
         defer { try? FileManager.default.removeItem(at: bundle.directory) }
         var entries = bundle.manifest.entries.map { entry in
             TraceStoredZIP.Entry(relativePath: entry.relativePath,
@@ -1160,33 +1771,47 @@ private enum StudioExportArchive {
         if let free = attributes[.systemFreeSize] as? NSNumber, free.uint64Value < required {
             throw EvidenceCatalog.Failure.insufficientSpace
         }
-        try TraceStoredZIP.write(entries, to: destination, requireManifest: true)
+        progress?(.init(stage: 1, completed: 0, total: entries.count))
+        try TraceStoredZIP.write(entries, to: destination, requireManifest: true) { done, total in
+            progress?(.init(stage: 1, completed: done, total: total))
+            if done == total { progress?(.init(stage: 2, completed: 0, total: 0)) }
+        }
         // From here on, even cancellation must leave the committed file available.
         return destination
     }
 }
 
 // Shared, independently testable modal lifecycle. One request at a time;
-// an old delegate result cannot unlock or alter a newer request.
+// an old delegate result cannot unlock or alter a newer request. UIKit may
+// deliver a share result after SwiftUI has reported the sheet's dismissal.
 struct StudioModalGate {
     private(set) var id: UUID?
     private var awaitsDelivery = false
+    private var dismissedDeliveryID: UUID?
     var isLocked: Bool { id != nil }
     mutating func begin(_ request: UUID, delivery: Bool) -> Bool {
         guard id == nil else { return false }
+        dismissedDeliveryID = nil
         id = request; awaitsDelivery = delivery
         return true
     }
     mutating func receive(_ request: UUID) -> Bool {
-        guard id == request, awaitsDelivery else { return false }
-        awaitsDelivery = false
+        if id == request, awaitsDelivery {
+            awaitsDelivery = false
+            return true
+        }
+        guard id == nil, dismissedDeliveryID == request else { return false }
+        dismissedDeliveryID = nil
         return true
     }
+    // A new import, export, or clear action supersedes any delayed old result.
+    mutating func discardDismissedDelivery() { dismissedDeliveryID = nil }
     // Returns true only if a delivery was dismissed without a delegate result.
     mutating func dismiss() -> Bool {
-        let cancelled = id != nil && awaitsDelivery
+        guard let request = id else { return false }
+        let cancelled = awaitsDelivery
+        dismissedDeliveryID = cancelled ? request : nil
         id = nil; awaitsDelivery = false
         return cancelled
     }
 }
-

@@ -1,29 +1,44 @@
-# NineBotTrace · 使用、引用与署名 / Attribution
+# NineBotTrace · 引用、署名与再使用说明
 
-## 中文
+## 1. 请明确标注来源
 
-**任何经授权使用 NineBotTrace 的人员必须保留原项目名称、维护者、所用版本及源仓库链接。** 在二次开发、授权复制和再分发、论文、文章、视频、教程、演示及公开研究成果中，应在显著位置引用原项目，不得删除署名或冒充原创。
+对 NineBotTrace 的**已获授权**转载、二次开发、论文、演示文稿、短视频教程、评测、项目介绍或公开技术成果，应当在显著位置标注原项目及版本，不能只写“网络开源代码”或把作者改成自己。
 
-推荐引文：
+**推荐格式：**
 
-> AndrewLiang9998，*NineBotTrace · MultiEndpoint R9*，v0.9.44（B72），R9 Stability。https://github.com/AndrewLiang9998/NineBotTrace（访问日期按实际填写）。
+> 来源：AndrewLiang9998，*NineBotTrace*（v0.9.49 / B77），GitHub：https://github.com/AndrewLiang9998/NineBotTrace （访问日期：YYYY-MM-DD）。如有修改，请注明“基于 NineBotTrace 修改，非原项目正式发布”。
 
-修改版须注明基于 NineBotTrace 修改、所用版本、修改者及非上游正式发布。不得将候选 AC Back、软件自检或人工标记宣传为已确认实体返回键。
+**英文格式：**
 
-## English
+> Based on **NineBotTrace**, maintained by **AndrewLiang9998**, v0.9.49 (B77), source: https://github.com/AndrewLiang9998/NineBotTrace (accessed YYYY-MM-DD). Modified version; not an official upstream release.
 
-**All authorized users of NineBotTrace must retain the original project name, maintainer, version and repository link.** Cite the original visibly in derivatives, authorized copying and redistribution, papers, articles, videos, tutorials, demonstrations and shared research results. Do not remove attribution or claim sole authorship.
+## 2. 不得模糊已验证与未验证的范围
 
-Recommended citation:
+- B65 对特定测试车辆的**五个按键**观察已形成研究证据；这是历史实车结果。
+- `AC Back / 0x80` 仍是设备描述符推导的返回键候选，**不是已经收到的实体返回报文**。
+- R14 B77 的广播、投屏、本轮采集、统一导出与来源保护属于源码实现及既有回归成果，**不是本版已通过实车或 Apple SDK 安装的证明**。
+- 请勿把网页 `popstate`、媒体音量变化、手动确认或 GATT 成功订阅单独宣传为车辆返回键成功。
 
-> AndrewLiang9998. *NineBotTrace · MultiEndpoint R9*, v0.9.44 (B72), R9 Stability. https://github.com/AndrewLiang9998/NineBotTrace (accessed YYYY-MM-DD).
+## 3. 引用不等于授权
 
-Identify upstream version, modifications and modifier, and state that the derivative is not an official upstream release. Do not present inferred AC Back, self-tests or manual markers as confirmed physical Back input.
+`CITATION.cff` 是用于生成规范引文的项目元数据。**它不构成软件许可证，也不能强制所有仅浏览或私下使用的人公开署名。**
 
-## 权利与许可 / Rights and permissions
+当前仓库没有另行发布通用开源许可证；除适用法律及平台条款允许的事项外，复制、改编、再分发应事先取得权利人授权。若以后选定正式许可，请同时遵守许可中的版权通知、再分发和署名义务。第三方依赖及素材仍受各自条款约束。
 
-此为项目权利人的署名要求，引用元数据并非通用软件许可证，不自动授予复制、修改或再分发权限，也不要求私下使用者公开私人数据。除法律及平台条款允许外，请先取得所需授权。第三方依赖及素材适用各自条款。
+## 4. 来源保护与验证
 
-This is the project owner's attribution requirement, not a general software license. Citation alone does not grant permission to copy, modify or redistribute, or require publication of private data. Obtain necessary permission except where law or platform terms allow the activity. Respect third-party terms.
+App 首页、关于页与新生成的统一证据包声明原项目、公开维护者与版本。构建前 `Tools/verify_scope.py` 核对身份，打包后 `Tools/verify_app_product.py` 核对应用元数据。此机制是可审核的来源保留，不是远程许可、不可删除水印或数字签名；重新编译修改版可以改变它。不得以来源字段或 SHA-256 校验冒充官方发布签名。删除署名不应造成正在采集的数据丢失。当前没有新增通用开源许可，任何未来许可选择需权利人批准并核对第三方授权。
 
-[CITATION.cff](CITATION.cff)
+## 5. 项目身份与说明
+
+- 仓库：https://github.com/AndrewLiang9998/NineBotTrace
+- 维护者／公开署名：**AndrewLiang9998**
+- 当前整合版：**NineBotTrace NoRoot v0.9.49 / Build 77**
+- 对应研究范围：iPhone 公开输入与蓝牙观察、用户系统日志导入、仪表投屏背景条件、证据包整理与检验
+- 非九号官方产品；不代表 Apple、Segway-Ninebot 或任何设备厂商立场。
+
+GitHub 支持在根目录放置 `CITATION.cff`；对有权限浏览本仓库的用户，会在仓库页面提供 **Cite this repository**。如果仓库仍是私有，外部用户无法直接打开此链接，需要仓库所有者决定是否开放访问。
+
+## English summary
+
+For authorized reuse, redistribution, modified versions, tutorials and publications, retain the original project name, maintainer, repository and version and identify any modifications. Citation does not grant a software license; existing copyright and third-party terms remain in effect. Source checks and declared generator identity are not unremovable watermarks, digital signatures or remote licensing.

@@ -1,83 +1,65 @@
-<div align="center">
-<img src="Documentation/images/00-cover.jpg" width="100%" alt="NineBotTrace conceptual cover, not a device screenshot">
-
-# NineBotTrace · MultiEndpoint R9
-
-**Complex vehicle diagnostics, simplified into verifiable evidence.**
-
-iOS NoRoot · SwiftUI / UIKit · Mac analysis · R9 Stability
+# NineBotTrace · Vehicle Diagnostics & Evidence Capture
 
 [简体中文](README.md) · [Features](Documentation/Features.en.md) · [User guide](Documentation/UserGuide.en.md) · [Attribution](ATTRIBUTION.md)
-</div>
 
-## About
+**NoRoot R14 · v0.9.49 / Build 77 · iPhone · iOS 17+**
 
-NineBotTrace is an independent non-jailbroken iPhone diagnostic research tool for Segway-Ninebot vehicle owners, developers and protocol researchers. It observes public iOS input and media callbacks, Bluetooth advertisements, accessible GATT notifications and projection context. Independent records and user-provided originals are organized into verifiable evidence bundles for desktop analysis.
+NineBotTrace is an independent diagnostic and evidence collection tool for compatible Ninebot vehicles. It brings public handlebar input, Bluetooth advertisements, read-only GATT notifications, projection context, user-supplied system logs and offline analysis into one local evidence workflow. Follow the guided steps, save each result locally and export one verified bundle at the end. No jailbreak is required.
 
-The main branch integrates **v0.9.44 / Build 72 + MultiEndpoint-r9-stability**. Do not reapply older patches. R9 is a source candidate, not a signed or fully vehicle-validated IPA.
+> Source candidate. This main-branch publication performs static preflight and browser-prototype checks only. No Xcode build, IPA generation, signing, installation or vehicle acceptance is claimed.
+
+## Interface preview
+
+![R14 Home, capture goals and live feedback](Documentation/images/r14/01-capture.jpg)
+
+![R14 Bluetooth, projection and log tools](Documentation/images/r14/02-tools.jpg)
+
+![R14 Evidence selection and staged ZIP export](Documentation/images/r14/03-export.jpg)
+
+Rendered from the supplied interactive HTML prototype with demonstration data; these are not native iPhone screenshots. [Download and open the interactive preview locally](Documentation/preview/index.html). Actual iPhone haptics and animations remain to be tested on-device.
 
 ## Features
 
-| Module | Purpose |
-|---|---|
-| One-tap handlebar capture | Public input/media callbacks, live counts, foreground coverage and haptics |
-| Back and dashboard comparison | Separate known-key, Back, idle and operator-reported dashboard observations |
-| GATT | Discovery, explicit notification subscription, raw notifications and session boundaries |
-| BLE advertisements | Public fields and timing for a selected device |
-| Combined capture / input and media | Guided connection, input, media and projection observations |
-| Projection and network | Phone-visible state, reported display outcomes, authorized single-endpoint comparison |
-| Evidence library | Search, selection, import, durable ZIP, SHA-256 verification and retryable sharing |
-| Mac / Vehicle offline analysis | PKLG, PCAP, PCAPNG, application logs and authorized external records |
-
-[Full features](Documentation/Features.en.md)
+| Module | What it does |
+| --- | --- |
+| Handlebar and Back key | Records public keyboard, controller, pointer and media observations separately from manual dashboard markers |
+| Guided round | Three goals: handlebar keys, projection/connectivity, or full capture; resume, skip and retry steps |
+| Bluetooth advertisements | Retains selected authorized target's advertisement fields, RSSI, timestamps and bytes |
+| Read-only GATT | Select an accessible peripheral and notification characteristics, establish baseline, record and finalize |
+| Projection and network | Phone-side context and manual dashboard outcome; single authorized endpoint comparison |
+| System logs | Retain user-provided PKLG, sysdiagnose, PCAP/PCAPNG and JSON originals for offline analysis |
+| Evidence library | Select local records, validate originals, generate ZIP with staged progress, save/share and retry |
+| Interaction | 19 contextual guides, real data counters, throttled haptics, animated checks and Reduce Motion support |
 
 ## Quick start
 
-1. Park safely, power on your own vehicle and maintain its normal connection. Tap the blue start button.
-2. Test a known working key, then Back. Observe actual callbacks, colors and haptics. Mark dashboard mode/reaction when useful.
-3. Stop and save, open Records, and import same-session system logs if needed.
-4. Select records, generate the evidence ZIP, then save it to Files or share it.
+1. Park safely and power on your vehicle. Keep normal connections. Select a guided round on Home or start an individual handlebar capture.
+2. Follow the current instruction. Stop and save locally, return to the task list, then confirm the relevant files or record no result / skip. Wait for Bluetooth and pending writes before switching tools.
+3. Open Records, select this round's candidates, review the files, generate the ZIP and wait for verification. Save to Files or share once. Split oversized bundles when necessary.
 
-[Detailed instructions and troubleshooting](Documentation/UserGuide.en.md). English button names explain the corresponding Chinese UI; bilingual documentation does not imply English app localization.
+[Detailed guide](Documentation/UserGuide.en.md) · [MMAX2 and Mac notes (Chinese)](MMAX2_手机采集与Mac分析.md)
 
-## Installation
+## Build and verify
 
-Requires a Mac, full Xcode, iOS 17+ and your own valid signing identity. Download main, open NineBotTrace.xcodeproj, select NineBotTrace and configure signing. Back up existing records before upgrading; do not uninstall merely to update.
-
-Optional local commands:
+Open `NineBotTrace.xcodeproj` in full Xcode on macOS, select the NineBotTrace scheme and configure your development signing. Requires iOS 17+ SDK. Run the following only when appropriate:
 
 ```bash
-bash Tools/build_iphoneos.sh
-bash Tools/verify_macos_release.sh
+python3 Tools/verify_xcode_project.py
+python3 Tools/verify_scope.py
+bash Tools/build_iphoneos.sh     # macOS, unsigned IPA only
+bash Tools/verify_macos_release.sh build/apple-verification  # full Apple gates
 ```
 
-No compilation or IPA generation is performed for this source publication.
+An unsigned IPA is not a signed installable release. Offline utilities are in `Tools/` and `MultiEndpoint/`. See [publication preflight](Verification/R14-publication.md) for the actual verification scope; historical tests do not certify this build.
 
-## Desktop analysis
+## Scope and privacy
 
-Run from the repository root, using a new output directory:
+NoRoot observes only events iOS delivers to this app and logs the user provides. Manual marks, candidate packets, file checks and confirmed physical keys are different evidence levels. Historical five-key observations do not establish all-model compatibility; Back `0x80` is still a candidate. No full-device real-time HCI capture, unrestricted cross-app interception, or independent dashboard wake-up is claimed. NineBotPlay is a separate project.
 
-```bash
-python3 MultiEndpoint/tools/audit_bundle.py "/path/to/evidence.zip" --out "/path/to/audit"
-python3 MultiEndpoint/tools/audit_bundle.py "/path/to/evidence.zip" --out "/path/to/verify" --verify-only
-```
+Test only your own or authorized vehicles while parked. Original logs may contain sensitive data. Keep or share them only with authorized recipients. Capture and export are local; the optional legacy summary upload requires confirmation.
 
-[MultiEndpoint](MultiEndpoint/) contains offline tools, tests, synthetic examples and the original patch reference. Its historical patch instructions are not needed for integrated main.
+## Origin, citation and rights
 
-## Evidence, safety and limits
+**AndrewLiang9998 / NineBotTrace** · https://github.com/AndrewLiang9998/NineBotTrace
 
-Five classes of classic HID reports have been observed in historical vehicle captures. A1 01 80 is a descriptor-derived AC Back candidate; the physical Back key remains unconfirmed. Integrity, subscription success, self-tests and manual markers do not independently establish physical input. Non-root iOS is not a full system-wide capture tool. Supplement with [Apple Bluetooth diagnostics](https://developer.apple.com/bluetooth/) or [RVI network tracing](https://developer.apple.com/documentation/network/recording-a-packet-trace).
-
-Root services, vendor SDK integration and live Vehicle-side hardware collection are not delivered. This is not a CarPlay receiver or a vehicle-control tool. Test only authorized devices while parked; do not bypass authentication. Data is local by default, and users choose when to share. Raw logs may contain sensitive identifiers.
-
-The original R9 package reported 150/150 local and historical regression checks and 108/110 browser prototype paths completed (two timed out). These are historical results, not fresh build or device acceptance. [Publication status](Verification/R9-source-publication.md)
-
-## Required citation and attribution
-
-**All authorized users must retain the original project name, maintainer, version and repository link. Cite the project visibly in derivatives, authorized redistribution, articles, papers, tutorials, videos and shared research results:**
-
-> AndrewLiang9998. *NineBotTrace · MultiEndpoint R9*, v0.9.44 (B72), R9 Stability. https://github.com/AndrewLiang9998/NineBotTrace
-
-Identify modifications and do not present them as official upstream releases. See [ATTRIBUTION.md](ATTRIBUTION.md) and [CITATION.cff](CITATION.cff). Citation does not grant permission; no general open-source license is granted here.
-
-NineBotTrace is not affiliated with Apple or Segway-Ninebot. Cover art is conceptual; older B72 illustrations and reports remain historical.
+For authorized reuse, redistribution, modified versions, publications and demonstrations, preserve the upstream attribution and identify modifications. The app and evidence manifest declare the original project, with source/build checks. These are not unremovable watermarks or digital signatures. `CITATION.cff` provides citation metadata, not a software license. Existing copyright and licensing terms remain unchanged; see [ATTRIBUTION.md](ATTRIBUTION.md). This is not an official Ninebot product.

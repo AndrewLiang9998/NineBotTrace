@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 struct CaptureGuide:View {
     @StateObject private var capture=CaptureController()
     @Environment(\.scenePhase) private var phase
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmLeaveUnsaved = false
     @State private var kind:CaptureKind = .authentication
     @State private var context=CaptureContext()
     @State private var ready=false
@@ -38,7 +40,7 @@ struct CaptureGuide:View {
             Section {
                 Text("MMAX2 三步采集").font(.title2.bold())
                 TraceUXGuide(title: capture.failed ? "需要恢复记录" : capture.running ? "跟随当前步骤" : capture.session == nil ? "选择目标并准备系统日志" : "补充本轮系统日志",
-                             detail: capture.failed ? "重试保存或读取，旧文件保留。" : capture.running ? "操作后按屏幕提示记录实际结果。" : capture.session == nil ? "按 Apple 指引开启诊断；停车后开始。" : "先导入原件，或通过其他方式导出时间线。")
+                             detail: capture.failed ? "重试保存或读取，旧文件保留。" : capture.running ? "操作后按屏幕提示记录实际结果。" : capture.session == nil ? "按 Apple 指引开启诊断；停车后开始。" : "按需补充系统日志；已保存的时间线可最后统一导出。")
                 Button("可选：设置脱敏摘要上传"){activeSheet = .uploadSettings}.disabled(capture.running || capture.copying || transferBusy)
                     .accessibilityIdentifier("capture.settings")
                 Link("第一次：打开 Apple 蓝牙日志设置说明",destination:URL(string:"https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios")!)
@@ -66,13 +68,32 @@ struct CaptureGuide:View {
                     }
                 }
             }
-            Section { DisclosureGroup("系统日志获取与保存说明") { help } }
+            Section {
+                if !capture.running && !capture.copying { TraceTaskHelp(task: .legacyCapture) }
+                DisclosureGroup("系统日志获取与保存说明") { help }
+            }
         }
         .scrollContentBackground(.hidden).background(TraceAppearance.canvas)
         .navigationTitle("认证 / 启动 / 保活")
-        .navigationBarBackButtonHidden(capture.running || capture.copying)
+        .navigationBarBackButtonHidden(capture.running || capture.copying || capture.failed || transferBusy)
+        .interactiveDismissDisabled(capture.running || capture.copying || capture.failed || transferBusy || rawTransferConsent)
+        .toolbar {
+            if capture.failed && !capture.copying && !transferBusy {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("暂时返回") { confirmLeaveUnsaved = true }
+                        .accessibilityIdentifier("capture.leaveUnsaved")
+                }
+            }
+        }
+        .alert("当前变化尚未保存", isPresented: $confirmLeaveUnsaved) {
+            Button("重试保存 / 读取") { capture.retry() }
+            Button("留在本页", role: .cancel) { }
+            Button("保留已有文件并返回", role: .destructive) { dismiss() }
+        } message: {
+            Text("已保存的记录和原件会保留；尚在内存、未成功写入的变化可能丢失。请先检查空间或解锁手机后重试。")
+        }
         .onChange(of: capture.failed) { _, failed in if failed { TraceUXFeedback.issue() } }
-        .onChange(of: capture.running) { old, new in if old && !new && !capture.failed { TraceUXFeedback.step() } }
+        .onChange(of: capture.running) { old, new in if old && !new && !capture.failed { TraceUXFeedback.saved() } }
         .onDisappear { transferTask?.cancel(); transferSelection = nil }
         .onChange(of:phase){_,value in if value == .active{capture.activate()}}
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.protectedDataDidBecomeAvailableNotification)){_ in if capture.failed{capture.retry()}}
@@ -137,7 +158,7 @@ struct CaptureGuide:View {
             ProgressView(value:min(capture.seconds,session.kind.limit),total:session.kind.limit)
             Text(instruction(session)).font(.headline).accessibilityIdentifier("capture.instruction")
             ForEach(capture.actions,id:\.rawValue){action in
-                Button(action.title){capture.mark(action)}.buttonStyle(.borderedProminent)
+                Button(action.title){capture.mark(action); if !capture.failed { TraceUXFeedback.step() }}.buttonStyle(.borderedProminent)
                     .disabled(capture.failed).accessibilityIdentifier("capture."+action.rawValue)
             }
             Text("切换到九号出行属于正常操作；回来后计时会补齐。不需要让 NineBotTrace 留在前台。按钮记录的是你操作或观察的时间，不是协议确认。")
@@ -176,7 +197,7 @@ struct CaptureGuide:View {
                 .disabled(capture.copying || capture.failed || transferBusy)
                 .accessibilityIdentifier("capture.rawUpload")
             Text("通过系统文件选择器选择自己的本地或已连接的私有存储；不会由 App 自动上传 GitHub。") .font(.caption)
-            if s.rawFiles.isEmpty{Text("目前只有操作时间线；没有原始通信。可先导出时间线，在 Mac 上与原始日志放在一起。").font(.caption)}
+            if s.rawFiles.isEmpty{Text("目前只有操作时间线；没有原始通信。可保留时间线，最后与本轮系统日志统一导出。").font(.caption)}
             Text("登记文件转存是可选的本机备份；摘要上传只发送摘要。原始文件可能含其他设备通信与敏感信息。")
                 .font(.caption)
             Button("用手机网络上传采集摘要"){if let report=capture.session?.uploadReport(){activeSheet = .uploading(report)}}
@@ -195,10 +216,10 @@ struct CaptureGuide:View {
         VStack(alignment: .leading, spacing: 10) {
             Link("Apple 官方蓝牙日志 Profile / Instructions",destination:URL(string:"https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios")!)
             Text("第一次：打开上面的 Apple 页面，找到「Bluetooth for iOS/iPadOS」。下载 Profile（日志配置文件），到 iPhone「设置」按提示安装。是否需要重启、如何开始记录，以旁边 Instructions 为准。")
-            Text("每轮做完：同时短按音量加、音量减、侧边键，然后松开，触发系统日志。Apple 的说明为约0.25秒；不要持续长按，若出现关机或紧急呼叫界面就松开取消。成功时通常会短震一次。以当前 Bluetooth Instructions 为准。")
+            Text("每轮做完：按 Apple 当前 Bluetooth Instructions 中与你的设备和系统匹配的方式生成 sysdiagnose。不要尝试未经确认的按键组合，以免触发紧急呼叫或关机。")
             Text("等约10分钟，再打开「设置」→「隐私与安全性」→「分析与改进」→「分析数据」，找刚才时间、名字以 sysdiagnose 开头的文件。没有就再等几分钟；不要选其他日期的旧文件。")
             Text("打开那个文件 → 点分享 →「存储到文件」→ 选「我的 iPhone」。回到这里，点「第1步：选择这次系统日志」，选刚才保存的文件。保存完成后可查看本机记录或选择脱敏摘要。")
-            Text("每轮单独导出，建议认证、启动各重复2次，保活连续5分钟。认证轮不解绑、不删配对；保活轮不划掉九号出行。操作全程停车。")
+            Text("每个采集目标单独记录并保留，最后到记录页统一导出；建议认证、启动各重复2次，保活连续5分钟。认证轮不解绑、不删配对；保活轮不划掉九号出行。操作全程停车。")
             Text("保存的是完整原件副本，不会因解析器暂不支持而丢弃字节。系统可能省略通信或仍含应用层密文；采集成功不等于已经解出认证或保活指令。")
             Text("原件保存在 App 本机空间并排除系统备份；卸载 App 会丢失。导出副本需自行保管。超大文件可直接留 Mac，只导出本轮时间线。")
         }.font(.caption)

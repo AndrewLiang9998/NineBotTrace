@@ -39,6 +39,8 @@ extension EvidenceCatalog {
         var physicalKeyConfirmed = false
         var associationPolicy = "independent_sources_no_automatic_device_or_session_association"
         var integrityScope = "local_snapshot_sha256"
+        // Optional to decode historical bundles without attributing them retroactively.
+        var generator: TraceProjectIdentity? = nil
     }
 
     struct BundleResult: Sendable {
@@ -119,7 +121,7 @@ extension EvidenceCatalog {
 
     static func export(records: [Record], applicationSupport: URL,
                        temporaryRoot: URL = FileManager.default.temporaryDirectory,
-                       limits: Limits = .init()) throws -> BundleResult {
+                       limits: Limits = .init(), progress: ((Int, Int) -> Void)? = nil) throws -> BundleResult {
         guard limits.valid else { throw Failure.invalidLimits }
         try Task.checkCancellation()
         guard !records.isEmpty, records.count <= limits.maxRecords,
@@ -164,7 +166,8 @@ extension EvidenceCatalog {
         var finished = false
         defer { if !finished { try? FileManager.default.removeItem(at: directory) } }
         var entries: [Manifest.Entry] = []; var files: [URL] = []
-        for record in selected.values.sorted(by: { $0.relativePath < $1.relativePath }) {
+        progress?(0, selected.count)
+        for (index, record) in selected.values.sorted(by: { $0.relativePath < $1.relativePath }).enumerated() {
             try Task.checkCancellation()
             let input = try EvidenceFileIO.openRelative(record.relativePath, root: root)
             defer { try? input.close() }
@@ -182,6 +185,7 @@ extension EvidenceCatalog {
                 parseStatus: record.parseStatus, incomplete: record.incomplete,
                 eventCount: record.eventCount, omittedEvents: record.omittedEvents,
                 countBasis: record.countBasis, notes: record.notes))
+            progress?(index + 1, selected.count)
         }
         let knownOmitted = inventory.records.filter { selected[$0.relativePath] == nil }.count
         warnings.append("Exported sources are independent. Nearby timestamps do not identify a shared device or session.")
@@ -194,13 +198,65 @@ extension EvidenceCatalog {
             inventoryKnownRecords: inventory.records.count,
             omittedRecords: knownOmitted + inventory.omittedRecords,
             omittedRecordsIsLowerBound: inventory.omittedRecords > 0 || inventory.unreadableFiles > 0,
-            warnings: warnings)
+            warnings: warnings, generator: TraceProjectIdentity.current)
         let manifestURL = directory.appendingPathComponent("evidence-manifest.json")
         try writeJSON(manifest, to: manifestURL, maxBytes: 8 * 1024 * 1024)
         files.append(manifestURL)
         try Task.checkCancellation()
         finished = true
         return BundleResult(directory: directory, manifestURL: manifestURL, files: files, manifest: manifest)
+    }
+
+    // This directory is part of the evidence inventory, but the internal
+    // checklist baseline is not. No raw log or endpoint is uploaded here.
+    static func storeDiagnostic<T: Encodable>(_ value: T, id: UUID, kind: String, applicationSupport: URL) throws {
+        guard ["batch", "network", "pklg"].contains(kind) else { throw Failure.invalidSource }
+        try Task.checkCancellation()
+        let directory = try localPrivateDirectory(applicationSupport, name: "SessionDiagnostics-v1")
+        let url = directory.appendingPathComponent(kind + "-" + id.uuidString + ".json")
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let data = try encoder.encode(value)
+        guard data.count <= Limits().maxJSONBytes else { throw Failure.tooLarge }
+        if FileManager.default.fileExists(atPath: url.path) {
+            let file = try EvidenceFileIO.openExternal(url); defer { try? file.close() }
+            let snapshot = try EvidenceFileIO.snapshot(file)
+            guard snapshot.bytes == data.count, try file.read(upToCount: data.count + 1) == data else { throw Failure.sourceChanged }
+            return // retry of the exact already committed result
+        }
+        try EvidenceFileIO.checkSpace(at: directory, bytes: Int64(data.count), reserve: Limits().reserveBytes)
+        try Task.checkCancellation()
+        try data.write(to: url, options: .atomic)
+    }
+    static func localPrivateDirectory(_ applicationSupport: URL, name: String) throws -> URL {
+        guard ["SessionDiagnostics-v1", "BatchWorkflow-v1"].contains(name) else { throw Failure.unsafePath }
+        let fm = FileManager.default
+        try fm.createDirectory(at: applicationSupport, withIntermediateDirectories: true)
+        let root = try EvidenceFileIO.canonicalDirectory(applicationSupport)
+        var directory = root.appendingPathComponent(name, isDirectory: true)
+        if !fm.fileExists(atPath: directory.path) { try fm.createDirectory(at: directory, withIntermediateDirectories: false) }
+        try EvidenceFileIO.validateDirectory(directory)
+        #if os(iOS)
+        try fm.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: directory.path)
+        #endif
+        var values = URLResourceValues(); values.isExcludedFromBackup = true
+        try directory.setResourceValues(values)
+        return directory
+    }
+    static func loadBatchPlan(applicationSupport: URL) throws -> StudioBatchPlan? {
+        let file = try localPrivateDirectory(applicationSupport, name: "BatchWorkflow-v1").appendingPathComponent("current.json")
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        let handle = try EvidenceFileIO.openExternal(file); defer { try? handle.close() }
+        let snapshot = try EvidenceFileIO.snapshot(handle)
+        guard snapshot.bytes > 0, snapshot.bytes <= Int64(Limits().maxJSONBytes),
+              let data = try handle.read(upToCount: Int(snapshot.bytes) + 1), data.count == snapshot.bytes else { throw Failure.invalidJSON }
+        let plan = try JSONDecoder().decode(StudioBatchPlan.self, from: data)
+        guard plan.valid else { throw Failure.invalidJSON }
+        return plan
+    }
+    static func saveBatchPlan(_ plan: StudioBatchPlan, applicationSupport: URL) throws {
+        guard plan.valid else { throw Failure.invalidJSON }
+        let file = try localPrivateDirectory(applicationSupport, name: "BatchWorkflow-v1").appendingPathComponent("current.json")
+        try writeJSON(plan, to: file)
     }
 
     private static func writeJSON<T: Encodable>(_ value: T, to url: URL, maxBytes: Int = 8 * 1024 * 1024) throws {

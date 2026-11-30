@@ -1,23 +1,21 @@
-# NineBotTrace R9 · Features
+# R14 B77 Features and evidence levels
 
-[English home](../README.en.md) · [中文](功能全览.md) · [User guide](UserGuide.en.md)
+[Home](../README.en.md) · [中文](功能全览.md)
 
-Capture and Records are the two persistent tabs. The blue button starts handlebar observation; specialist tools are available in the top-right menu. Records centralizes evidence management.
-
-| Module | Implemented scope | Output and feedback |
+| Entry | Purpose | Evidence boundary |
 |---|---|---|
-| One-tap capture | Public UIKit, keyboard, controller, mouse and media callbacks; optional web observation | Actual callback counts, rate-limited haptics, colors, separate candidate categories, JSON |
-| Back research | Known-key/Back comparison, dashboard mode and reaction | Operator markers separate from observed data |
-| GATT | Explicit device selection, discovery metadata, confirmed notification subscription, idle baseline | Counts, JSONL, sidecar, service invalidation records |
-| Advertising | Public fields of selected device | Search/recording state, samples, JSON |
-| Combined/media | Connection, projection, input and media comparison | Guided steps and timeline |
-| Projection | Phone-visible network, screen, audio state and reported dashboard outcome | State timeline and save feedback |
-| Network | Authorized single known endpoint | Before/after reachability; no unknown network scan |
-| PKLG | On-phone metadata inspection | HCI/ATT/HID-related statistics |
-| Records | Search, filter, select, import, inspect, validate ZIP, save and share | Persistent copy; cancellation and recovery |
-| Help and feedback | Separate input and step haptics; Apple/Mac guidance | No added audio cues during media observation |
-| Mac / Vehicle | Offline bundle verification, SDP/HID, ATT and authorized external logs | Source-specific candidate and integrity reports |
+| Start capture | Public input feedback and known-key / Back comparison | iOS-delivered events are not complete classic HID traffic |
+| Guided round | Three goals, resume, repeat, skip, verify relevant files | Task progress is not a protocol success rate |
+| Full capture / buttons & media | Baseline, operation context, 17 media commands and public input | Manual marks and self-tests are not hardware events |
+| Back-key lab | Compare known keys, dashboard modes, short/long/double press | Candidate 0x80 is not a confirmed physical Back report |
+| Advertisements | Authorized target's raw fields, RSSI, timestamps, loss flags | No unrestricted cross-app BLE observation |
+| Read-only GATT | Accessible peripheral, selected notification characteristics, baseline, capture, verify | No vehicle command writes or authentication bypass |
+| Projection/network | Public phone context and user-marked dashboard outcome | Reachability does not prove a working video protocol |
+| System logs/PKLG | Retain originals, offline inspection, derived summary and source link | Unknown data stays unknown |
+| Endpoint comparison | One authorized endpoint, before/after results retained | TCP reachability does not prove UDP projection |
+| Evidence library | Search, select current round, stage ZIP creation and validate, retry | Hashes verify bytes, not physical event identity |
+| Guides and feedback | 19 contextual guides, independent haptic settings, animated checks, origin page | Native haptics/motion require device testing; origin is not a signature |
 
-Supported originals include JSON, JSONL, TXT, CSV, LOG, PKLG, PCAP, PCAPNG, ZIP, TAR/GZ and NBTSDK. Preservation is not complete decoding. Evidence manifests retain source, length, time and SHA-256; identity, timing and physical-key meaning require independent evidence.
+![Interactive prototype render](images/r14/02-tools.jpg)
 
-Live Root service, vendor SDK, Vehicle capture and CarPlay output are not delivered. Physical Back remains unconfirmed. Apple SDK compilation, native UI and device acceptance remain pending.
+Only test parked authorized vehicles. Obtain system logs through supported Apple methods. Do not interpret missing observations as absence of vehicle transmissions. Historical B65 evidence is separate from R14 source validation.

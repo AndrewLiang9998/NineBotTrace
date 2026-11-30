@@ -62,6 +62,8 @@ def check_product(app_path, source_path=SOURCE_PLIST, bundle_id=None, verify_res
         "iphoneos": info.get("CFBundleSupportedPlatforms") == ["iPhoneOS"],
         "version": info.get("CFBundleShortVersionString") == version,
         "build": info.get("CFBundleVersion") == build,
+        "source_attribution": all(info.get(key) == source.get(key) for key in
+            ("NBTProjectMaintainer", "NBTSourceRepository", "NSHumanReadableCopyright")),
         "icon_name": info.get("CFBundleIcons", {}).get("CFBundlePrimaryIcon", {}).get("CFBundleIconName") == "AppIcon",
         "icon_asset": nonempty(app / "Assets.car") or any(nonempty(p) for p in app.glob("AppIcon*.png")),
         "single_app_slot": not any(app.rglob("*.appex")),

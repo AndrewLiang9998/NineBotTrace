@@ -1,6 +1,19 @@
 import Foundation
 import CoreFoundation
 
+/// Declared generator identity, not a cryptographic signature or proof of authorship.
+struct TraceProjectIdentity: Codable, Sendable, Equatable {
+    let project: String
+    let maintainer: String
+    let repository: String
+    let version: String
+    let build: String
+    static let current = TraceProjectIdentity(project: "NineBotTrace", maintainer: "AndrewLiang9998",
+        repository: "https://github.com/AndrewLiang9998/NineBotTrace", version: "0.9.49", build: "77")
+    var displayVersion: String { version + " / B" + build }
+    var citation: String { project + " · " + maintainer + " · " + displayVersion + " · " + repository }
+}
+
 // Read-only inventory layered above the independent collectors. A parsed count is
 // a count of retained records, never all radio packets or a physical-key verdict.
 enum EvidenceCatalog {
@@ -46,6 +59,7 @@ enum EvidenceCatalog {
         var countBasis: String?
         // Local identity only; omitted from bundle entries. Rechecked before export.
         var snapshotToken: String?
+        var relatedOriginalPath: String? = nil
     }
 
     struct Inventory: Sendable {
@@ -75,7 +89,7 @@ enum EvidenceCatalog {
     }
 
     static let sourceDirectories = ["WizardDiagnostics", "ReturnKeyLab-v2", "GATTObservations", "NineBotTraceGATT",
-        "NineBotTrace-LocalCaptures", "NineBotTrace", "RadioSurvey-v1", "ProjectionSurvey-v1", "EvidenceImports-v1"]
+        "NineBotTrace-LocalCaptures", "NineBotTrace", "RadioSurvey-v1", "ProjectionSurvey-v1", "EvidenceImports-v1", "SessionDiagnostics-v1"]
 
     static func scan(applicationSupport: URL, limits: Limits = .init()) throws -> Inventory {
         guard limits.valid else { throw Failure.invalidLimits }
@@ -255,6 +269,19 @@ enum EvidenceCatalog {
 
     private static func inspectJSON(_ object: [String: Any], record: inout Record) throws {
         let schema = object["schema"] as? String
+        if record.source == "SessionDiagnostics-v1", let schema,
+           ["GuidedBatch-v1", "NetworkCheck-v1", "PKLGAnalysis-v1"].contains(schema) {
+            guard let created = finiteNumber(object["createdEpoch"]), created >= 0 else { throw Failure.invalidJSON }
+            record.startEpoch = created
+            record.category = schema == "GuidedBatch-v1" ? "batchChecklist" : schema == "NetworkCheck-v1" ? "networkCheck" : "pklgAnalysis"
+            if schema == "PKLGAnalysis-v1", let path = object["originalRelativePath"] as? String {
+                let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+                if parts.count == 3, parts[0] == "EvidenceImports-v1", UUID(uuidString: String(parts[1])) != nil, parts[2] == "original.pklg" { record.relatedOriginalPath = path }
+            }
+            record.parseStatus = "parsedMetadata"
+            record.notes = ["Local diagnostic result or manual checklist; not a physical-key or packet-coverage confirmation."]
+            return
+        }
         let known = ["ReturnKeyLab-v2", "RadioSurvey-v1", "ProjectionSurvey-v1"]
         if let schema, known.contains(schema) {
             let sampleKey = schema == "RadioSurvey-v1" ? "samples" : "events"
@@ -437,4 +464,93 @@ enum EvidenceCatalog {
         try validate(result)
         return result
     }
+}
+
+
+// Guided batch is a user-directed checklist, not a hardware verdict or automatic
+// device/session association. Snapshot identity distinguishes new/changed local
+// files from unchanged history, even when the wall clock moves backwards.
+enum StudioBatchStep: String, Codable, CaseIterable, Identifiable, Sendable {
+    case full, buttons, returnLab, radio, gatt, projection, legacyCapture, network, logs, pklg
+    var id: String { rawValue }
+}
+enum StudioBatchGoal: String, Codable, CaseIterable, Identifiable, Sendable {
+    case keys, projection, complete
+    var id: String { rawValue }
+    var steps: [StudioBatchStep] {
+        switch self {
+        case .keys: return [.buttons, .returnLab, .radio, .gatt, .logs, .pklg]
+        case .projection: return [.projection, .legacyCapture, .radio, .gatt, .network, .logs, .pklg]
+        case .complete: return [.full, .returnLab, .radio, .gatt, .legacyCapture, .network, .logs, .pklg]
+        }
+    }
+}
+enum StudioBatchOutcome: String, Codable, Sendable { case operated, noResult, skipped }
+struct StudioBatchPlan: Codable, Sendable {
+    let id: UUID
+    let goal: StudioBatchGoal
+    let startedEpoch: Double
+    private(set) var baseline: [String: String]
+    private(set) var outcomes: [StudioBatchStep: StudioBatchOutcome] = [:]
+    private(set) var reportID = UUID()
+    private(set) var updatedEpoch: Double
+    init(goal: StudioBatchGoal, records: [EvidenceCatalog.Record], now: Double = Date().timeIntervalSince1970) {
+        id = UUID(); self.goal = goal; startedEpoch = now; updatedEpoch = now
+        baseline = Dictionary(records.map { ($0.id, $0.snapshotToken ?? "unreadable") }, uniquingKeysWith: { first, _ in first })
+    }
+    var current: StudioBatchStep? { goal.steps.first { outcomes[$0] == nil } }
+    var handled: Int { goal.steps.filter { outcomes[$0] != nil }.count }
+    var skipped: Int { outcomes.values.filter { $0 == .skipped }.count }
+    var valid: Bool {
+        startedEpoch.isFinite && updatedEpoch.isFinite && startedEpoch >= 0 && updatedEpoch >= 0 &&
+        baseline.count <= EvidenceCatalog.Limits().maxRecords && Set(outcomes.keys).isSubset(of: Set(goal.steps)) &&
+        baseline.allSatisfy { $0.key.utf8.count <= 4096 && $0.value.utf8.count <= 4096 }
+    }
+    func includes(_ record: EvidenceCatalog.Record) -> Bool {
+        guard let token = record.snapshotToken else { return baseline[record.id] == nil }
+        return baseline[record.id] != token
+    }
+    func candidates(in records: [EvidenceCatalog.Record]) -> [EvidenceCatalog.Record] {
+        let changed = records.filter(includes)
+        let originals = Set(changed.filter { $0.category == "pklgAnalysis" }.compactMap(\.relatedOriginalPath))
+        return records.filter { includes($0) || originals.contains($0.relativePath) || ($0.relativePath.hasSuffix(".import.json") && originals.contains(String($0.relativePath.dropLast(".import.json".count)))) }
+    }
+    // This is a local inventory association, not a physical input verdict or a checksum.
+    func stepCandidates(for step: StudioBatchStep, in records: [EvidenceCatalog.Record]) -> [EvidenceCatalog.Record] {
+        guard goal.steps.contains(step) else { return [] }
+        return records.filter { record in
+            guard includes(record), record.bytes > 0, record.snapshotToken != nil,
+                  !["changed", "unreadable", "invalid", "limited"].contains(record.parseStatus) else { return false }
+            switch step {
+            case .full, .buttons: return record.category == "wizard"
+            case .returnLab: return record.category == "returnLab"
+            case .radio: return record.category == "radioSurvey"
+            case .gatt: return record.category == "gatt"
+            case .projection: return record.category == "projectionSurvey"
+            case .legacyCapture: return record.category == "localCapture"
+            case .network: return record.category == "networkCheck"
+            case .logs: return record.source == "EvidenceImports-v1" && record.relativePath.split(separator: "/").count == 3 && record.name.hasPrefix("original.") && !record.name.hasSuffix(".import.json")
+            case .pklg: return record.category == "pklgAnalysis"
+            }
+        }
+    }
+    mutating func set(_ outcome: StudioBatchOutcome?, for step: StudioBatchStep, now: Double = Date().timeIntervalSince1970) {
+        guard goal.steps.contains(step), outcomes[step] != outcome, now.isFinite, now >= 0 else { return }
+        outcomes[step] = outcome; reportID = UUID(); updatedEpoch = now
+    }
+    var summary: StudioBatchChecklist {
+        .init(createdEpoch: updatedEpoch, batchID: id, goal: goal.rawValue, startedEpoch: startedEpoch,
+              steps: goal.steps.map { .init(task: $0.rawValue, userOutcome: outcomes[$0]?.rawValue ?? "pending") })
+    }
+}
+struct StudioBatchChecklist: Encodable, Sendable {
+    struct Step: Codable, Sendable { let task: String; let userOutcome: String }
+    let schema = "GuidedBatch-v1"
+    let createdEpoch: Double
+    let batchID: UUID
+    let goal: String
+    let startedEpoch: Double
+    let steps: [Step]
+    let physicalKeyConfirmed = false
+    let associationPolicy = "manual_checklist_local_snapshot_candidates_not_device_or_session_proof"
 }

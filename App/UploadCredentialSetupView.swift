@@ -11,6 +11,7 @@ struct UploadCredentialSetupView:View {
             List {
                 Section("只需设置一次") {
                     Text(status).accessibilityIdentifier("setup.status")
+                    TraceTaskHelp(task: .uploadSetup)
                     Text("先把提供给你的 NineBotTrace-Upload-Setup.plist 保存到 iPhone 的「文件」。点下面的按钮选择它，不用输入长串字符。")
                     Button("选择上传配置文件"){importing=true}.accessibilityIdentifier("setup.import")
                     Text("设置好后，仅在你确认发送脱敏摘要时使用。配置保存在这台手机的钥匙串里，不会混进车辆日志。").font(.caption)
@@ -23,7 +24,11 @@ struct UploadCredentialSetupView:View {
             .toolbar{ToolbarItem(placement:.confirmationAction){Button("完成"){dismiss()}}}
             .fileImporter(isPresented:$importing,allowedContentTypes:[.data]){result in
                 do {_ = try PersonalUploadCredential.importFile(try result.get());status="设置成功，以后上传不用再输入。"}
-                catch {status="没有设置成功。请保持手机解锁，选择提供给你的上传配置文件，再试一次。"}
+                catch {
+                    let failure = error as NSError
+                    if failure.domain == NSCocoaErrorDomain && failure.code == NSUserCancelledError { return }
+                    status="没有设置成功。请保持手机解锁，选择提供给你的上传配置文件，再试一次。"
+                }
             }
         }
     }

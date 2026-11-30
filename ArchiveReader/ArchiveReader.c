@@ -2,10 +2,26 @@
 #include <zlib.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 #define NBT_MAX_LOG (32ULL * 1024 * 1024)
 #define NBT_MAX_INFLATED (4ULL * 1024 * 1024 * 1024)
 #define NBT_MAX_MEMBERS 100000
 #define NBT_MAX_LOGS 8
+
+static int check_gzip_stream(const char *path,nbt_cancel_callback cb,void *ctx);
+/* gzread transparently accepts a gzip stream followed by non-gzip garbage.
+ * Use the same strict compressed-member validation as the container checker
+ * before any provisional log callback. Plain TAR padding is still validated
+ * by the TAR reader; genuine concatenated gzip members remain supported. */
+static int check_optional_gzip(const char *path,nbt_cancel_callback cb,void *ctx) {
+    if(cb && cb(ctx))return -4;
+    FILE *f=fopen(path,"rb");if(!f)return -1;
+    uint8_t magic[2];size_t n=fread(magic,1,sizeof magic,f);
+    int error=ferror(f);fclose(f);
+    if(error)return -1;
+    if(n!=sizeof magic)return -2;
+    return magic[0]==0x1f && magic[1]==0x8b ? check_gzip_stream(path,cb,ctx) : 0;
+}
 
 static int read_exact(gzFile file, uint8_t *dst, size_t count, uint64_t *total) {
     if (count > NBT_MAX_INFLATED - *total) return -3;
@@ -66,6 +82,7 @@ static int drain_zero_padding(gzFile file,uint64_t *total) {
 }
 int nbt_visit_pklg(const char *path,nbt_pklg_callback callback,void *context) {
     if(!path || !callback) return -1;
+    int validation=check_optional_gzip(path,NULL,NULL);if(validation)return validation;
     gzFile file=gzopen(path,"rb"); if(!file) return -1;
     uint8_t header[512]; uint64_t total=0; unsigned found=0;
     int result=-3;
@@ -156,6 +173,7 @@ static int stream_drain_padding(gzFile file,uint64_t *total,nbt_cancel_callback 
 }
 int nbt_stream_pklg_cancel(const char *path,nbt_stream_callback callback,void *context,nbt_cancel_callback cancelled,void *cancel_context) {
     if(!path||!callback) return -1;
+    int validation=check_optional_gzip(path,cancelled,cancel_context);if(validation)return validation;
     gzFile file=gzopen(path,"rb");if(!file) return -1;
     uint8_t h[512],buffer[65536];char name[4096]={0};
     uint64_t total=0,pax_size=0;int has_size=0,pending=0,found=0,result=-3;
@@ -369,6 +387,7 @@ static int zip_has_zip64_extra(FILE *f,uint64_t at,uint16_t len,uint64_t limit){
             if(p+4+sz>len){r=-2;break;}
             p+=4+sz;
         }
+        if(!r && p!=len)r=-2;
     }
     free(ex);return r;
 }

@@ -3,6 +3,11 @@ import CoreBluetooth
 import CryptoKit
 import UIKit
 import Combine
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 
 // B62: True off-main-thread BLE acquisition + closed-loop SHA-256 bundle export + state restoration.
 // - All notification counting, idle tracking, group hit accounting, and budget checks run on bleQueue
@@ -61,7 +66,7 @@ struct GATTNotificationSample: Identifiable, Equatable, Sendable {
     let isCandidateButton: Bool
 }
 
-struct GATTHistoryFile: Identifiable, Equatable {
+struct GATTHistoryFile: Identifiable, Equatable, Sendable {
     let id: String
     let url: URL
     let sidecarURL: URL?
@@ -77,6 +82,13 @@ private struct GATTCharStats: Sendable {
     var lastHex: String = ""
 }
 
+// Retain the exact restored connection until its MainActor publication or the
+// stop barrier; this prevents a stop during restoration from leaving it live.
+private final class GATTSessionPeripheral: @unchecked Sendable {
+    let peripheral: CBPeripheral
+    init(_ peripheral: CBPeripheral) { self.peripheral = peripheral }
+}
+
 private struct GATTUISnapshot: Sendable {
     let sessionID: UUID
     let totalNotifications: Int
@@ -85,11 +97,15 @@ private struct GATTUISnapshot: Sendable {
     let recentCandidates: [GATTNotificationSample]
     let lastNotificationElapsed: Double?
     let budgetReached: Bool
+    let captureTruncated: Bool
+    let omittedNotificationsLowerBound: Int
 }
 
 private struct GATTWindowSnapshot: Sendable {
     var sessionID: UUID = UUID()
     var sessionActive: Bool = false
+    var sessionFinalizing: Bool = false
+    var peripheralReference: GATTSessionPeripheral?
     var originUptime: Double = 0
     var inBaseline: Bool = false
     var activeTag: String = GATTKeyTag.idle.rawValue
@@ -108,6 +124,10 @@ private struct GATTWindowSnapshot: Sendable {
     var recentCandidates: [GATTNotificationSample] = []
     var lastUIDispatchUptime: Double = 0
     var lastNotificationElapsed: Double? = nil
+    var budgetReached = false
+    var captureTruncated = false
+    var omittedNotificationsLowerBound = 0
+    var limitReason: String? = nil
 }
 
 private final class GATTCallbackStateBox: @unchecked Sendable {
@@ -134,6 +154,16 @@ private final class GATTCallbackStateBox: @unchecked Sendable {
         return max(0, ProcessInfo.processInfo.systemUptime - base)
     }
 
+    // Avoid repeatedly encoding discarded payloads while MainActor is busy
+    // handling the single already-dispatched limit event.
+    func omitNotificationIfLimited(oid: ObjectIdentifier, expectedSessionID: UUID) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard state.sessionActive, state.sessionID == expectedSessionID,
+              state.instanceByObject[oid] != nil, state.budgetReached else { return false }
+        if state.omittedNotificationsLowerBound < Int.max { state.omittedNotificationsLowerBound += 1 }
+        return true
+    }
+
     /// Processes a valid notification entirely off the main thread and returns (record, optional throttled UI snapshot, hitCandidate).
     func ingestNotification(
         oid: ObjectIdentifier,
@@ -153,6 +183,21 @@ private final class GATTCallbackStateBox: @unchecked Sendable {
               state.instanceByObject[oid] != nil else { return nil }
         let nowUptime = ProcessInfo.processInfo.systemUptime
         let elapsed = max(0, nowUptime - state.originUptime)
+        // Enforce the budget on the callback queue BEFORE incrementing any
+        // notification/statistic. The UI's eventual stop cannot be the guard.
+        if state.budgetReached || state.totalNotifications >= maxCount || elapsed >= maxSeconds {
+            if state.omittedNotificationsLowerBound < Int.max { state.omittedNotificationsLowerBound += 1 }
+            guard !state.budgetReached else { return nil }
+            state.budgetReached = true; state.captureTruncated = true
+            state.limitReason = elapsed >= maxSeconds ? "session_duration" : "notification_count"
+            let ui = GATTUISnapshot(sessionID: state.sessionID, totalNotifications: state.totalNotifications,
+                candidateCount: state.candidateCount, charStats: state.charStats, recentCandidates: state.recentCandidates,
+                lastNotificationElapsed: state.lastNotificationElapsed, budgetReached: true,
+                captureTruncated: true, omittedNotificationsLowerBound: state.omittedNotificationsLowerBound)
+            return (["type": "capture_limit", "elapsedSeconds": elapsed,
+                     "limitReason": state.limitReason ?? "budget", "captureTruncated": true,
+                     "omittedNotificationsLowerBound": state.omittedNotificationsLowerBound], ui, false)
+        }
         state.sequence += 1
         state.totalNotifications += 1
         state.lastNotificationElapsed = elapsed
@@ -214,7 +259,11 @@ private final class GATTCallbackStateBox: @unchecked Sendable {
         if let att = state.attemptNumber { record["attempt"] = att }
         if let gid = state.groupID { record["groupId"] = gid }
 
-        let budgetReached = elapsed >= maxSeconds || state.totalNotifications >= maxCount
+        let budgetReached = state.totalNotifications >= maxCount
+        if budgetReached {
+            state.budgetReached = true; state.captureTruncated = true; state.limitReason = "notification_count"
+            record["captureLimitReached"] = true
+        }
         var uiSnap: GATTUISnapshot? = nil
         if budgetReached || (nowUptime - state.lastUIDispatchUptime >= 0.25) {
             state.lastUIDispatchUptime = nowUptime
@@ -225,7 +274,9 @@ private final class GATTCallbackStateBox: @unchecked Sendable {
                 charStats: state.charStats,
                 recentCandidates: state.recentCandidates,
                 lastNotificationElapsed: state.lastNotificationElapsed,
-                budgetReached: budgetReached
+                budgetReached: budgetReached,
+                captureTruncated: state.captureTruncated,
+                omittedNotificationsLowerBound: state.omittedNotificationsLowerBound
             )
         }
         return (record, uiSnap, isCandidate)
@@ -241,13 +292,19 @@ private final class GATTCallbackStateBox: @unchecked Sendable {
             charStats: state.charStats,
             recentCandidates: state.recentCandidates,
             lastNotificationElapsed: state.lastNotificationElapsed,
-            budgetReached: false
+            budgetReached: state.budgetReached,
+            captureTruncated: state.captureTruncated,
+            omittedNotificationsLowerBound: state.omittedNotificationsLowerBound
         )
     }
 }
 
 private final class GATTAsyncJSONLWriter: @unchecked Sendable {
     private let queue = DispatchQueue(label: "ninebottrace.gatt.jsonl.writer", qos: .utility)
+    private let lifecycleLock = NSLock()
+    private var sessionOpen = false
+    private var commitQueued = false
+    private let directory: URL
     private var fileHandle: FileHandle?
     private var tempURL: URL?
     private var finalURL: URL?
@@ -255,62 +312,146 @@ private final class GATTAsyncJSONLWriter: @unchecked Sendable {
     private var writeErrorCount = 0
     private var lineCount = 0
 
+    init(directory: URL = GATTAsyncJSONLWriter.observationsDirectory) { self.directory = directory }
+
     static var observationsDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("GATTObservations", isDirectory: true)
     }
 
-    static func listSavedFiles() -> [GATTHistoryFile] {
-        let dir = observationsDirectory
+    private struct HistorySidecar: Decodable {
+        let file: String
+        let expectedSHA256: String
+        let expectedLines: Int
+        let writeErrors: Int
+        let verifiedAfterSync: Bool
+        let captureTruncated: Bool?
+    }
+
+    // The caller runs this on a utility task. A same-named JSON file alone does
+    // not establish that it belongs to this raw file, including after a crash.
+    static func listSavedFiles(in dir: URL = GATTAsyncJSONLWriter.observationsDirectory) -> [GATTHistoryFile] {
+        guard let root = try? EvidenceFileIO.canonicalDirectory(dir) else { return [] }
         guard let urls = try? FileManager.default.contentsOfDirectory(
-            at: dir,
-            includingPropertiesForKeys: [.fileSizeKey],
-            options: [.skipsHiddenFiles]
+            at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
         ) else { return [] }
-        return urls
+        let candidates = urls
             .filter { $0.lastPathComponent.hasSuffix(".jsonl") || $0.lastPathComponent.hasSuffix(".tmp") }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
             .prefix(16)
-            .map { url in
-                let sz = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
-                let incomplete = url.lastPathComponent.hasSuffix(".tmp")
-                let candidateSidecar = url.appendingPathExtension("sha256.json")
-                let sidecar = (!incomplete && FileManager.default.fileExists(atPath: candidateSidecar.path)) ? candidateSidecar : nil
-                return GATTHistoryFile(id: url.lastPathComponent, url: url, sidecarURL: sidecar, name: url.lastPathComponent, byteSize: sz, isIncomplete: incomplete)
+        var result: [GATTHistoryFile] = []
+        for url in candidates {
+            if Task.isCancelled { break }
+            // Reject symlinks, directories and special files before offering any
+            // URL to ShareLink. openExternal uses O_NOFOLLOW and fstat.
+            guard let input = try? EvidenceFileIO.openExternal(url) else { continue }
+            let snapshot = try? EvidenceFileIO.snapshot(input)
+            try? input.close()
+            guard let snapshot else { continue }
+            let staging = url.lastPathComponent.hasSuffix(".tmp")
+            let candidateSidecar = url.appendingPathExtension("sha256.json")
+            let checked = staging ? nil : verifyHistorySidecar(candidateSidecar, for: url, snapshotToken: snapshot.token)
+            let sidecar = checked == nil ? nil : candidateSidecar
+            result.append(GATTHistoryFile(id: url.lastPathComponent, url: url, sidecarURL: sidecar,
+                name: url.lastPathComponent, byteSize: snapshot.bytes,
+                isIncomplete: staging || checked == nil || checked?.captureTruncated == true))
+        }
+        return result
+    }
+
+    private static func verifyHistorySidecar(_ sidecarURL: URL, for rawURL: URL, snapshotToken: String) -> HistorySidecar? {
+        do {
+            try Task.checkCancellation()
+            let sidecarInput = try EvidenceFileIO.openExternal(sidecarURL)
+            defer { try? sidecarInput.close() }
+            let sidecarBefore = try EvidenceFileIO.snapshot(sidecarInput)
+            guard sidecarBefore.bytes > 0, sidecarBefore.bytes <= 64 * 1024,
+                  let data = try sidecarInput.read(upToCount: Int(sidecarBefore.bytes) + 1),
+                  Int64(data.count) == sidecarBefore.bytes else { return nil }
+            let index = try JSONDecoder().decode(HistorySidecar.self, from: data)
+            let expectedHash = index.expectedSHA256.lowercased()
+            guard index.file == rawURL.lastPathComponent, index.verifiedAfterSync, index.writeErrors == 0,
+                  index.expectedLines > 0, expectedHash.utf8.count == 64,
+                  expectedHash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+            let input = try EvidenceFileIO.openExternal(rawURL)
+            defer { try? input.close() }
+            let before = try EvidenceFileIO.snapshot(input)
+            guard before.token == snapshotToken else { return nil }
+            var digest = SHA256(), lines = 0
+            var bytes: Int64 = 0
+            while true {
+                try Task.checkCancellation()
+                let amount = Int(min(Int64(1024 * 1024), max(1, before.bytes - bytes)))
+                let chunk = try input.read(upToCount: amount) ?? Data()
+                if chunk.isEmpty { break }
+                bytes += Int64(chunk.count)
+                guard bytes <= before.bytes else { return nil }
+                digest.update(data: chunk)
+                lines += chunk.reduce(0) { $0 + ($1 == 0x0A ? 1 : 0) }
             }
+            guard bytes == before.bytes, lines == index.expectedLines,
+                  digest.finalize().map({ String(format: "%02x", $0) }).joined() == expectedHash,
+                  try EvidenceFileIO.snapshot(input).token == before.token,
+                  try EvidenceFileIO.snapshot(sidecarInput).token == sidecarBefore.token else { return nil }
+            // Check pathname identity too: an opened old inode can remain valid
+            // after another file is moved over the path being offered for export.
+            let currentRaw = try EvidenceFileIO.openExternal(rawURL)
+            defer { try? currentRaw.close() }
+            let currentSidecar = try EvidenceFileIO.openExternal(sidecarURL)
+            defer { try? currentSidecar.close() }
+            guard try EvidenceFileIO.snapshot(currentRaw).token == before.token,
+                  try EvidenceFileIO.snapshot(currentSidecar).token == sidecarBefore.token else { return nil }
+            try Task.checkCancellation()
+            return index
+        } catch { return nil }
+    }
+
+    // O_EXCL makes a collision an error; createFile() can truncate an old log.
+    static func createExclusiveFile(at url: URL) throws -> FileHandle {
+        let descriptor = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(S_IRUSR | S_IWUSR))
+        guard descriptor >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        do {
+            #if os(iOS)
+            try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)
+            #endif
+            return handle
+        } catch {
+            try? handle.close()
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
+    }
+
+    private func releaseSession() {
+        lifecycleLock.lock(); sessionOpen = false; commitQueued = false; lifecycleLock.unlock()
     }
 
     func openSessionFile(prefix: String = "ninebot-gatt") -> Bool {
-        let base = Self.observationsDirectory
+        // Reject a second session immediately, including while the first one is
+        // being verified; never wait on the full commit from a UI/BLE callback.
+        lifecycleLock.lock()
+        guard !sessionOpen else { lifecycleLock.unlock(); return false }
+        sessionOpen = true; lifecycleLock.unlock()
+        var installed = false
+        defer { if !installed { releaseSession() } }
         do {
-            try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-            var dir = base
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            try? dir.setResourceValues(values)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            var base = try EvidenceFileIO.canonicalDirectory(directory)
+            var values = URLResourceValues(); values.isExcludedFromBackup = true
+            try? base.setResourceValues(values)
             let stamp = Int(Date().timeIntervalSince1970)
-            let suffix = UUID().uuidString.prefix(4).lowercased()
+            let suffix = UUID().uuidString.lowercased()
             let target = base.appendingPathComponent("\(prefix)-\(stamp)-\(suffix).jsonl")
-            let staging = base.appendingPathComponent("\(prefix)-\(stamp)-\(suffix).jsonl.tmp")
-            let created = FileManager.default.createFile(
-                atPath: staging.path,
-                contents: Data(),
-                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
-            )
-            guard created else { return false }
-            let handle = try FileHandle(forWritingTo: staging)
+            let staging = target.appendingPathExtension("tmp")
+            let handle = try Self.createExclusiveFile(at: staging)
             queue.sync {
-                self.fileHandle = handle
-                self.tempURL = staging
-                self.finalURL = target
-                self.hasher = SHA256()
-                self.writeErrorCount = 0
-                self.lineCount = 0
+                self.fileHandle = handle; self.tempURL = staging; self.finalURL = target
+                self.hasher = SHA256(); self.writeErrorCount = 0; self.lineCount = 0
             }
+            installed = true
             return true
-        } catch {
-            return false
-        }
+        } catch { return false }
     }
 
     func append(_ object: [String: Any]) {
@@ -319,21 +460,16 @@ private final class GATTAsyncJSONLWriter: @unchecked Sendable {
             queue.async { [weak self] in self?.writeErrorCount += 1 }
             return
         }
-        var line = data
-        line.append(0x0A)
+        var line = data; line.append(0x0A)
         queue.async { [weak self] in
             guard let self, let handle = self.fileHandle else { return }
             do {
-                try handle.write(contentsOf: line)
-                self.hasher.update(data: line)
-                self.lineCount += 1
-            } catch {
-                self.writeErrorCount += 1
-            }
+                try handle.write(contentsOf: line); self.hasher.update(data: line); self.lineCount += 1
+            } catch { self.writeErrorCount += 1 }
         }
     }
 
-    struct CommitResult {
+    struct CommitResult: Sendable {
         let url: URL?
         let sidecarURL: URL?
         let clean: Bool
@@ -342,83 +478,98 @@ private final class GATTAsyncJSONLWriter: @unchecked Sendable {
         let sha256: String?
     }
 
-    func flushAndCommit(finalRecord: [String: Any]) -> CommitResult {
-        queue.sync {
-            guard let handle = self.fileHandle, let staging = self.tempURL, let target = self.finalURL else {
-                return CommitResult(url: nil, sidecarURL: nil, clean: false, writeErrors: max(1, self.writeErrorCount), lineCount: self.lineCount, sha256: nil)
-            }
-            var record = finalRecord
-            record["writeErrors"] = self.writeErrorCount
-            record["expectedLines"] = self.lineCount + 1
-            record["complete"] = (self.writeErrorCount == 0)
-            record["pendingSyncVerification"] = true
-            if JSONSerialization.isValidJSONObject(record),
-               let data = try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]) {
-                var line = data
-                line.append(0x0A)
-                do {
-                    try handle.write(contentsOf: line)
-                    self.hasher.update(data: line)
-                    self.lineCount += 1
-                } catch {
-                    self.writeErrorCount += 1
-                }
-            } else {
-                self.writeErrorCount += 1
-            }
-            var syncOK = true
-            do {
-                try handle.synchronize()
-                try handle.close()
-            } catch {
-                self.writeErrorCount += 1
-                syncOK = false
-            }
-            let expectedDigest = self.hasher.finalize().map { String(format: "%02x", $0) }.joined()
-            let expectedLines = self.lineCount
-            self.fileHandle = nil
-            self.tempURL = nil
-            self.finalURL = nil
+    func flushAndCommit(finalRecord: [String: Any], completion: @escaping @Sendable (CommitResult) -> Void) {
+        lifecycleLock.lock()
+        guard sessionOpen, !commitQueued else {
+            lifecycleLock.unlock()
+            completion(.init(url: nil, sidecarURL: nil, clean: false, writeErrors: 1, lineCount: 0, sha256: nil))
+            return
+        }
+        commitQueued = true; lifecycleLock.unlock()
+        // All previously accepted appends are ahead of this commit on the same
+        // serial writer queue. fsync and SHA verification never run on MainActor.
+        queue.async { [self] in
+            let result = commitOnWriterQueue(finalRecord: finalRecord)
+            releaseSession()
+            completion(result)
+        }
+    }
 
-            let fm = FileManager.default
-            if !syncOK || self.writeErrorCount > 0 {
-                let failedURL = target.deletingPathExtension().appendingPathExtension("jsonl.incomplete.tmp")
-                try? fm.moveItem(at: staging, to: failedURL)
-                let preservedURL: URL? = fm.fileExists(atPath: failedURL.path) ? failedURL : (fm.fileExists(atPath: staging.path) ? staging : nil)
-                return CommitResult(url: preservedURL, sidecarURL: nil, clean: false, writeErrors: self.writeErrorCount, lineCount: expectedLines, sha256: nil)
-            }
-
+    private func commitOnWriterQueue(finalRecord: [String: Any]) -> CommitResult {
+        guard let handle = fileHandle, let staging = tempURL, let target = finalURL else {
+            return CommitResult(url: nil, sidecarURL: nil, clean: false, writeErrors: max(1, writeErrorCount), lineCount: lineCount, sha256: nil)
+        }
+        defer {
+            try? handle.close()
+            fileHandle = nil; tempURL = nil; finalURL = nil
+        }
+        let truncated = finalRecord["captureTruncated"] as? Bool == true
+        var record = finalRecord
+        record["writeErrors"] = writeErrorCount
+        record["expectedLines"] = lineCount + 1
+        record["complete"] = writeErrorCount == 0 && !truncated
+        record["pendingSyncVerification"] = true
+        if JSONSerialization.isValidJSONObject(record),
+           let data = try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]) {
+            var line = data; line.append(0x0A)
+            do { try handle.write(contentsOf: line); hasher.update(data: line); lineCount += 1 }
+            catch { writeErrorCount += 1 }
+        } else { writeErrorCount += 1 }
+        do { try handle.synchronize(); try handle.close() }
+        catch { writeErrorCount += 1 }
+        let expectedDigest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        let expectedLines = lineCount
+        let fm = FileManager.default
+        var ownedURL = staging
+        func failed() -> CommitResult {
+            CommitResult(url: fm.fileExists(atPath: ownedURL.path) ? ownedURL : nil, sidecarURL: nil,
+                         clean: false, writeErrors: max(1, writeErrorCount), lineCount: expectedLines, sha256: nil)
+        }
+        guard writeErrorCount == 0 else { return failed() }
+        do {
+            // Re-read in bounded chunks; mapped Data + reduce can fault an entire
+            // large file into memory and previously did so on the UI thread.
+            let input = try FileHandle(forReadingFrom: staging)
+            var diskHash = SHA256(), actualLines = 0
             do {
-                if fm.fileExists(atPath: target.path) {
-                    try fm.removeItem(at: target)
+                defer { try? input.close() }
+                while let chunk = try input.read(upToCount: 1024 * 1024), !chunk.isEmpty {
+                    diskHash.update(data: chunk)
+                    actualLines += chunk.reduce(0) { $0 + ($1 == 0x0A ? 1 : 0) }
                 }
-                try fm.moveItem(at: staging, to: target)
-                let diskData = try Data(contentsOf: target, options: .mappedIfSafe)
-                let actualDigest = SHA256.hash(data: diskData).map { String(format: "%02x", $0) }.joined()
-                let actualLines = diskData.reduce(0) { $0 + ($1 == 0x0A ? 1 : 0) }
-                guard actualDigest == expectedDigest, actualLines == expectedLines else {
-                    self.writeErrorCount += 1
-                    let failedURL = target.deletingPathExtension().appendingPathExtension("jsonl.incomplete.tmp")
-                    try? fm.moveItem(at: target, to: failedURL)
-                    let preservedURL: URL? = fm.fileExists(atPath: failedURL.path) ? failedURL : (fm.fileExists(atPath: target.path) ? target : nil)
-                    return CommitResult(url: preservedURL, sidecarURL: nil, clean: false, writeErrors: self.writeErrorCount, lineCount: expectedLines, sha256: nil)
-                }
-                let sidecar: [String: Any] = [
-                    "file": target.lastPathComponent,
-                    "expectedSHA256": expectedDigest,
-                    "expectedLines": expectedLines,
-                    "writeErrors": 0,
-                    "verifiedAfterSync": true
-                ]
-                let sidecarURL = target.appendingPathExtension("sha256.json")
-                let sidecarData = try JSONSerialization.data(withJSONObject: sidecar, options: [.prettyPrinted, .sortedKeys])
-                try sidecarData.write(to: sidecarURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-                return CommitResult(url: target, sidecarURL: sidecarURL, clean: true, writeErrors: 0, lineCount: expectedLines, sha256: actualDigest)
-            } catch {
-                self.writeErrorCount += 1
-                let preservedURL: URL? = fm.fileExists(atPath: target.path) ? target : (fm.fileExists(atPath: staging.path) ? staging : nil)
-                return CommitResult(url: preservedURL, sidecarURL: nil, clean: false, writeErrors: self.writeErrorCount, lineCount: expectedLines, sha256: nil)
             }
+            let actualDigest = diskHash.finalize().map { String(format: "%02x", $0) }.joined()
+            guard actualDigest == expectedDigest, actualLines == expectedLines else {
+                writeErrorCount += 1; return failed()
+            }
+            // moveItem refuses an existing destination. A failed collision must
+            // return this session's staging file, never the unrelated target.
+            try fm.moveItem(at: staging, to: target); ownedURL = target
+            let sidecar: [String: Any] = [
+                "file": target.lastPathComponent, "expectedSHA256": expectedDigest,
+                "expectedLines": expectedLines, "writeErrors": 0, "verifiedAfterSync": true,
+                "captureTruncated": truncated,
+                "omittedNotificationsLowerBound": finalRecord["omittedNotificationsLowerBound"] as? Int ?? 0
+            ]
+            let sidecarURL = target.appendingPathExtension("sha256.json")
+            let sidecarStaging = sidecarURL.appendingPathExtension("tmp-" + UUID().uuidString)
+            let sidecarHandle = try Self.createExclusiveFile(at: sidecarStaging)
+            defer { try? sidecarHandle.close(); try? fm.removeItem(at: sidecarStaging) }
+            let sidecarData = try JSONSerialization.data(withJSONObject: sidecar, options: [.prettyPrinted, .sortedKeys])
+            try sidecarHandle.write(contentsOf: sidecarData); try sidecarHandle.synchronize(); try sidecarHandle.close()
+            try fm.moveItem(at: sidecarStaging, to: sidecarURL)
+            return CommitResult(url: target, sidecarURL: sidecarURL, clean: true, writeErrors: 0, lineCount: expectedLines, sha256: actualDigest)
+        } catch {
+            writeErrorCount += 1
+            // If raw publication succeeded but its sidecar did not, quarantine
+            // our own raw file again without replacing anything at staging.
+            // A failed rollback still returns the owned raw file; history will
+            // independently reject an unrelated sidecar by its SHA and identity.
+            if ownedURL == target {
+                do { try fm.moveItem(at: target, to: staging); ownedURL = staging }
+                catch { /* Preserve the owned target if rollback cannot finish. */ }
+            }
+            return failed()
         }
     }
 }
@@ -434,7 +585,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
     static let maxSessionSeconds: TimeInterval = 600
     static let maxNotificationCount = 20_000
 
-    enum Phase: Equatable {
+    enum Phase: Equatable, Sendable {
         case idle
         case scanning
         case connecting
@@ -443,6 +594,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         case subscribing
         case baseline(Int)
         case observing
+        case finalizing
         case disconnected(String)
     }
 
@@ -455,8 +607,12 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
     }
 
     @Published private(set) var phase: Phase = .idle
+    @Published private(set) var finalizing = false
+    @Published private(set) var captureTruncated = false
+    @Published private(set) var omittedNotificationsLowerBound = 0
     @Published private(set) var guidedWindow: GuidedWindowPhase = .idle
     @Published private(set) var bluetoothStateText = "等待蓝牙就绪"
+    @Published private(set) var needsBluetoothPermission = false
     @Published private(set) var devices: [GATTDiscoveredDevice] = []
     @Published private(set) var connectedDeviceName = ""
     @Published private(set) var characteristics: [GATTCharacteristicState] = []
@@ -469,6 +625,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
     @Published private(set) var exportedFileURL: URL?
     @Published private(set) var exportedSidecarURL: URL?
     @Published private(set) var savedHistoryFiles: [GATTHistoryFile] = []
+    @Published private(set) var historyLoading = false
     @Published private(set) var baselineElapsed = 0
     @Published private(set) var restorationNotice: String?
     @Published var activeTag: GATTKeyTag = .idle
@@ -498,6 +655,9 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
     private var activeSessionID = UUID()
     private var activeGuidedGroupID: UUID?
     private var stopping = false
+    private var finalizationID: UUID?
+    private var historyTask: Task<Void, Never>?
+    private var historyID = UUID()
     private let writer = GATTAsyncJSONLWriter()
     private let stateBox = GATTCallbackStateBox()
     private var sessionActive = false
@@ -516,7 +676,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
 
     override init() {
         super.init()
-        savedHistoryFiles = GATTAsyncJSONLWriter.listSavedFiles()
+        refreshHistory()
     }
 
     deinit {
@@ -526,7 +686,16 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         let sTask = sessionTimeoutTask
         let gTask = guidedTask
         cTask?.cancel(); dTask?.cancel(); sTask?.cancel(); gTask?.cancel()
+        historyTask?.cancel()
         DispatchQueue.main.async { timer?.invalidate() }
+    }
+
+    // A restoration callback can open a writer on bleQueue before phase is published.
+    // All other radio/input collectors use this same conservative interlock.
+    var blocksOtherCapture: Bool {
+        let snapshot = stateBox.snapshot()
+        if finalizing || stopping || sessionActive || snapshot.sessionActive || snapshot.sessionFinalizing || snapshot.originUptime > 0 { return true }
+        switch phase { case .idle, .disconnected: return false; default: return true }
     }
 
     private func elapsedNow() -> Double { stateBox.elapsedNow() }
@@ -541,6 +710,8 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
     private func applyUISnapshot(_ snap: GATTUISnapshot) {
         totalNotifications = snap.totalNotifications
         candidateCount = snap.candidateCount
+        captureTruncated = snap.captureTruncated
+        omittedNotificationsLowerBound = snap.omittedNotificationsLowerBound
         candidateSamples = snap.recentCandidates
         lastNotificationElapsed = snap.lastNotificationElapsed
         for i in characteristics.indices {
@@ -570,7 +741,23 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
     }
 
     func refreshHistory() {
-        savedHistoryFiles = GATTAsyncJSONLWriter.listSavedFiles()
+        let current = stateBox.snapshot()
+        guard !sessionActive, !finalizing, !current.sessionActive, !current.sessionFinalizing else { return }
+        cancelHistoryRefresh()
+        let token = UUID(); historyID = token; historyLoading = true
+        historyTask = Task { [weak self] in
+            let job = Task.detached(priority: .utility) { GATTAsyncJSONLWriter.listSavedFiles() }
+            let files = await withTaskCancellationHandler(operation: { await job.value }, onCancel: { job.cancel() })
+            guard let self, !Task.isCancelled, self.historyID == token else { return }
+            self.historyTask = nil; self.historyLoading = false
+            let current = self.stateBox.snapshot()
+            guard !self.sessionActive, !self.finalizing, !current.sessionActive, !current.sessionFinalizing else { return }
+            self.savedHistoryFiles = files
+        }
+    }
+
+    private func cancelHistoryRefresh() {
+        historyID = UUID(); historyTask?.cancel(); historyTask = nil; historyLoading = false
     }
 
     /// Called at App launch so iOS CoreBluetooth state restoration re-attaches immediately with a stable identifier.
@@ -587,11 +774,21 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
     }
 
     func startScan() {
+        guard !blocksOtherCapture else { return }
+        // A normal explicit GATT scan must not compete with a radio survey.
+        // Restoration is handled separately by the survey stop observer.
+        guard !BluetoothSurveyController.radioInUse else {
+            phase = .disconnected("广播正在查找或记录，请先结束并保存，再搜索车辆。")
+            return
+        }
         switch phase { case .idle, .disconnected: break; default: return }
+        cancelHistoryRefresh()
         stopAll(reason: "restart_scan")
+        guard !finalizing else { return }
         restorationNotice = nil; lastExportClean = false
         exportedFileURL = nil; exportedSidecarURL = nil; lastFileSHA256 = nil
         totalNotifications = 0; candidateCount = 0; writeErrors = 0
+        captureTruncated = false; omittedNotificationsLowerBound = 0
         devices.removeAll(); peripherals.removeAll(); characteristics.removeAll()
         phase = .scanning
         activateRestorationCentralIfNeeded()
@@ -645,9 +842,17 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
     }
 
     func connect(device: GATTDiscoveredDevice) {
-        guard phase == .scanning || phase == .idle, let central, central.state == .poweredOn,
+        // Discovery may have finished before the user taps a retained result.
+        // Recheck the radio owner at the connection boundary, including saving.
+        guard !BluetoothSurveyController.radioInUse else {
+            restorationNotice = "广播尚未结束或正在保存，请先完成广播记录再连接。"
+            return
+        }
+        guard !finalizing, !stopping, phase == .scanning || phase == .idle, let central, central.state == .poweredOn,
               let peripheral = peripherals[device.id] else { return }
+        cancelHistoryRefresh()
         stopAll(reason: "switch_device")
+        guard !finalizing else { return }
         bleQueue.async { central.stopScan() }
 
         guard writer.openSessionFile() else {
@@ -669,6 +874,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         confirmedGroupIDs.removeAll()
         totalNotifications = 0
         candidateCount = 0
+        captureTruncated = false; omittedNotificationsLowerBound = 0
         liveMarker = "未标记"; liveDashboardMode = "unknown"; markerNotificationCount = 0; lastNotificationElapsed = nil
         lastHapticUptime = 0
         writeErrors = 0
@@ -686,6 +892,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
             s = GATTWindowSnapshot()
             s.sessionID = sid
             s.sessionActive = true
+            s.peripheralReference = GATTSessionPeripheral(peripheral)
             s.originUptime = ProcessInfo.processInfo.systemUptime
             s.inBaseline = false
             s.activeTag = GATTKeyTag.idle.rawValue
@@ -693,8 +900,8 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
 
         writer.append([
             "type": "session_start",
-            "tool": "NineBotTrace-GATT-0.9.38-B66",
-            "candidateRevision": "MultiEndpoint-r9-stability",
+            "tool": "NineBotTrace-GATT-0.9.49-B77",
+            "candidateRevision": "MultiEndpoint-r14-polish-origin",
             "epochSeconds": Date().timeIntervalSince1970,
             "deviceName": device.name,
             "rssi": device.rssi,
@@ -734,7 +941,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         sessionTimeoutTask = Task { @MainActor [weak self] in
             do { try await Task.sleep(nanoseconds: UInt64(Self.maxSessionSeconds * 1_000_000_000)) } catch { return }
             guard let self, self.activeSessionID == sid, self.sessionActive else { return }
-            self.phase = .disconnected("已达到单次 10 分钟安全上限，数据已安全保存")
+            self.phase = .disconnected("已达到单次 10 分钟上限；已保留限额内数据，观察范围已截断")
             self.stopAll(reason: "session_timeout_10m")
         }
     }
@@ -1040,9 +1247,14 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
 
     func stopAll(reason: String = "user_stopped") {
         guard !stopping else { return }
+        // A second stop (for example onDisappear or a Bluetooth state change)
+        // must not end the saving state or start a second commit.
+        guard !finalizing else { phase = .finalizing; return }
         stopping = true
         defer { stopping = false }
 
+        let completedPhase: Phase
+        if case .disconnected = phase { completedPhase = phase } else { completedPhase = .idle }
         if activeGuidedGroupID != nil { cancelGuidedKeyTest() }
         activeSessionID = UUID()
         scanTimeoutTask?.cancel(); scanTimeoutTask = nil
@@ -1050,55 +1262,65 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         discoveryTimeoutTask?.cancel(); discoveryTimeoutTask = nil
         sessionTimeoutTask?.cancel(); sessionTimeoutTask = nil
         baselineTimer?.invalidate(); baselineTimer = nil
-        pendingServiceDiscoveries.removeAll()
-        pendingSubscriptionIDs.removeAll()
+        pendingServiceDiscoveries.removeAll(); pendingSubscriptionIDs.removeAll()
 
-        let centralRef = central
-        let peripheralRef = connectedPeripheral
+        let centralRef = central, peripheralRef = connectedPeripheral
+        let controllerSessionWasActive = sessionActive
         let nextSessionID = activeSessionID
         connectedPeripheral = nil
-        // True stop barrier: drain all already-queued bleQueue callbacks while sessionActive is STILL true,
-        // then unsubscribe/disconnect and flip sessionActive=false atomically at the end of bleQueue.sync!
+        var callbackSessionHadWriter = false
+        // Preserve the real stop barrier: drain already queued BLE callbacks,
+        // then close acceptance and enqueue the final writer operation after all
+        // accepted appends. Only the disk flush/hash work is made asynchronous.
         bleQueue.sync {
             centralRef?.stopScan()
-            if let p = peripheralRef {
+            if let p = peripheralRef ?? self.stateBox.snapshot().peripheralReference?.peripheral {
                 for svc in p.services ?? [] {
-                    for ch in svc.characteristics ?? [] where ch.isNotifying {
-                        p.setNotifyValue(false, for: ch)
-                    }
+                    for ch in svc.characteristics ?? [] where ch.isNotifying { p.setNotifyValue(false, for: ch) }
                 }
                 p.delegate = nil
                 centralRef?.cancelPeripheralConnection(p)
             }
             self.stateBox.update { s in
+                callbackSessionHadWriter = s.originUptime > 0
                 s.sessionActive = false
+                s.peripheralReference = nil
+                s.sessionFinalizing = controllerSessionWasActive || callbackSessionHadWriter
                 s.sessionID = nextSessionID
                 s.windowID = nil; s.attemptNumber = nil; s.groupID = nil; s.inBaseline = false
+                if reason == "session_timeout_10m" {
+                    s.captureTruncated = true; s.budgetReached = true; s.limitReason = "session_duration"
+                }
             }
         }
-        // Pull exact authoritative final counters from stateBox (guaranteed 100% match with JSONL file!)
         let finalSnap = stateBox.makeCurrentUISnapshot()
-        if sessionActive {
-            applyUISnapshot(finalSnap)
-            let finalRecord: [String: Any] = [
-                "type": "session_end",
-                "elapsedSeconds": elapsedNow(),
-                "reason": reason,
-                "totalNotifications": finalSnap.totalNotifications,
-                "candidateCount": finalSnap.candidateCount
-            ]
-            let commit = writer.flushAndCommit(finalRecord: finalRecord)
-            exportedFileURL = commit.url
-            exportedSidecarURL = commit.sidecarURL
-            writeErrors = commit.writeErrors
-            lastExportClean = commit.clean
-            lastFileSHA256 = commit.sha256
-            sessionActive = false
-            stateBox.update { s in s.originUptime = 0 }
-            refreshHistory()
+        // Restoration can have opened its writer on bleQueue before its UI task
+        // runs. Close that session too; a stale restoration task must not revive it.
+        guard sessionActive || callbackSessionHadWriter else { phase = completedPhase; return }
+        applyUISnapshot(finalSnap)
+        let finalRecord: [String: Any] = [
+            "type": "session_end", "elapsedSeconds": elapsedNow(), "reason": reason,
+            "totalNotifications": finalSnap.totalNotifications, "candidateCount": finalSnap.candidateCount,
+            "captureTruncated": finalSnap.captureTruncated,
+            "omittedNotificationsLowerBound": finalSnap.omittedNotificationsLowerBound,
+            "omittedCountIsLowerBound": true,
+            "limitReason": stateBox.snapshot().limitReason ?? "none"
+        ]
+        sessionActive = false
+        stateBox.update { $0.originUptime = 0 }
+        finalizing = true; phase = .finalizing
+        let token = UUID(); finalizationID = token
+        writer.flushAndCommit(finalRecord: finalRecord) { [weak self] commit in
+            Task { @MainActor [weak self] in
+                guard let self, self.finalizationID == token else { return }
+                self.exportedFileURL = commit.url; self.exportedSidecarURL = commit.sidecarURL
+                self.writeErrors = commit.writeErrors; self.lastExportClean = commit.clean; self.lastFileSHA256 = commit.sha256
+                self.finalizationID = nil; self.finalizing = false
+                self.stateBox.update { $0.sessionFinalizing = false }
+                self.phase = commit.clean ? completedPhase : .disconnected("采集已停止，但保存或校验未完成。请导出保留的原始文件检查。")
+                self.refreshHistory()
+            }
         }
-        if case .disconnected = phase { return }
-        phase = .idle
     }
 
     func summaryJSONForWeChat() -> String {
@@ -1132,20 +1354,24 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
                     "pattern": pat,
                     "distinctAttemptsInGroup": attempts.count,
                     "seenInIdleOrGap": seenIdle,
-                    "repeatable3x": lastExportClean && !seenIdle && attempts.count >= 3,
+                    "repeatable3x": lastExportClean && !box.captureTruncated && !seenIdle && attempts.count >= 3,
                     "exclusiveToKey": !seenIdle && otherKeys.isEmpty
                 ])
             }
         }
         let payload: [String: Any] = [
-            "tool": "NineBotTrace-GATT-0.9.38-B66",
-            "note": "手机摘要仅供快速预览，最终按键映射请以导出的完整 JSONL 原件和 .sha256.json 校验文件为准。",
+            "tool": "NineBotTrace-GATT-0.9.49-B77",
+            "note": "手机摘要仅供快速预览，最终分析请使用已保存 JSONL 原件和 .sha256.json 校验文件，并检查观察范围是否截断。",
             "device": connectedDeviceName,
             "subscribedCount": subscribedChars.count,
             "totalNotifications": box.totalNotifications,
             "candidateButtonNotifications": box.candidateCount,
             "writeErrors": writeErrors,
-            "fileComplete": lastExportClean,
+            "fileComplete": lastExportClean && !box.captureTruncated,
+            "localFileIntegrityVerified": lastExportClean,
+            "captureTruncated": box.captureTruncated,
+            "omittedNotificationsLowerBound": box.omittedNotificationsLowerBound,
+            "omittedCountIsLowerBound": true,
             "fileSHA256": lastFileSHA256 ?? "",
             "idleNoiseCharacteristics": Array(box.idleCharacteristicIDs).sorted(),
             "confirmedGroupSummary": confirmedPerKey,
@@ -1161,6 +1387,8 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
     // MARK: - CBCentralManagerDelegate (runs on bleQueue)
 
     nonisolated func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
+        let existing = stateBox.snapshot()
+        guard !existing.sessionActive, !existing.sessionFinalizing, existing.originUptime == 0 else { return }
         let restoredPeripherals = (dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral]) ?? []
         guard let peripheral = restoredPeripherals.first else { return }
         let sid = UUID()
@@ -1173,7 +1401,8 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         let opened = writer.openSessionFile(prefix: "ninebot-gatt-restored")
         guard opened else {
             Task { @MainActor [weak self] in
-                self?.phase = .disconnected("后台恢复后无法创建续写日志，请检查存储空间")
+                guard let self, !self.finalizing, !self.sessionActive else { return }
+                self.phase = .disconnected("后台恢复后无法创建续写日志，请检查存储空间")
             }
             return
         }
@@ -1223,6 +1452,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
             s = GATTWindowSnapshot()
             s.sessionID = sid
             s.sessionActive = true
+            s.peripheralReference = GATTSessionPeripheral(peripheral)
             s.originUptime = ProcessInfo.processInfo.systemUptime
             s.inBaseline = false
             s.activeTag = GATTKeyTag.idle.rawValue
@@ -1230,8 +1460,8 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         }
         writer.append([
             "type": "session_start",
-            "tool": "NineBotTrace-GATT-0.9.38-B66",
-            "candidateRevision": "MultiEndpoint-r9-stability",
+            "tool": "NineBotTrace-GATT-0.9.49-B77",
+            "candidateRevision": "MultiEndpoint-r14-polish-origin",
             "epochSeconds": Date().timeIntervalSince1970,
             "deviceName": deviceName,
             "restored": true,
@@ -1256,7 +1486,14 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         let finalSubCount = restoredSubCount
         let needsDiscovery = services.isEmpty
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, !self.finalizing else { return }
+            let restoredState = self.stateBox.snapshot()
+            guard restoredState.sessionID == sid else { return }
+            guard restoredState.sessionActive else {
+                self.stopAll(reason: "restoration_invalidated")
+                return
+            }
+            self.cancelHistoryRefresh()
             self.activeSessionID = sid
             self.connectedPeripheral = peripheral
             self.connectedDeviceName = deviceName
@@ -1266,6 +1503,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
             self.confirmedGroupIDs.removeAll()
             self.totalNotifications = 0
             self.candidateCount = 0
+            self.captureTruncated = false; self.omittedNotificationsLowerBound = 0
             self.liveMarker = "未标记"
             self.liveDashboardMode = "unknown"
             self.markerNotificationCount = 0
@@ -1275,6 +1513,11 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
             self.lastExportClean = false
             self.sessionActive = true
             self.restorationNotice = "系统已从后台恢复蓝牙连接（接管 \(finalSubCount) 个已订阅特征值）；挂起期间可能存在数据缺口，建议先点「重测 20 秒静置基线」再继续测试。"
+            if restoredState.budgetReached {
+                self.phase = .disconnected("已达到采集上限；限额内数据将保留，观察范围已截断")
+                self.stopAll(reason: "budget_limit_reached")
+                return
+            }
             // Arm the exact same lifecycle timeouts as a normal session
             self.armSessionTimeout(sessionID: sid)
             if pState == .connecting {
@@ -1305,6 +1548,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         let state = central.state
         Task { @MainActor [weak self] in
             guard let self else { return }
+            self.needsBluetoothPermission = state == .unauthorized
             switch state {
             case .poweredOn:
                 self.bluetoothStateText = "蓝牙已就绪"
@@ -1587,6 +1831,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
             ])
             return
         }
+        if stateBox.omitNotificationIfLimited(oid: oid, expectedSessionID: snap.sessionID) { return }
         // Encode, count, and enqueue JSONL entirely on bleQueue — MainActor is woken at most 4Hz!
         let hex = data.map { String(format: "%02X", $0) }.joined(separator: " ")
         let b64 = data.base64EncodedString()
@@ -1611,7 +1856,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
                 guard let self, self.connectedPeripheral === peripheral, self.activeSessionID == uiSnap.sessionID, self.sessionActive else { return }
                 self.publishLiveSnapshot(uiSnap)
                 if uiSnap.budgetReached {
-                    self.phase = .disconnected("已达到单次采集上限（10分钟或2万条），数据已安全保存")
+                    self.phase = .disconnected("已达到单次采集上限（10分钟或2万条）；已保留限额内数据，观察范围已截断")
                     self.stopAll(reason: "budget_limit_reached")
                 }
             }
@@ -1629,13 +1874,16 @@ struct GATTHandlebarLabView: View {
         ScrollView {
             VStack(spacing: 14) {
                 Label("停车 · 单独进行蓝牙实验", systemImage: "parkingsign.circle").font(.footnote).foregroundStyle(.secondary)
-                DisclosureGroup("连接说明") { guideCard }
                 TraceUXGuide(title: phaseGuideTitle, detail: phaseGuideDetail,
                              symbol: phaseGuideSymbol, tint: phaseGuideTint)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(12)
                     .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
                     .accessibilityIdentifier("gatt.next")
+                StudioStepStrip(titles: ["选车辆", "订阅", "静置 / 采集", "保存"],
+                    current: phaseStep == 9 || phaseStep == 8 || controller.lastExportClean ? 3 : phaseStep >= 6 ? 2 : phaseStep >= 2 ? 1 : 0,
+                    completed: controller.lastExportClean ? [3] : phaseStep == 6 || phaseStep == 7 ? [0, 1] : phaseStep >= 3 && phaseStep <= 5 ? [0] : [])
                 statusAndActionsCard
+                if [0, 8].contains(phaseStep) { TraceTaskHelp(task: .gatt).studioCard() }
                 if controller.phase == .scanning || (controller.phase == .idle && !controller.devices.isEmpty) {
                     deviceListCard
                 }
@@ -1653,6 +1901,11 @@ struct GATTHandlebarLabView: View {
                 if !controller.savedHistoryFiles.isEmpty {
                     historyFilesDisclosure
                 }
+                if controller.historyLoading {
+                    ProgressView("正在检查历史文件…").font(.caption)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("gatt.historyLoading")
+                }
                 if !copyFeedback.isEmpty {
                     Text(copyFeedback).font(.caption).foregroundStyle(.green).multilineTextAlignment(.center)
                 }
@@ -1662,6 +1915,8 @@ struct GATTHandlebarLabView: View {
         .background(TraceAppearance.canvas)
         .navigationTitle("GATT 通知采集")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(![0, 8].contains(phaseStep))
+        .interactiveDismissDisabled(![0, 8].contains(phaseStep))
         .onAppear { controller.refreshHistory() }
         .onReceive(Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()) { _ in controller.refreshLiveFeedback() }
         .onChange(of: phaseStep) { old, new in
@@ -1687,6 +1942,7 @@ struct GATTHandlebarLabView: View {
         case .subscribing: return 5
         case .baseline: return 6
         case .observing: return 7
+        case .finalizing: return 9
         case .disconnected: return 8
         }
     }
@@ -1699,19 +1955,21 @@ struct GATTHandlebarLabView: View {
         case 5: return "2 · 等待订阅回应"
         case 6: return "3 · 静置对照"
         case 7: return "4 · 操作车把"
+        case 9: return "正在保存本轮"
         default: return controller.lastExportClean ? "记录已保存" : "检查本轮状态"
         }
     }
     private var phaseGuideDetail: String {
         switch phaseStep {
-        case 0: return controller.lastExportClean ? "原件与校验文件已就绪。先分享，再开始新一轮。" : "停车通电，结束其他车辆连接实验后开始。"
+        case 0: return controller.lastExportClean ? "原件与校验文件已就绪。可返回任务清单，最后统一导出。" : "停车通电，结束其他车辆连接实验后开始。"
         case 1: return "在下方选择已确认属于自己的设备。"
         case 2, 3: return "正在准备，无需重复点击搜索。"
-        case 4: return "勾选获准观察的通知特征，再确认。"
+        case 4: return "只勾选获准观察的通知特征，点「确认订阅已选特征值并开始 20 秒静置」。"
         case 5: return "等待车辆确认；失败会显示原因。"
         case 6: return "保持不操作，倒计时结束会自动进入采集。"
-        case 7: return controller.totalNotifications == 0 ? "订阅不等于有信号。先按确认键，再按返回键。" : "已收到原始通知，不等于识别按键。完成本轮后断开并保存。"
-        default: return controller.lastExportClean ? "分享原件与校验文件，供联合分析。" : "查看下方原因；有原件先导出，再重新搜索。"
+        case 7: return controller.totalNotifications == 0 ? "点已知键标记并按确认键；再标记、按返回键。零通知也可保存。" : "已收到原始通知，尚未识别按键。完成对照后点断开并保存。"
+        case 9: return "已停止接收新通知，正在保存和校验原件。完成后可导出或开始新一轮。"
+        default: return controller.lastExportClean ? "原件与校验文件已保存；最后到记录页统一导出。" : "查看下方原因；已保留的原件可最后导出，再重新搜索。"
         }
     }
     private var phaseGuideSymbol: String { (phaseStep == 0 && controller.lastExportClean) ? "checkmark.circle.fill" : phaseStep == 8 ? (controller.lastExportClean ? "checkmark.circle.fill" : "exclamationmark.circle") : phaseStep == 7 ? "waveform" : "arrow.right.circle.fill" }
@@ -1719,22 +1977,6 @@ struct GATTHandlebarLabView: View {
     private var isBaselinePhase: Bool {
         if case .baseline = controller.phase { return true }
         return false
-    }
-
-    private var guideCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("只读 GATT 通知观察 · 与公开输入分开采集")
-                .font(.subheadline.weight(.semibold))
-            Text("1. 先上滑彻底关掉「九号出行」后台（也别开 NineBotPlay），车子停车通电，点「搜索车辆」并点选你的九号车。")
-                .font(.caption).foregroundStyle(.secondary)
-            Text("2. 发现特征值后点「全选公开特征值」→「确认订阅并开始 20 秒静置」，期间手不要碰车把（满 5 秒可按需提前结束）。")
-                .font(.caption).foregroundStyle(.secondary)
-            Text("3. 静置后自由标记并操作确认键、返回键。收到原始通知会增加计数；可选短震提示。普通业务通知不等于按键。完成后断开保存并导出原件与校验。")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private var statusAndActionsCard: some View {
@@ -1747,6 +1989,10 @@ struct GATTHandlebarLabView: View {
                 }
                 Spacer()
             }
+            if case .baseline(let remaining) = controller.phase {
+                ProgressView(value: Double(max(0, min(GATTObservationController.defaultBaselineSeconds, GATTObservationController.defaultBaselineSeconds - remaining))), total: Double(GATTObservationController.defaultBaselineSeconds))
+                    .accessibilityLabel("静置对照时间进度")
+            }
             if isBaselinePhase && controller.baselineElapsed >= GATTObservationController.minEarlyFinishBaselineSeconds {
                 Button("已静置 \(controller.baselineElapsed) 秒，提前进入按键测试") {
                     controller.finishBaselineEarly()
@@ -1758,8 +2004,22 @@ struct GATTHandlebarLabView: View {
                 Text(notice)
                     .font(.caption2).foregroundStyle(.blue).frame(maxWidth: .infinity, alignment: .leading)
             }
+            if controller.finalizing {
+                ProgressView("正在保存与校验…").frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("gatt.finalizing")
+            }
+            if controller.captureTruncated {
+                Text("本轮达到采集上限，观察范围已截断；已知至少 \(controller.omittedNotificationsLowerBound) 条后续通知未纳入。已保存文件不能代表完整通信过程。")
+                    .font(.caption).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("gatt.captureTruncated")
+            }
+            if controller.needsBluetoothPermission {
+                Button("前往系统设置开启蓝牙权限") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                }.buttonStyle(.bordered).frame(minHeight: 44).accessibilityIdentifier("gatt.openSettings")
+            }
             if controller.writeErrors > 0 {
-                Text("警告：文件写入或校验出现 \(controller.writeErrors) 次异常，已隔离为不完整文件（.incomplete.tmp），请勿当作完整证据。")
+                Text("文件写入或校验出现 \(controller.writeErrors) 次异常。可导出已保留文件排查，请勿当作完整证据。")
                     .font(.caption2).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(spacing: 10) {
@@ -1774,7 +2034,7 @@ struct GATTHandlebarLabView: View {
                 .disabled(![0, 8].contains(phaseStep))
                 .accessibilityIdentifier("gatt.search")
 
-                if ![0, 8].contains(phaseStep) {
+                if ![0, 8, 9].contains(phaseStep) {
                     Button(role: .destructive) {
                         controller.stopAll(reason: "user_stopped")
                     } label: {
@@ -1833,6 +2093,7 @@ struct GATTHandlebarLabView: View {
         case .subscribing: return "正在等待车辆确认订阅…"
         case .baseline(let sec): return "订阅已确认 · 静置过滤噪音中（还剩 \(sec) 秒，请勿按键）"
         case .observing: return controller.totalNotifications == 0 ? "已订阅 · 尚无通知" : "已收到原始通知 · 可自由观察"
+        case .finalizing: return "正在保存与校验原始记录…"
         case .disconnected(let reason): return reason
         }
     }
@@ -1867,9 +2128,13 @@ struct GATTHandlebarLabView: View {
                         Spacer()
                     }
                     .padding(8)
+                    .frame(minHeight: 44)
                     .background(Color(.tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("通知特征 " + ch.id)
+                .accessibilityValue(ch.selected ? "已选择" : "未选择")
+                .accessibilityHint(ch.selected ? "轻点取消选择" : "轻点选择")
             }
             Button {
                 controller.confirmAndSubscribeSelected()
@@ -1914,6 +2179,8 @@ struct GATTHandlebarLabView: View {
                                 }
                                 Text(device.isSystemConnected ? "来自系统已连接外设列表" : "RSSI \(device.rssi) dBm")
                                     .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
+                                Text("设备标识 \(device.id.uuidString.prefix(8))")
+                                    .font(.caption2.monospaced()).foregroundStyle(.secondary)
                             }
                             Spacer()
                             Text("连接").font(.caption.weight(.semibold)).foregroundStyle(.blue)
@@ -1953,6 +2220,7 @@ struct GATTHandlebarLabView: View {
     private var liveNotificationCard: some View {
         VStack(alignment: .leading, spacing: 9) {
             Text("实时 GATT 原始数据").font(.headline)
+            TraceActivityFeedback(count: controller.totalNotifications, label: "条通知")
             Text("通知 \(controller.totalNotifications) · 订阅 \(controller.characteristics.filter(\.subscribed).count)")
                 .font(.title2.monospacedDigit().bold())
                 .foregroundStyle(controller.totalNotifications == 0 ? Color.orange : Color.green)
@@ -2089,7 +2357,7 @@ struct GATTHandlebarLabView: View {
                                 Text(ByteCountFormatter.string(fromByteCount: file.byteSize, countStyle: .file))
                                     .font(.caption2).foregroundStyle(.secondary)
                                 if file.isIncomplete {
-                                    Text("异常残留（可恢复导出）").font(.caption2).foregroundStyle(.orange)
+                                    Text("范围截断或完整性未确认").font(.caption2).foregroundStyle(.orange)
                                 } else if file.sidecarURL != nil {
                                     Text("含 SHA-256 校验").font(.caption2).foregroundStyle(.green)
                                 }

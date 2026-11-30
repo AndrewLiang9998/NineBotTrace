@@ -3,6 +3,7 @@ import UIKit
 
 struct BluetoothSurveyView: View {
     @StateObject private var model = BluetoothSurveyController()
+    @ObservedObject private var gatt = GATTObservationController.shared
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var duration = 60
@@ -14,10 +15,13 @@ struct BluetoothSurveyView: View {
     var body: some View {
         List {
             Section {
-                TraceUXGuide(title: model.isSaving ? "保存中" : model.saveFailed ? "需要重试保存" : model.selected == nil ? "1 · 查找车辆" : model.isRunning ? "3 · 正在观察" : model.savedURL != nil ? "记录已保存" : "2 · 开始记录",
-                             detail: model.saveFailed ? "样本仍在本页，先重试。" : model.isSaving ? "请勿离开。" : model.selected == nil ? "停车通电，选中自己的设备。" : model.isRunning ? "保持本页打开，按需停止并保存。" : model.savedURL != nil ? "分享本轮文件，或重新记录。" : "已选设备，选择时长并开始。",
-                             symbol: model.saveFailed ? "exclamationmark.circle" : "dot.radiowaves.left.and.right",
-                             tint: model.saveFailed ? .orange : TraceAppearance.accent)
+                TraceUXGuide(title: model.isSaving ? "保存中" : model.saveFailed ? "需要重试保存" : model.permissionDenied ? "蓝牙权限不可用" : model.phase == .waiting ? "等待蓝牙就绪" : model.phase == .discovering ? "1 · 选择自己的车辆" : model.selected == nil ? "1 · 查找车辆" : model.phase == .preparing ? "准备记录文件" : model.phase == .recording ? "3 · 正在观察" : model.savedURL != nil ? "4 · 记录已保存" : "2 · 开始记录",
+                             detail: model.isSaving ? "正在写入本机文件，请勿离开。" : model.saveFailed ? "样本仍在本页，先重试。" : model.permissionDenied ? "点下方设置恢复蓝牙权限，再返回重新查找。" : model.phase == .waiting ? "还没有进入实际观察；等待蓝牙就绪或停止。" : model.phase == .discovering ? "在下方点选已确认是自己车辆的设备。" : model.selected == nil ? "停车通电，点查找附近设备。" : model.phase == .preparing ? "正在准备本机文件，可取消准备。" : model.phase == .recording ? "保持本页；可操作车把对照，结束时保存已有样本。" : model.savedURL != nil ? "本机已保存，可返回任务清单或重新记录。" : "选择时长，再点开始记录此设备。",
+                             symbol: model.saveFailed ? "exclamationmark.circle" : model.savedURL != nil && model.canStart ? "checkmark.circle.fill" : "dot.radiowaves.left.and.right",
+                             tint: model.saveFailed ? .orange : model.savedURL != nil && model.canStart ? .green : TraceAppearance.accent)
+                if gatt.blocksOtherCapture {
+                    TraceUXGuide(title: "蓝牙直连正在使用", detail: "先结束直连并等待保存，再查找或记录广播。", symbol: "pause.circle", tint: .orange)
+                }
                 Text(model.status)
                     .font(.subheadline).foregroundStyle(model.saveFailed ? .red : .primary)
                     .accessibilityIdentifier("survey.bluetooth.status")
@@ -37,7 +41,7 @@ struct BluetoothSurveyView: View {
                             .frame(maxWidth: .infinity, minHeight: 32)
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(!model.canStart)
+                    .disabled(!model.canStart || gatt.blocksOtherCapture)
                     .accessibilityIdentifier("survey.bluetooth.start")
                     if model.phase == .discovering || (model.phase == .waiting && model.selected == nil) {
                         HStack {
@@ -88,18 +92,21 @@ struct BluetoothSurveyView: View {
                                 .frame(maxWidth: .infinity, minHeight: 32)
                         }
                         .buttonStyle(.borderedProminent)
+                        .disabled(gatt.blocksOtherCapture)
                         .accessibilityIdentifier("survey.bluetooth.record")
                     }
-                    if model.phase == .recording || model.phase == .waiting {
-                        HStack {
-                            ProgressView().padding(.trailing, 6)
-                            Text("记录中 · 剩余 \(model.remainingSeconds) 秒").monospacedDigit()
+                    if model.phase == .recording {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("观察时限 · 剩余 \(model.remainingSeconds) 秒").monospacedDigit()
+                            ProgressView(value: Double(max(0, min(duration, duration - model.remainingSeconds))), total: Double(duration))
+                                .accessibilityLabel("观察时间进度，不代表数据覆盖率")
                         }
+                    } else if model.phase == .waiting {
+                        ProgressView("等待蓝牙就绪…")
                     }
                     if model.phase == .preparing { ProgressView("正在准备本机记录…") }
                     if model.phase != .ready && model.phase != .preparing {
-                        LabeledContent("已保留样本", value: "\(model.retainedSamples) 条")
-                            .foregroundStyle(model.retainedSamples == 0 ? Color.orange : Color.primary)
+                        TraceActivityFeedback(count: model.retainedSamples, label: "条广播样本", active: model.phase == .recording)
                         if model.retainedSamples == 0 && model.phase == .recording { Text("正在等待广播；可检查距离与车辆电源。").font(.caption).foregroundStyle(.orange) }
                         LabeledContent("原始字段字节", value: ByteCountFormatter.string(fromByteCount: Int64(model.capturedBytes), countStyle: .file))
                     }
@@ -139,12 +146,14 @@ struct BluetoothSurveyView: View {
             }
             if let url = model.savedURL, model.canStart {
                 Section {
-                    ShareLink(item: url) { Label("分享本轮广播记录", systemImage: "square.and.arrow.up") }
+                    TraceUXGuide(title: "本机记录已保存", detail: "直接返回任务清单；最后统一导出。", symbol: "checkmark.circle.fill", tint: .green)
+                    ShareLink(item: url) { Label("单独分享（可选）", systemImage: "square.and.arrow.up") }
                         .accessibilityIdentifier("survey.bluetooth.share")
                 }
             }
 
             Section {
+                if !model.isRunning && !model.isSaving { TraceTaskHelp(task: .radio) }
                 DisclosureGroup("记录范围") {
                     Text("仅保存你选定设备交给 iOS 的厂商数据、服务数据、服务 UUID、RSSI、发射功率、可连接标记和回调时间。原始字节带有实际长度；没有提供的字段保持缺失。")
                     Text("本功能只扫描广播，不建立连接、不向车辆写入指令。iOS 交付的广播字段不等于完整空中数据包，也不能保证收到每一包。")
@@ -187,6 +196,7 @@ struct BluetoothSurveyView: View {
         .navigationTitle("原始蓝牙广播")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
+        .interactiveDismissDisabled(model.isRunning || model.isSaving || model.hasUnsavedReport || showSaveFailure || pendingDismiss || showDelete)
         .tint(TraceAppearance.accent)
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) {
@@ -200,7 +210,7 @@ struct BluetoothSurveyView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { model.sceneBecameInactive() } else { model.refreshPermission() }
         }
-        .onChange(of: model.retainedSamples) { old, new in if old == 0 && new > 0 { TraceUXFeedback.data() } }
+        .onChange(of: model.retainedSamples) { old, new in if new > old && model.phase == .recording { TraceUXFeedback.data() } }
         .onChange(of: model.savedURL) { old, new in if new != nil && new != old { TraceUXFeedback.saved() } }
         .onChange(of: model.hasUnsavedReport) { _, unsaved in
             if pendingDismiss && !unsaved { pendingDismiss = false; dismiss() }

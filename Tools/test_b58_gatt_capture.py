@@ -478,7 +478,10 @@ class B62ClosedLoopAnd12AdversarialTests(unittest.TestCase):
 
     def test_37_sidecar_failure_preserves_actual_file_path_and_warning_copy(self):
         probe = (ROOT / "App/GATTObservationProbe.swift").read_text(encoding="utf-8")
-        self.assertIn("fm.fileExists(atPath: target.path) ? target : (fm.fileExists(atPath: staging.path) ? staging : nil)", probe)
+        # Only a path owned by this session may be returned after failure.
+        # Target existence alone can identify an unrelated pre-existing log.
+        self.assertIn("fm.fileExists(atPath: ownedURL.path) ? ownedURL : nil", probe)
+        self.assertNotIn("fm.fileExists(atPath: target.path) ? target : (fm.fileExists(atPath: staging.path) ? staging : nil)", probe)
         self.assertIn("原始数据已保留，但完整性校验失败", probe)
 
 if __name__ == "__main__":

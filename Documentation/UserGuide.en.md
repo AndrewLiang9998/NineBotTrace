@@ -1,52 +1,44 @@
-# NineBotTrace R9 · User guide
+# R14 B77 illustrated user guide
 
-[English home](../README.en.md) · [中文](图文使用指南.md) · [Features](Features.en.md)
+[Home](../README.en.md) · [中文](图文使用指南.md)
 
-English labels explain the Chinese app controls.
+## Prepare
 
-## Installation and preparation
+Park safely, power on and use only your own or authorized vehicle. Back up existing evidence and leave enough free space. Do not operate the phone while riding. Keep normal official-app connections; if GATT competes with them, run a separate diagnostic round instead of forcing all channels to run at once.
 
-Download integrated main, open NineBotTrace.xcodeproj on a Mac with full Xcode, configure your signing Team and use iOS 17+. This source publication is not compiled. Back up existing records before upgrading. Test only authorized vehicles while safely parked.
+![Capture and task screens](images/r14/01-capture.jpg)
 
-## One-tap capture
+## Follow a guided round
 
-**Capture (采集) → Start (开始采集) → Operate the handlebar → Stop and save (停止并保存) → Records (记录)**
+On Home select a handlebar, projection/connectivity or full-capture goal. Open the current task and follow its on-screen instruction. Stop and save, return to the list, review relevant files, then confirm, record no result or skip. Resume later as needed. A check mark indicates a saved step/record, not a decoded protocol.
 
-1. Keep the normal connection and tap the blue button.
-2. Check foreground/focus status. Choose Test Select (测确认键), physically press/release a known key and observe actual public callbacks and haptics.
-3. Choose Test Back (测返回键), operate the key and optionally mark dashboard mode and actual reaction. Preserve zero-callback sessions instead of repeating indefinitely.
-4. Expand details for idle, media and web comparison. These are optional.
-5. Stop and save. Public observation may pause outside the foreground; separately obtained system logs can supplement the gap.
-
-## Specialist tools
-
-| Task | Workflow |
+| Tool | Procedure |
 |---|---|
-| GATT | Search → select your own device → review characteristics → confirm authorized subscription → idle → operate keys → disconnect and save. Follow recovery guidance for timeout, zero notifications or service changes. |
-| Advertising | Search → select target → record → save; restore permissions in Settings when needed. |
-| Combined/media | Follow the guided comparison. Volume changes and self-tests are not physical-key proof. |
-| Projection | Start observation → normal projection → record actual dashboard outcome → save. |
-| Network | Enter your known endpoint and port, explicitly authorize and compare reachability. |
-| PKLG | Select a Bluetooth system log for metadata inspection; use Mac for deeper analysis. |
+| Handlebar | Start, mark known key, press and release it three times, mark Back, repeat, record dashboard reaction, save |
+| Full/media | Establish baseline, follow actual key prompts, optional media comparison, mark projection outcome and save |
+| Back lab | Select current dashboard mode; compare known key and short/long/double Back presses; confirm only actual operations |
+| Advertisements | Find and select your target, choose duration, start recording, wait for stop/save |
+| GATT | Find your target, connect, select accessible notification characteristics, observe baseline, press keys, stop and verify |
+| Projection | Start observing, operate normal projection, mark what the dashboard actually displays, save |
+| Network | Enter one authorized endpoint, confirm and test before/after projection; reconfirm if changed |
+| System logs | Obtain matching logs using [Apple Profiles and Logs](https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios), then import from Files |
+| PKLG | Select the original, wait for offline analysis, retain the result and source |
 
-## Import and export
+![Specialized tools](images/r14/02-tools.jpg)
 
-1. Records → Import files (导入文件). Choose same-session logs and originals.
-2. Search and select relevant files, including selections hidden by filters.
-3. Generate ZIP evidence bundle (生成 ZIP 证据包); wait for real validation.
-4. Save to Files (存储到文件) or Share evidence bundle (分享证据包). Cancellation retains the prepared copy.
-5. Clear only the prepared copy to create another export. Source records remain intact.
+## Export once
 
-If temporarily unavailable, unlock and retry verification. Clear a confirmed damaged copy and regenerate. If a source is changing, stop collection and refresh. Split oversized exports.
+Records → Select this round → Review originals → Generate ZIP. Wait for copy, archive and final validation. Save to Files or share once. If new files were imported after an archive was prepared, clear only the generated copy and rebuild. Originals remain. Split large batches or preserve oversized originals on Mac.
 
-## Logs and desktop analysis
+![Evidence and export](images/r14/03-export.jpg)
 
-Follow [Apple Bluetooth diagnostics](https://developer.apple.com/bluetooth/) and [RVI tracing](https://developer.apple.com/documentation/network/recording-a-packet-trace) for authorized device logs covering the same experiment.
+## Troubleshooting
 
-```bash
-python3 MultiEndpoint/tools/audit_bundle.py "/path/to/evidence.zip" --out "/path/to/audit"
-```
+- No callback: check connection and focus; retain zero-result evidence and the actual dashboard reaction. Add matching system logs.
+- Permission denied: use normal iOS settings to restore the app permission; do not bypass restrictions.
+- Busy: wait for the current channel to stop and writes to finish. Retry failed saves before leaving.
+- Background: public input observation may pause; resume and establish a new comparison. Coverage gaps are not zero events.
+- ZIP failure or cancellation: originals are retained; check storage, refresh and retry.
+- Feedback: data and procedure haptics have separate settings; Reduce Motion is respected.
 
-Unassociated, unparsed and uncovered intervals are not evidence of no signal. Report the build/revision, iOS version, page, steps and actual outcome. Never publish private raw logs.
-
-Authorized use and shared results must follow [attribution](../ATTRIBUTION.md). This guide is not proof of completed device acceptance.
+Images are rendered from the supplied offline prototype, not native screenshots. Native iPhone and vehicle acceptance remain pending.

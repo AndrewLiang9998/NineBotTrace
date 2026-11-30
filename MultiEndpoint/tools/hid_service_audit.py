@@ -111,7 +111,11 @@ def hid_fields(b):
 
 def request(p):
     if len(p)<8:raise ValueError('short SDP request')
-    handle=int.from_bytes(p[:4],'big');_,end=element(p,6)
+    handle=int.from_bytes(p[:4],'big');attrs,end=element(p,6)
+    if not handle or int.from_bytes(p[4:6],'big')<7 or attrs[0]!=6 or not attrs[1]:raise ValueError('invalid SDP attribute request')
+    for item in attrs[1]:
+        if item[0]!=1 or len(item[1]) not in (2,4):raise ValueError('invalid SDP attribute selector')
+        if len(item[1])==4 and item[1][:2]>item[1][2:]:raise ValueError('reversed SDP attribute range')
     if end>=len(p) or end+1+p[end]!=len(p):raise ValueError('request continuation bounds')
     return handle,p[end+1:]
 
@@ -123,34 +127,30 @@ def response(p):
 
 def file_audit(path):
     rs,stats,duplicates=records([path]);packets,timeline,errors=acl_packets(rs)
-    # Source-local connection identity, including every connect/disconnect event.
-    lifecycle=collections.defaultdict(list)
-    for row in timeline:
-        if row[1] in ('connect','disconnect'):lifecycle[row[3]].append((row[0],row[1],row[2]))
-    for rows in lifecycle.values():rows.sort(key=lambda r:r[0])
-    def generation(t,h,link):
-        rows=lifecycle[h];i=bisect.bisect_right([r[0] for r in rows],t)-1
-        if i>=0 and rows[i][1]=='connect' and rows[i][2]==link and link[0]=='classic':return (h,i,link)
-        return None
+    # Bind protocol evidence to source-order generations. Equal/reversed wall
+    # timestamps must never move a descriptor across a disconnect/reconnect.
     pending={};chains={};services={};counts=collections.Counter();unassociated=collections.Counter();problems=collections.Counter()
-    for t,k,h,link,cid,psm,p in packets:
-        gen=generation(t,h,link)
+    for packet in packets:
+        t,k,h,link,cid,psm,p=packet
+        gen=(h,packet.connection_generation,link) if packet.connection_generation is not None and link[0]=='classic' else None
         if psm==1 and gen and len(p)>=5:
             typ,tx,n=struct.unpack_from('>BHH',p)
             if n!=len(p)-5:problems['badSDPLength']+=1;continue
+            channel=packet.channel_generation;transaction=(gen,channel,tx)
             try:
+                if k==2 and typ in (2,4,6):pending.pop(transaction,None)
                 if k==2 and typ==4:
-                    record,token=request(p[5:]);pending[(gen,tx)]=(record,token)
+                    record,token=request(p[5:]);pending[transaction]=(record,token)
                 elif k==3 and typ==5:
-                    req=pending.pop((gen,tx),None)
+                    req=pending.pop(transaction,None)
                     if not req:problems['unmatchedSDPResponse']+=1;continue
                     record,oldtoken=req;part,token=response(p[5:]);previous=b''
                     if oldtoken:
-                        previous=chains.pop((gen,record,oldtoken),None)
+                        previous=chains.pop((gen,channel,record,oldtoken),None)
                         if previous is None:problems['missingContinuation']+=1;continue
                     total=previous+part
                     if len(total)>MAX_SDP:raise ValueError('SDP continuation limit')
-                    if token:chains[(gen,record,token)]=total;continue
+                    if token:chains[(gen,channel,record,token)]=total;continue
                     desc=sdp_descriptor(total)
                     if desc:
                         fields,bits=hid_fields(desc['descriptor'])
@@ -181,7 +181,7 @@ def file_audit(path):
                     hits+=n
             by_usage.append(dict(f,reportBitSetCount=hits))
         results.append({**svc,'reportFields':by_usage,'mappedHIDInputReports':sum(local.values()),'descriptorLengthMatchedReports':valid,'descriptorLengthMismatchReports':invalid,'reportID1OneByteCounts':dict(sorted(raw_counts.items())),'physicalKeyConfirmed':False})
-    return {'file':stats[0]['file'],'sha256':stats[0]['sha256'],'rawRecordCount':stats[0]['records'],'deduplicatedRecords':len(rs),'withinFileExactDuplicates':duplicates['within_files'],'aclParserIssues':errors,'sdpIssues':dict(problems),'services':results,'unassociatedHIDShapedBytes':dict(unassociated),'physicalBackConfirmed':False,'scope':'Single-file, confirmed classic channel and SDP descriptor only; no rotated-log identity inheritance.'}
+    return {'file':stats[0]['file'],'sha256':stats[0]['sha256'],'rawRecordCount':stats[0]['records'],'deduplicatedRecords':len(rs),'withinFileExactDuplicates':duplicates['within_files'],'identicalHCIRecordsRetained':stats[0]['identicalHCIRecordsRetained'],'recordCountingPolicy':'Equal HCI bytes/timestamps are retained observations, not asserted unique transmissions; only repeated non-HCI context is removed.','aclParserIssues':errors,'sdpIssues':dict(problems),'services':results,'unassociatedHIDShapedBytes':dict(unassociated),'physicalBackConfirmed':False,'scope':'Single-file, confirmed classic channel and SDP descriptor only; no rotated-log identity inheritance.'}
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('pklg',nargs='+',type=pathlib.Path);p.add_argument('--out',required=True,type=pathlib.Path);a=p.parse_args(argv)

@@ -21,10 +21,8 @@ private final class ReturnLabPresenter {
     private weak var previousWindow: UIWindow?
     func open(from source: UIWindow) {
         guard window == nil, let scene = source.windowScene, scene.activationState == .foregroundActive else { return }
-        switch GATTObservationController.shared.phase {
-        case .idle, .disconnected: break
-        default:
-            let alert = UIAlertController(title: "请先结束蓝牙直连实验", message: "返回实验单独运行，避免多个实验同时占用输入与音频状态。", preferredStyle: .alert)
+        if GATTObservationController.shared.blocksOtherCapture || BluetoothSurveyController.radioInUse {
+            let alert = UIAlertController(title: "请先结束并保存蓝牙实验", message: "返回实验单独运行，避免多个实验同时占用输入与音频状态。", preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "知道了", style: .default))
             source.rootViewController?.topPresented.present(alert, animated: true); return
         }
@@ -109,6 +107,9 @@ struct ReturnKeyLabEntryView: View {
                     Text("停车通电，保持车辆正常连接。打开即开始；先按已知有效键，再标记返回键并按几次。原始系统日志需另外导入。")
                     ReturnLabLaunchButton().frame(height: 50)
                 }
+            }
+            Section {
+                TraceTaskHelp(task: historyOnly ? .history : .returnLab)
             }
             Section("本机已保存的实验") {
                 if records.isEmpty { Text("完成一组后即可导出；再次打开 App 也能在这里找到记录。") }
@@ -368,7 +369,7 @@ private final class ReturnLabModel {
         }
         self.timer = timer; RunLoop.main.add(timer, forMode: .common)
         record(channel: "context", phase: "started", code: "lab-window", source: .context,
-               details: ["scope": "lab-window", "os": UIDevice.current.systemVersion, "physicalBackConfirmed": "false", "candidateRevision": "MultiEndpoint-r9-stability"])
+               details: ["scope": "lab-window", "os": UIDevice.current.systemVersion, "physicalBackConfirmed": "false", "candidateRevision": "MultiEndpoint-r14-polish-origin"])
         snapshotContext(); save()
     }
     private func updateScreenAwake() {
@@ -383,7 +384,7 @@ private final class ReturnLabModel {
     }
     private func setForeground(_ value: Bool) {
         guard !finished else { return }
-        let next = value && window?.windowScene?.activationState == .foregroundActive && window?.isKeyWindow == true
+        let next = value && !GATTObservationController.shared.blocksOtherCapture && !BluetoothSurveyController.radioInUse && window?.windowScene?.activationState == .foregroundActive && window?.isKeyWindow == true
         guard foreground != next else { return }
         let now = traceNow
         report.cover(from: coverageStart, to: now, active: foreground, reason: foreground ? "foregroundWindow" : "appInactive")
@@ -577,14 +578,12 @@ private final class ReturnLabModel {
     }
     private func tick() {
         guard !finished else { return }
-        setForeground(UIApplication.shared.applicationState == .active)
-        let now = Self.now
-        switch GATTObservationController.shared.phase {
-        case .idle, .disconnected: break
-        default:
-            notice = "检测到另一个蓝牙实验已恢复，本实验已停止并保存。请先结束蓝牙实验。"
+        if GATTObservationController.shared.blocksOtherCapture || BluetoothSurveyController.radioInUse {
+            notice = "另一个蓝牙实验已恢复，本实验正在停止并保存。请先结束蓝牙实验。"
             finish(); return
         }
+        setForeground(UIApplication.shared.applicationState == .active)
+        let now = Self.now
         if !report.clockAnchor.consistent(epoch: now.epochSeconds, uptime: now.uptime) {
             report.interrupt("clockDiscontinuity"); report.clockDiscontinuities += 1
             notice = "系统时间或休眠时钟发生变化，实验已结束，请导出后重新打开。"
@@ -793,6 +792,9 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
     private var quickDetailsExpanded = false
     private var quickClosing = false
     private var liveWasObserving = false
+    private var lastAnimatedSignalID: Int?
+    private var lastSignalAnimationUptime = -100.0
+    private var showedSavedMark = false
     private let sound = UISwitch()
     private let setup = UIStackView()
     private let manualOptions = UIStackView()
@@ -820,7 +822,7 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
         let title = label("车把采集", style: .title1)
         title.font = UIFontMetrics(forTextStyle: .title1).scaledFont(for: .systemFont(ofSize: 27, weight: .bold))
         let close = makeButton("保存并关闭", id: "returnLab.close", action: #selector(closePressed))
-        var closeStyle = UIButton.Configuration.plain(); closeStyle.title = "关闭"; closeStyle.titleLineBreakMode = .byWordWrapping; close.configuration = closeStyle
+        var closeStyle = UIButton.Configuration.plain(); closeStyle.title = "保存并关闭"; closeStyle.titleLineBreakMode = .byWordWrapping; close.configuration = closeStyle
         let header = UIStackView(arrangedSubviews: [title, close])
         header.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
         header.alignment = .center; header.spacing = 8
@@ -1360,7 +1362,7 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
             liveClock.text = String(format: "%02d:%02d", displayedTime / 60, displayedTime % 60)
             liveSummary.text = String(direct.count)
             liveState.text = state
-            liveState.textColor = model.saveFailed ? .systemRed : model.finalWritePending ? .secondaryLabel : !recording ? .systemGreen : !observing ? .systemOrange : recent ? .systemGreen : .label
+            liveState.textColor = model.saveFailed ? .systemRed : model.finalWritePending ? .secondaryLabel : !recording ? .systemGreen : !observing ? .systemOrange : recent ? UIColor(TraceAppearance.accent) : .label
             let covered = model.report.coverage.filter(\.active).reduce(0.0) { $0 + max(0, $1.endUptime - $1.startUptime) }
             // Only closed coverage spans are counted here; current open interval is not fabricated.
             liveCoverage.text = "已登记前台覆盖 \(Int(covered)) 秒 · \(observing ? (model.ready ? "输入焦点就绪" : "焦点待恢复") : "未实时观察")"
@@ -1372,7 +1374,22 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
             if observing, let latest, now - latest.uptime >= 2 { liveLatest.text = (liveLatest.text ?? "") + " · \(Int(max(0, now - latest.uptime))) 秒前" }
             if observing && direct.isEmpty && !indirect.isEmpty { liveLatest.text = "收到 \(indirect.count) 次间接变化 · 尚无直接输入" }
             if observing && direct.isEmpty && indirect.isEmpty && !nav.isEmpty { liveLatest.text = "收到 \(nav.count) 次导航候选 · 尚无直接输入" }
-            liveLatest.textColor = recent ? .systemGreen : .secondaryLabel
+            liveLatest.textColor = recent ? UIColor(TraceAppearance.accent) : .secondaryLabel
+            if observing, let event = direct.last(where: { $0.liveFeedbackEligible }), event.id != lastAnimatedSignalID {
+                lastAnimatedSignalID = event.id
+                if recent && now - lastSignalAnimationUptime >= 0.75 && !UIAccessibility.isReduceMotionEnabled {
+                    lastSignalAnimationUptime = now
+                    liveSummary.transform = CGAffineTransform(scaleX: 1.06, y: 1.06)
+                    UIView.animate(withDuration: 0.24, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) { self.liveSummary.transform = .identity }
+                }
+            }
+            if !recording && !model.finalWritePending && !model.saveFailed {
+                liveState.text = "✓ 本机记录已保存"
+                if !showedSavedMark {
+                    showedSavedMark = true
+                    if !UIAccessibility.isReduceMotionEnabled { liveState.alpha = 0.35; UIView.animate(withDuration: 0.25) { self.liveState.alpha = 1 } }
+                }
+            }
             let loss = model.report.droppedEvents > 0 ? "\n部分事件丢失：\(model.report.droppedEvents)" : ""
             let mediaStatus = !observing ? "暂停" : model.mediaActive ? "测试音运行" : model.mediaObservationAvailable ? "观察可用" : "不可用"
             let markers: [String: String] = ["baseline":"静置", "knownKey":"已知键", "physicalBack":"返回键"]
@@ -1383,7 +1400,7 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
                 let seconds = max(0, Int(now - marker.uptime))
                 let result = !observing ? "已暂停" : hits > 0 ? "\(hits) 个回调候选" : seconds >= 5 ? "尚无回调 · 检查连接" : "等待输入"
                 liveStage.text = "\(stage) · \(result)（非实体确认）"
-                liveStage.textColor = hits > 0 && observing ? .systemGreen : .secondaryLabel
+                liveStage.textColor = hits > 0 && observing ? UIColor(TraceAppearance.accent) : .secondaryLabel
                 liveStage.isHidden = false
             } else { liveStage.text = nil; liveStage.isHidden = true }
             let stageCode = currentMarker?.code ?? ""
@@ -1394,13 +1411,13 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
             let prompt: String
             if model.saveFailed { prompt = "保存未完成。重试保存，或导出当前记录。" }
             else if model.finalWritePending { prompt = "正在保存，请勿关闭。" }
-            else if !recording { prompt = direct.isEmpty ? "记录已保存。没有公开输入时，补导同轮系统蓝牙日志。" : "记录已保存。分享本轮文件，再补导系统日志。" }
+            else if !recording { prompt = direct.isEmpty ? "记录已保存。关闭本页，回任务清单继续；需要时导入同轮系统蓝牙日志。" : "记录已保存。关闭本页继续下一项；最后到「记录」统一导出。" }
             else if !observing { prompt = "输入观察已暂停。回到此页后重新标记。" }
             else if !model.ready { prompt = "轻点下方观察区恢复输入焦点。" }
-            else if stageCode == "knownKey" { prompt = stageHits > 0 ? "收到回调候选。下一步测试返回键。" : stageSeconds >= 5 ? "未收到直接回调。可打开详情做媒体对照，或继续测试返回键。" : "现在按车把确认键，重复三次，每次松开。" }
-            else if stageCode == "physicalBack" { prompt = stageHits > 0 ? "收到回调候选。记录仪表实际反应，再停止保存。" : stageSeconds >= 5 ? "未收到直接回调。请记录仪表反应，然后保存；不要反复盲测。" : "现在按实体返回键，重复三次，每次松开。" }
+            else if stageCode == "knownKey" { prompt = stageHits > 0 ? "收到回调候选。点「测返回键」，再实际按车把返回键。" : stageSeconds >= 5 ? "尚无直接回调。检查连接与焦点；仍无回调可继续测返回键并保存。" : "现在按车把确认键，重复三次，每次松开。" }
+            else if stageCode == "physicalBack" { prompt = stageHits > 0 ? "收到回调候选。记录仪表实际反应，再停止保存。" : stageSeconds >= 5 ? "未收到直接回调。记录仪表是否返回，再停止保存；零回调也有对照价值。" : "现在按实体返回键，重复三次，每次松开。" }
             else if stageCode == "baseline" { prompt = "保持不操作，完成后测确认键。" }
-            else { prompt = "先测确认键建立对照，也可直接操作车把。" }
+            else { prompt = "先点「测确认键」，再实际按车把确认键三次。也可自由操作车把。" }
             liveNext.text = prompt
             let waitingTooLong = stageSeconds >= 5 && stageHits == 0 && ["knownKey", "physicalBack"].contains(stageCode)
             let needsAttention = recording && (!observing || !model.ready || waitingTooLong)

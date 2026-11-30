@@ -141,6 +141,7 @@ final class BluetoothSurveyController: NSObject, ObservableObject, CBCentralMana
     enum Phase: String { case idle, waiting, discovering, ready, preparing, recording, saving, finished }
     private enum ScanMode { case discovery, capture }
     private static weak var activeOwner: BluetoothSurveyController?
+    static var radioInUse: Bool { activeOwner != nil }
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var status = "先查找附近设备，再选择一台开始记录。"
     @Published private(set) var devices: [BluetoothSurveyDevice] = []
@@ -185,7 +186,7 @@ final class BluetoothSurveyController: NSObject, ObservableObject, CBCentralMana
     var canStart: Bool { !isRunning && !isSaving && !hasUnsavedReport && !savePending && !finalWritePending && !deletingRecord }
     var canSelect: Bool { [.idle, .discovering, .ready].contains(phase) && report == nil }
     private var gattBusy: Bool {
-        switch GATTObservationController.shared.phase { case .idle, .disconnected: return false; default: return true }
+        GATTObservationController.shared.blocksOtherCapture
     }
     private static var now: RadioSurveyClock {
         RadioSurveyClock(epochSeconds: Date().timeIntervalSince1970, uptime: ProcessInfo.processInfo.systemUptime)
@@ -280,17 +281,17 @@ final class BluetoothSurveyController: NSObject, ObservableObject, CBCentralMana
         manager = CBCentralManager(delegate: self, queue: .main,
             options: [CBCentralManagerOptionShowPowerAlertKey: false])
     }
-    private func releaseRadio() {
+    private func releaseRadio(keepOwner: Bool = false) {
         generation = UUID(); mode = nil
         if manager?.isScanning == true { manager?.stopScan() }
         manager?.delegate = nil; manager = nil
         timer?.invalidate(); timer = nil; deadline = nil; waitingSince = nil; remainingSeconds = 0
-        if Self.activeOwner === self { Self.activeOwner = nil }
+        if !keepOwner && Self.activeOwner === self { Self.activeOwner = nil }
     }
     func stop(reason: String = "userStopped", message: String = "扫描已停止，正在保存已有样本。") {
         guard isRunning || report?.status == "recording" else { return }
         let capturing = report?.status == "recording"
-        releaseRadio(); publishCounters()
+        releaseRadio(keepOwner: capturing); publishCounters()
         if capturing {
             report?.close(reason: reason, at: Self.now)
             stopReasonMessage = Self.stopDescription(reason)
@@ -365,6 +366,7 @@ final class BluetoothSurveyController: NSObject, ObservableObject, CBCentralMana
                     self.finalWritePending = false; self.phase = .finished
                     self.saveFailed = !success; self.hasUnsavedReport = !success
                     if success {
+                        if Self.activeOwner === self { Self.activeOwner = nil }
                         self.savedURL = store.url
                         self.status = self.retainedSamples == 0 ? "已保存本轮记录；期间未收到所选设备的广播回调。" : "已保存 \(self.retainedSamples) 条所选设备广播。"
                         self.refreshRecords()
@@ -400,6 +402,7 @@ final class BluetoothSurveyController: NSObject, ObservableObject, CBCentralMana
     func discardUnsavedReport() {
         guard !savePending, !finalWritePending, report?.status == "closed", saveFailed else { return }
         report = nil; store = nil; hasUnsavedReport = false; saveFailed = false
+        if Self.activeOwner === self { Self.activeOwner = nil }
     }
     func refreshRecords() {
         let root = base

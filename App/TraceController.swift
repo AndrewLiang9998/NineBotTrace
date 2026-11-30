@@ -149,6 +149,12 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
         systemReferenceOpen
     }
     func retrySave() {if report==nil{loadSaved()}else{persist()}}
+    func reportPickerFailure(_ error: Error) {
+        let failure = error as NSError
+        if failure.domain == NSCocoaErrorDomain && failure.code == NSUserCancelledError { return }
+        archiveStatus = "未能打开所选文件：" + error.localizedDescription + "。可以重新选择；已有报告仍保留。"
+        status = archiveStatus
+    }
 
     func leave() { stopDiscovery(); if recording { stop(.background) }; systemTimer?.invalidate();systemTimer=nil }
     var canImport:Bool { method == .systemWindow && report != nil && report?.stop != .clockChanged && !busy && purpose != .legacy }
@@ -159,7 +165,13 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
         location?.requestWhenInUseAuthorization()
         // Location coordinates are never requested, read or stored.
     }
-    func discover() {
+    @MainActor func gattOwnershipChanged() {
+        guard GATTObservationController.shared.blocksOtherCapture else { return }
+        if discovering { stopDiscovery(); status = "蓝牙直连正在使用，请结束后再查找。" }
+        if recording { stop(.background); status = "蓝牙直连已恢复，已停止本轮实时观察。请检查本机记录。" }
+    }
+    @MainActor func discover() {
+        guard !GATTObservationController.shared.blocksOtherCapture, !BluetoothSurveyController.radioInUse else { status = "请先结束蓝牙直连或广播采集并保存。"; return }
         guard purpose != .legacy,method == .live,!recording,!importing else { return }
         stopDiscovery(); candidates=[]; selected=nil
         discovering=true; status="正在发现设备（15秒）"
@@ -229,7 +241,8 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
         pending=(RSSI.intValue,uuids,manufacturer.count,serviceData.values.reduce(0){$0+$1.count},
                  (data[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue)
     }
-    func start() {
+    @MainActor func start() {
+        guard !GATTObservationController.shared.blocksOtherCapture, !BluetoothSurveyController.radioInUse else { status = "请先结束蓝牙直连或广播采集并保存。"; return }
         guard purpose != .legacy, method == .live, !recording,!importing,!systemReferenceOpen,!saveFailed else { return }
         stopDiscovery()
         target=candidates.contains(where:{$0.id==selected}) ? selected:nil

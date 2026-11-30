@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Copy an exact NineBotTrace R2 source tree and apply R9 locally. No network."""
+"""Copy an exact NineBotTrace R2 source tree and apply R14 locally. No network."""
 from __future__ import annotations
 import argparse, hashlib, json, os, re, shutil, stat, sys, tempfile
 from pathlib import Path, PurePosixPath
@@ -101,7 +101,7 @@ def apply(source,out,spec=None):
         if name not in manifest:raise ValueError('patch file absent from manifest: '+name)
         replacements[name]=patch_bytes(file_bytes(source,name),entry,name)
     if not out.parent.is_dir():raise ValueError('output parent directory must already exist')
-    stage=Path(tempfile.mkdtemp(prefix='.nbtrace-r9-',dir=out.parent))
+    stage=Path(tempfile.mkdtemp(prefix='.nbtrace-r14-',dir=out.parent))
     try:
         for name in tree:
             dst=stage/relpath(name);dst.parent.mkdir(parents=True,exist_ok=True)

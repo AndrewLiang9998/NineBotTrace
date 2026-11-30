@@ -4,7 +4,7 @@ Operator ranges are intent only. PacketLogger ACL extent is not proven continuou
 --offset is PKLG clock minus application epoch, verified for the session independently.
 """
 import argparse, collections, datetime, json, math, pathlib, re
-from audit_return_packets import records, acl_packets, iso
+from audit_return_packets import records, acl_packets, iso, read_json_file, write_new_report
 
 
 def avrcp_kind(payload):
@@ -83,7 +83,7 @@ def run(paths,labs,classic,le,offset):
     target={('classic',classic.lower()),('le',le.lower())}; rows=[q for q in pdus if q[3] in target]; spans=extents(stats)
     out={'schema':'ReturnMultiChannelAudit-r2','clock_offset_pklg_minus_app':offset,'packetlogger':[{'file':s['file'],'records':s['records'],'acl_first':iso(s['acl_first']),'acl_last':iso(s['acl_last'])} for s in stats], 'duplicates':dups,'acl_parse_errors':errors,'target_all':describe(rows),'sessions':[],'physical_back_confirmed':False,'limitations':['ACL extent does not prove continuous capture or current connection state.','Target identity and clock offset must be independently verified.','ATT opcode counts do not decode private payloads or identify keys.','Dynamic LE CIDs are unparsed; no EATT/LE CoC or SDP association claims.','No simultaneous network capture evidence is inferred.']}
     for path in labs:
-        d=json.loads(pathlib.Path(path).read_text()); ranges=[]
+        d=read_json_file(path); ranges=[]
         for label,start,end,scope in lab_ranges(d):
             a,b=start+offset,end+offset
             x=[q for q in rows if a<=q[0]<b]
@@ -95,6 +95,9 @@ def run(paths,labs,classic,le,offset):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--pklg',nargs='+',required=True);p.add_argument('--lab',nargs='+',required=True);p.add_argument('--classic',required=True);p.add_argument('--le',required=True);p.add_argument('--offset',type=float,required=True);p.add_argument('--output',required=True);a=p.parse_args()
     if not math.isfinite(a.offset) or abs(a.offset)>86400 or not all(re.fullmatch(r'(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}',x) for x in (a.classic,a.le)): p.error('invalid target or clock offset')
-    out=run(a.pklg,a.lab,a.classic,a.le,a.offset);pathlib.Path(a.output).write_text(json.dumps(out,ensure_ascii=False,indent=2,allow_nan=False)+'\n')
+    if len(a.pklg)>12 or len(a.lab)>64:p.error('input count limit')
+    try:
+        out=run(a.pklg,a.lab,a.classic,a.le,a.offset);write_new_report(a.output,out)
+    except (OSError,ValueError,KeyError,TypeError,IndexError,AttributeError,OverflowError) as e:p.exit(2,'Unable to audit supplied evidence: '+str(e)+'\n')
 
 if __name__=='__main__':main()

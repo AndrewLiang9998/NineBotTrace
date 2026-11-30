@@ -414,30 +414,38 @@ struct ProjectionSurveyView: View {
     @State private var pendingDelete: ProjectionSavedRecord?
     @State private var confirmDelete = false
     @State private var dashboard = "notStarted"
+    private var hasDashboardMark: Bool { model.report?.events.contains { $0.source == "manual" && $0.kind == "manual" && $0.details["dashboardState"] != nil } ?? false }
     private let states = [("notStarted", "未开始投屏"), ("starting", "正在开启"), ("visible", "仪表已经出画"),
                           ("notVisible", "仍未出画"), ("stopping", "正在结束"), ("ended", "投屏已结束"), ("unknown", "暂不确定")]
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                TraceUXGuide(title: model.saveFailed ? "保存未完成" : model.saving ? "正在保存" : model.recording ? "2 · 操作投屏并记录结果" : model.finalURL != nil ? "3 · 分享记录" : "1 · 开始观察",
-                             detail: model.saveFailed ? "先重试保存。" : model.saving ? "请保持本页打开。" : model.recording ? "切换到九号出行开启投屏，返回后选择仪表实际画面。" : model.finalURL != nil ? "可直接分享，也可在记录中与系统日志合并。" : "停车后开始；此页只观察，不替你启动投屏。",
-                             symbol: model.saveFailed ? "exclamationmark.circle" : "display", tint: model.saveFailed ? .orange : TraceAppearance.accent)
-                StudioStepStrip(titles: ["开始观察", "操作投屏", "标记并保存"], current: model.recording ? 1 : (model.finalURL == nil ? 0 : 2))
+                TraceUXGuide(title: model.saveFailed ? "保存未完成" : model.saving ? "正在保存" : model.recording ? "2 · 操作投屏并记录结果" : model.finalURL != nil ? "3 · 记录已保存" : "1 · 开始观察",
+                             detail: model.saveFailed ? "先重试保存。" : model.saving ? "请保持本页打开。" : model.recording ? (!model.foreground ? "前台观察已暂停，返回此页后再标记。" : hasDashboardMark ? "已记录人工观察；可继续记录，或结束并保存本轮。" : "切换九号出行开启投屏，回来先选择仪表实际画面。") : model.finalURL != nil ? "本机已保存；可返回任务清单，最后与系统日志统一导出。" : "停车后点开始观察；此页不会替你启动投屏。",
+                             symbol: model.saveFailed ? "exclamationmark.circle" : model.finalURL != nil && !model.saving ? "checkmark.circle.fill" : "display", tint: model.saveFailed ? .orange : model.finalURL != nil && !model.saving ? .green : TraceAppearance.accent)
+                StudioStepStrip(titles: ["开始观察", "操作并标记", "本机保存"], current: model.saveFailed || model.saving || model.finalURL != nil ? 2 : model.recording ? 1 : 0,
+                    completed: model.finalURL != nil && !model.saveFailed && !model.saving ? (hasDashboardMark ? [0, 1, 2] : [0, 2]) : model.recording ? (hasDashboardMark ? [0, 1] : [0]) : [])
                 VStack(alignment: .leading, spacing: 12) {
-                    Label(model.status, systemImage: model.recording ? "record.circle" : "checkmark.circle")
+                    Label(model.status, systemImage: model.saveFailed ? "exclamationmark.circle" : model.finalURL != nil && !model.saving ? "checkmark.circle.fill" : model.recording ? "record.circle" : "circle")
                         .font(.headline).accessibilityIdentifier("survey.projection.status")
                     HStack {
                         StudioMetric(value: String(model.count), title: "已接收事件")
                         Spacer()
                         StudioMetric(value: String(model.savedEvents), title: "已保存明细")
                     }
+                    if model.recording, let report = model.report {
+                        TimelineView(.periodic(from: .now, by: 1)) { _ in
+                            let elapsed = max(0, min(ProjectionSurveyReport.durationLimit, ProcessInfo.processInfo.systemUptime - report.clockAnchor.uptime))
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("已过 \(Int(elapsed) / 60):\(String(format: "%02d", Int(elapsed) % 60)) · 最长 30 分钟").font(.caption).monospacedDigit()
+                                ProgressView(value: elapsed, total: ProjectionSurveyReport.durationLimit).accessibilityLabel("观察时限，不代表采集完整度")
+                            }
+                        }
+                    }
                     if (model.report?.droppedEvents ?? 0) > 0 { Text("保留上限已到，早期明细已裁剪，遗漏数写入报告。 ").font(.caption).foregroundStyle(.orange) }
                     if model.saveFailed {
                         Button("重试保存") { model.retry() }.buttonStyle(.borderedProminent).disabled(model.saving || model.deleting)
-                    } else if model.recording {
-                        Button { model.finish() } label: { Label("结束并保存本轮", systemImage: "stop.fill").frame(maxWidth: .infinity, minHeight: 38) }
-                            .buttonStyle(.borderedProminent).accessibilityIdentifier("survey.projection.stop")
-                    } else {
+                    } else if !model.recording {
                         Button { model.start() } label: { Label(model.finalURL == nil ? "开始观察" : "开始新一轮", systemImage: "record.circle").frame(maxWidth: .infinity, minHeight: 38) }
                             .buttonStyle(.borderedProminent).disabled(!model.readyForNew)
                             .accessibilityIdentifier("survey.projection.start")
@@ -461,6 +469,12 @@ struct ProjectionSurveyView: View {
                             Button("记录状态") { model.mark(state: dashboard, title: states.first { $0.0 == dashboard }?.1 ?? "暂不确定") }
                                 .buttonStyle(.bordered).disabled(!model.foreground || model.saving || model.saveFailed)
                         }
+                        Button { model.finish() } label: {
+                            Label("结束并保存本轮", systemImage: "stop.fill").frame(maxWidth: .infinity, minHeight: 44)
+                        }.buttonStyle(.bordered).disabled(model.saving || model.saveFailed)
+                            .accessibilityIdentifier("survey.projection.stop")
+                        Text("没看到画面也可以结束；先标记实际结果更便于分析。")
+                            .font(.caption).foregroundStyle(.secondary)
                     }.studioCard()
                 }
                 VStack(alignment: .leading, spacing: 12) {
@@ -473,8 +487,9 @@ struct ProjectionSurveyView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }.font(.subheadline).studioCard()
+                if !model.recording && !model.saving { TraceTaskHelp(task: .projection).studioCard() }
                 NavigationLink { DashboardLANProbeView() } label: { Label("检查已知网络端点", systemImage: "network") }
-                    .disabled(model.recording || model.saving || model.deleting)
+                    .disabled(model.recording || model.saving || model.saveFailed || model.deleting)
                 DisclosureGroup("已保存投屏记录", isExpanded: $historyExpanded) {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("最多保留 128 份。可先分享备份，再逐份删除不再需要的记录。")
@@ -512,7 +527,8 @@ struct ProjectionSurveyView: View {
         }
         .background(TraceAppearance.canvas)
         .navigationTitle("投屏与网络").navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(model.recording || model.saving || model.saveFailed)
+        .navigationBarBackButtonHidden(model.recording || model.saving || model.saveFailed || model.deleting)
+        .interactiveDismissDisabled(model.recording || model.saving || model.saveFailed || model.deleting || confirmLeaveWithoutSaving || confirmDelete)
         .toolbar {
             if model.recording || model.saving || model.saveFailed {
                 ToolbarItem(placement: .cancellationAction) {

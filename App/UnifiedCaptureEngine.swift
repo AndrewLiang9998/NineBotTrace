@@ -1131,7 +1131,7 @@ final class OneButtonWizardEngine: ObservableObject {
         if !saveError, step == .switchToNinebot, UIApplication.shared.applicationState == .active { beginOperationMonitor(resumed: true) }
     }
     private var gattIsBusy: Bool {
-        switch GATTObservationController.shared.phase { case .idle, .disconnected: return false; default: return true }
+        GATTObservationController.shared.blocksOtherCapture || BluetoothSurveyController.radioInUse
     }
     func gattPhaseChanged() {
         if gattIsBusy {
@@ -1220,6 +1220,14 @@ final class OneButtonWizardEngine: ObservableObject {
         // diagnostic display visible after the app is reopened.
         if !testMode && (step != .switchToNinebot || saveError || operationMonitor?.isRunning != true) { liveActivity.endAll() }
     }
+    // Explicit exit must wait for cancellation and persist before dismissing.
+    func pauseForReturn() -> Bool {
+        guard !importing, !preparingTransfer, !cancelling else { return false }
+        if activeTask != nil { cancelActive(resume: false); return false }
+        endOperationMonitor(reason: .notVisible)
+        pauseInputCapture(.notVisible); persist()
+        return !saveError
+    }
     func leave() {
         viewVisible = false; focusedInputAvailable = false; cancelActive(); endOperationMonitor(reason: .notVisible)
         if step != .done { pauseInputCapture(.notVisible); persist() }
@@ -1240,10 +1248,10 @@ final class OneButtonWizardEngine: ObservableObject {
     func renewMediaTest() { if step == .switchToNinebot, !testMode, !saveError { operationMonitor?.renewMediaTest() } }
     func toggleKeyboardRoute() { if step == .switchToNinebot { operationMonitor?.toggleKeyboardRoute() } }
     var guideActive: Bool { guidedPreview?.active == true }
-    var guideAvailable: Bool { draft.captureBuild == "0.9.44-B72" && step == .switchToNinebot && operationMonitor?.isRunning == true && !saveError && !cancelling }
+    var guideAvailable: Bool { draft.captureBuild == "0.9.49-B77" && step == .switchToNinebot && operationMonitor?.isRunning == true && !saveError && !cancelling }
     func markExpectedInput(_ kind: WizardInputKind) { if guideAvailable { operationMonitor?.markExpectedInput(kind) } }
     func finishGuided(confirmed: Bool) { if step == .switchToNinebot { operationMonitor?.finishGuided(confirmed:confirmed) } }
-    func cancelActive() {
+    func cancelActive(resume: Bool = true) {
         guard let oldTask = activeTask else { return }
         let cancellationID = UUID(); operationID = cancellationID; cancelling = true
         oldTask.cancel(); activeTask = nil
@@ -1256,7 +1264,7 @@ final class OneButtonWizardEngine: ObservableObject {
             await oldTask.value
             guard let self, self.operationID == cancellationID else { return }
             self.cancelling = false
-            if self.viewVisible, self.step == .switchToNinebot, UIApplication.shared.applicationState == .active { self.beginOperationMonitor(resumed: true) }
+            if resume, self.viewVisible, self.step == .switchToNinebot, UIApplication.shared.applicationState == .active { self.beginOperationMonitor(resumed: true) }
         }
     }
     private func observe(token: WizardObservationCallbackToken) async -> WizardObservation {
@@ -1312,7 +1320,7 @@ final class OneButtonWizardEngine: ObservableObject {
     func startStep1(buttonOnly: Bool = false) {
         guard step == .readyBefore, !saveError, !importing, !cancelling, !gattIsBusy else { return }
         if draft.timeline.isEmpty { let selectedProfile = draft.vehicleProfile; pendingBLEStats = nil; lastBLEStatsPublish = 0; draft = WizardDraft(startedUptime: wizardContinuousSeconds()); draft.vehicleProfile = selectedProfile }
-        if draft.timeline.isEmpty { draft.captureBuild = "0.9.44-B72"; draft.buttonOnly=buttonOnly }
+        if draft.timeline.isEmpty { draft.captureBuild = "0.9.49-B77"; draft.buttonOnly=buttonOnly }
         // If an older interrupted session is resumed, preserve its unknown
         // capture provenance and its original observation policy.
         liveStatus = ""; mark(.baselineStart); step = .scanningBefore; pauseInputCapture(.baseline); persist()

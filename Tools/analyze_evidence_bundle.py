@@ -23,7 +23,7 @@ import zipfile
 SCHEMA = "EvidenceBundle-v1"
 MANIFEST = "evidence-manifest.json"
 SOURCES = {"WizardDiagnostics", "ReturnKeyLab-v2", "GATTObservations", "NineBotTraceGATT", "NineBotTrace-LocalCaptures",
-           "NineBotTrace", "RadioSurvey-v1", "ProjectionSurvey-v1", "EvidenceImports-v1"}
+           "NineBotTrace", "RadioSurvey-v1", "ProjectionSurvey-v1", "EvidenceImports-v1", "SessionDiagnostics-v1"}
 MAX_FILE = 2 * 1024**3
 MAX_TOTAL = 4 * 1024**3
 MAX_MANIFEST = 8 * 1024**2
@@ -457,7 +457,7 @@ def main(argv=None):
     parser.add_argument("bundle", type=Path, help="EvidenceBundle directory or ZIP")
     parser.add_argument("--analyze-return-lab", action="store_true")
     parser.add_argument("--analyze-gatt", action="store_true")
-    parser.add_argument("--output", type=Path, help="Write JSON report outside the bundle")
+    parser.add_argument("--output", type=Path, help="Write JSON report to a new file outside the bundle")
     args = parser.parse_args(argv)
     try:
         if args.output:
@@ -467,7 +467,13 @@ def main(argv=None):
         result = analyze_bundle(args.bundle, args.analyze_return_lab, args.analyze_gatt)
         encoded = json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
         if args.output:
-            args.output.write_text(encoded, encoding="utf-8")
+            try:
+                # Exclusive creation also rejects hard-link aliases and dangling
+                # symlinks, which path.resolve() cannot safely distinguish.
+                with args.output.open("x", encoding="utf-8") as output:
+                    output.write(encoded)
+            except FileExistsError as error:
+                raise ValueError("output already exists; choose a new path (existing files are never overwritten)") from error
         else:
             print(encoded, end="")
     except (OSError, ValueError, zipfile.BadZipFile, RuntimeError) as error:

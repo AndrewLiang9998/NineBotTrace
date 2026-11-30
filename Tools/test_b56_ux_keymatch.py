@@ -35,8 +35,12 @@ class B56UXAndKeyMatchTests(unittest.TestCase):
         view = (ROOT / "App/UnifiedCaptureView.swift").read_text(encoding="utf-8")
         self.assertIn("return .handled", view)
         self.assertIn("liveKeyMatchCard(op)", view)
-        self.assertIn("UIImpactFeedbackGenerator(style: .medium)", view)
-        self.assertIn("UISelectionFeedbackGenerator().selectionChanged()", view)
+        # R9 centralizes optional feedback; assert the production route, not an obsolete inline generator.
+        self.assertIn("TraceUXFeedback.data()", view)
+        feedback = (ROOT / "App/NineBotTraceApp.swift").read_text(encoding="utf-8")
+        self.assertIn("guard dataEnabled", feedback)
+        self.assertIn("UIImpactFeedbackGenerator(style: .light)", feedback)
+        self.assertIn("UISelectionFeedbackGenerator().selectionChanged()", feedback)
         self.assertIn("controllerStatusLabel", view)
         self.assertIn("keyboardStatusLabel", view)
         self.assertIn("guidedPhaseLabel", view)
@@ -46,6 +50,11 @@ class B56UXAndKeyMatchTests(unittest.TestCase):
         res, err = sanitize_extended_wizard_metadata({"captureBuild": CURRENT_CAPTURE_BUILD})
         self.assertEqual(err, [])
         self.assertEqual(res["wizardCaptureBuild"], CURRENT_CAPTURE_BUILD)
+
+    def test_prior_b73_build_remains_accepted(self):
+        res, err = sanitize_extended_wizard_metadata({"captureBuild": "0.9.45-B73"})
+        self.assertEqual(err, [])
+        self.assertEqual(res["wizardCaptureBuild"], "0.9.45-B73")
 
     def test_prior_b71_build_remains_accepted(self):
         res, err = sanitize_extended_wizard_metadata({"captureBuild": "0.9.43-B71"})

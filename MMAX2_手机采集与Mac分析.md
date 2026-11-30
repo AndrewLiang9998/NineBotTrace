@@ -1,6 +1,6 @@
-# MMAX2 手机采集与 Mac 分析 · B72
+# MMAX2 手机采集与 Mac 分析 · R14 / B77
 
-对应 NineBotTrace 0.9.44 / Build 72，iOS 17 或以上。先使用手机的分板块引导，再把各来源放到数据中心导出。无需先理解 HID、ATT 或 GATT。
+对应 NineBotTrace 0.9.49 / Build 77，iOS 17 或以上。先使用手机的分板块引导，再把各来源放到数据中心导出。无需先理解 HID、ATT 或 GATT。
 
 ## 先看三个页面
 
@@ -10,7 +10,7 @@
 | 数据中心 | 查找本机记录、导入系统原件、选择并统一导出。 |
 | 操作指南 | 忘记顺序时查看三步图示和板块入口。 |
 
-首页右上角仍有高级工具。常用功能已经放到六张卡片，首次测试可以先不展开技术详情。
+首页保留车把采集与「第一次使用？」入口，右上角高级工具按采集目标分类，记录页负责原件和导出。各功能的「如何使用」可按需展开，不会自动开始实验。
 
 ## 准备
 
@@ -90,7 +90,7 @@
 
 - 蓝牙系统原件由系统诊断／PacketLogger 等路径取得。具体采集入口以 [Apple Profiles and Logs](https://developer.apple.com/bug-reporting/profiles-and-logs/) 对应系统说明为准。
 - 如果需要整机网络包，Mac 通过 USB 使用 RVI 记录 iPhone，见 [Apple 官方网络抓包步骤](https://developer.apple.com/documentation/network/recording-a-packet-trace)。
-- B72 对 PCAP 做原件保留与完整性校验，不声称在手机里完成所有网络协议解析。
+- 本版本对 PCAP 做原件保留与完整性校验，不声称在手机里完成所有网络协议解析。
 - 保留同轮原始文件。不要只传一张结果截图，也不要先编辑原件再导入。
 
 ## F. 数据中心：一次导出一包
@@ -129,4 +129,4 @@ python3 Tools/analyze_return_key.py --lab /path/to/return-lab.json \
 
 安装见 [Mac 本地验证](Verification/Mac本地验证.md)，完整检查表见 [真机验收](Verification/真机验收.md)。
 
-下一次反馈最好带上：B72 统一证据 ZIP、车辆／手机系统信息、测试时仪表画面、返回键的短按／长按／双击方式，以及对应的同轮 PKLG 或 sysdiagnose。无需公开无关账号信息。报告中已自动区分系统回调、人工标记、自检和观察缺口。
+下一次反馈最好带上：R14 / B77 统一证据 ZIP、车辆／手机系统信息、测试时仪表画面、返回键的短按／长按／双击方式，以及对应的同轮 PKLG 或 sysdiagnose。无需公开无关账号信息。报告中已自动区分系统回调、人工标记、自检和观察缺口。

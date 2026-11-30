@@ -579,7 +579,8 @@ def scan(logs, windows, offset, selected_source=None):
         raise ValueError('PacketLogger alignment needs confirmed test windows')
     lo = min(number(w['startEpoch']) for w in windows) - 10
     hi = max(number(w['endEpoch']) for w in windows) + 10
-    records, duplicates, files, sources, aggregate = {}, 0, [], {}, 0
+    records, duplicates, files, sources, aggregate = [], 0, [], {}, 0
+    seen, seen_hci, retained_hci_repeats = set(), set(), 0
     for file_index, (_, blob) in enumerate(logs, 1):
         if len(blob) > LIMIT:
             raise ValueError('PacketLogger size limit')
@@ -587,6 +588,7 @@ def scan(logs, windows, offset, selected_source=None):
         cursor, count, first, last, reset = 0, 0, None, None, 0
         first_acl, last_acl = None, None
         generations, local = collections.Counter(), collections.Counter()
+        invalidations = collections.Counter()
         endian = '>'
         if len(blob) >= 13:
             def plausible(order):
@@ -613,9 +615,19 @@ def scan(logs, windows, offset, selected_source=None):
                 first_acl = epoch if first_acl is None else min(first_acl, epoch)
                 last_acl = epoch if last_acl is None else max(last_acl, epoch)
             boundary = _generation_boundary(typ, data)
+            # A sent reset can be the last recorded controller event. Likewise,
+            # an invalid HCI event may have concealed a connection boundary.
+            # Neither permits an earlier channel setup to confirm later data.
+            if typ == 0 and data == b'\x03\x0c\x00':
+                boundary = 'all'
+                invalidations['resetCommand'] += 1
+            elif typ == 1 and (len(data) < 2 or data[1] != len(data) - 2):
+                boundary = 'all'
+                invalidations['malformedHCIEvent'] += 1
             if boundary == 'all':
                 reset += 1
                 generations.clear()
+                obs = ClassicHIDObserver()
             elif boundary is not None:
                 generations[boundary] += 1
             kind = obs.observe(typ, data, epoch)
@@ -634,27 +646,32 @@ def scan(logs, windows, offset, selected_source=None):
                 summary['confirmedChannelReports' if kind == 'confirmed' else 'unconfirmedChannelReports'] += 1
                 summary['knownLayoutCandidateReports'] += int(decoded is not None)
             sig = hashlib.sha256(struct.pack('>IIB', seconds, micros, typ) + data).digest()
+            if typ in (0, 1, 2, 3):
+                retained_hci_repeats += int(sig in seen_hci)
+                seen_hci.add(sig)
             local[sig] += 1
             key = (sig, local[sig])
             incoming = dict(epoch=epoch, kind=kind, decoded=decoded, source=source)
-            if key in records:
+            if key in seen:
                 duplicates += 1
-                records[key].append(incoming)
-            else:
-                records[key] = [incoming]
+            seen.add(key)
+            # Equal timestamps and bytes do not establish a shared recording
+            # session or one physical transmission. Preserve every observation
+            # with the independent file/generation classification it received.
+            records.append(incoming)
         files.append(dict(fileIndex=file_index, records=count, firstEpoch=first, lastEpoch=last,
                           aclFirstEpoch=first_acl, aclLastEpoch=last_acl,
+                          channelStateInvalidations=dict(invalidations),
                           endian='big' if endian == '>' else 'little'))
     if selected_source is not None and selected_source not in sources:
         raise ValueError('selected source was not observed in the test span')
     rows = []
-    for observations in records.values():
-        eligible = [o for o in observations if selected_source is None or o['source'] == selected_source]
-        if not eligible:
+    for observation in records:
+        if selected_source is not None and observation['source'] != selected_source:
             # Frame coverage does not become proof of target-link coverage.
-            rows.append(dict(epoch=observations[0]['epoch'], kind=None, decoded=None, source=None))
+            rows.append(dict(epoch=observation['epoch'], kind=None, decoded=None, source=None))
             continue
-        rows.append(max(eligible, key=lambda o: 2 if o['kind'] == 'confirmed' else (1 if o['kind'] == 'candidate' else 0)))
+        rows.append(observation)
     def summarize(hits, key=None):
         counts = collections.Counter(o['decoded']['mask'] for o in hits if o['decoded'] and o['decoded']['reportID'] == 1)
         known = [o for o in hits if o['decoded']]
@@ -689,13 +706,16 @@ def scan(logs, windows, offset, selected_source=None):
                                                  bisect.bisect_left(epochs,w['endEpoch'])],w.get('key')),
                            **extent(w)) for w in windows]
     return dict(clockOffsetSecondsAdded=offset, files=files, overlapDuplicates=duplicates,
+                identicalCrossFileObservations=duplicates, identicalHCIRecordsRetained=retained_hci_repeats,
+                recordCountingPolicy='retain_all_observations; equal timestamps and bytes do not prove one transmission or a shared session',
+                automaticDeviceOrSessionAssociation=False,
                 selectedSource=selected_source, sources=sources, totalsInTestSpan=summarize(rows), windows=result_windows,
                 descriptorAssociation='unverified', physicalBackConfirmed=False,
                 warnings=[
                     'Verify timestamp offset with several positive controls; this tool does not infer a time zone.',
                     'confirmedHID means a matched Classic HID channel setup only, not device identity or report layout.',
                     'Fixed-layout candidate counts may include unrelated devices unless an independently identified source is selected.',
-                    'File rotations and handle generations are independent. Source summaries precede overlap deduplication.',
+                    'Files and handle generations are independent. Equal-time equal-byte records are retained; overlapDuplicates is only a diagnostic count.',
                     'Frames from other protocols are not proof of continuous target-device coverage.',
                 ] + WARNINGS)
 

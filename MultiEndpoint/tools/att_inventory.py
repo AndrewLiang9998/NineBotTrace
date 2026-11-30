@@ -20,6 +20,7 @@ def uuid(b):
 
 def parse_discovery(req,p):
     """Return discovery rows, only after matching request type/range/direction."""
+    if len(req)<5 or not p:raise ValueError('short discovery request/response')
     op=req[0]; a,b=u16(req,1),u16(req,3)
     if not 0<a<=b:raise ValueError('bad request range')
     if op in (8,16):
@@ -144,17 +145,14 @@ class Session:
 
 def audit_file(path):
     rs,stats,dups=records([path]);pkts,timeline,errors=acl_packets(rs)
-    lifecycle=collections.defaultdict(list)
-    for r in timeline:
-        if r[1] in ('connect','disconnect'):lifecycle[r[3]].append(r)
-    for a in lifecycle.values():a.sort(key=lambda r:r[0])
-    times={h:[r[0] for r in a] for h,a in lifecycle.items()};sessions={};unassociated=0
-    for t,k,h,link,cid,psm,p in pkts:
+    sessions={};unassociated=0
+    for packet in pkts:
+        t,k,h,link,cid,psm,p=packet
         if cid!=4:continue
-        i=bisect.bisect_right(times.get(h,[]),t)-1
-        if i<0 or link[0]!='le' or lifecycle[h][i][1]!='connect' or lifecycle[h][i][2]!=link:
+        generation=packet.connection_generation
+        if generation is None or link[0]!='le':
             unassociated+=1;continue
-        key=(h,i);sessions.setdefault(key,Session()).ingest(t,k,p)
+        key=(h,generation);sessions.setdefault(key,Session()).ingest(t,k,p)
     return {'file':stats[0]['file'],'sha256':stats[0]['sha256'],'rawRecords':stats[0]['records'],'aclParserIssues':errors,'unassociatedFixedATT':unassociated,'sessions':[dict(sessionIndex=i+1,**s.summary()) for i,s in enumerate(sessions.values())]}
 
 def main(argv=None):

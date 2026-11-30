@@ -19,7 +19,8 @@ class B30UnifiedCircleTests(unittest.TestCase):
         self.assertIn('DisclosureGroup("其他设置（可选）")', main)
         self.assertIn('Circle().fill(LinearGradient',self.view)
         self.assertIn('contentShape(Circle())',self.view)
-        self.assertIn('accessibilityLabel(action == .retry && engine.recoveryNeedsChoice ? "恢复记录" : action.accessibilityTitle)',self.view)
+        self.assertIn('accessibilityLabel(action == .retry && engine.recoveryNeedsChoice ? "恢复记录" : batchMode && action == .export ? "返回任务清单" : action.accessibilityTitle)',self.view)
+        self.assertIn('case .export: if batchMode { dismiss() } else { openSheet(.choice(.export)) }',self.view)
     def test_export_is_deferred_until_choice_dismissal(self):
         self.assertIn('.sheet(item: $activeSheet, onDismiss: sheetDismissed)',self.view)
         self.assertIn('followup = PendingFollowup(action: action, sessionID: engine.draft.id, step: engine.step)',self.view)

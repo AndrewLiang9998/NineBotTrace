@@ -61,6 +61,9 @@ def inspect_bundle(archive, out, analyze=True):
                     total+=x.file_size
                     if total>MAX_TOTAL+MAX_MANIFEST:bad('expanded ZIP limit')
                     aliases.add(alias);index[name]=x
+                for alias in aliases:
+                    if any(parent.as_posix() in aliases for parent in pathlib.PurePosixPath(alias).parents if parent.as_posix()!='.'):
+                        bad('ZIP file/directory path conflict')
                 mi=index.get('evidence-manifest.json')
                 if mi is None or not 0<mi.file_size<=MAX_MANIFEST:bad('missing or oversized evidence manifest')
                 with z.open(mi) as f:manifest=fusion.jload(f.read(MAX_MANIFEST+1).decode('utf8'))
@@ -107,8 +110,12 @@ def inspect_bundle(archive, out, analyze=True):
                 row['analysis']='parsedIndependentSource';row['format']=fmt[0];row['records']=len(source.events);row['counts']=dict(collections.Counter(x.kind for x in source.events));row['loss']=source.loss;row['warnings']=source.warnings
                 if fmt[0]=='pklg':
                     row['hidAudit']=file_audit(p);row['attInventory']=audit_file(p)
-            except (ValueError,OSError,KeyError,TypeError,OverflowError,UnicodeError) as e:
+            except Exception as e:
+                # Optional decoders must not discard the independently verified
+                # archive inventory when a malformed record exposes a parser bug.
+                # KeyboardInterrupt/SystemExit still propagate normally.
                 row['analysis']='parseIncomplete';row['analysisErrorType']=type(e).__name__
+                row['analysisMessage']=str(e)[:240] if isinstance(e,ValueError) else 'Optional parser failed; the verified original remains in the source ZIP.'
         result=dict(schema='NineBotTrace-VerifiedBundle-v1',archiveBytes=st.st_size,verifiedOriginals=len(rows),verifiedOriginalBytes=sum(x['bytes'] for x in rows),integrity='verifiedAgainstEmbeddedManifest',physicalBackConfirmed=False,automaticVehicleAssociation=False,clockVerified=False,entries=rows,limitations=['Embedded hashes verify consistency, not authenticity or signature.','Sources parsed independently. No automatic clock or vehicle association.','Unsupported formats, larger originals and nested archives are retained as verified originals, not zero-event sources.','Local report may contain file names; review before sharing.'])
         shutil.rmtree(work)
         (stage/'bundle-audit.json').write_text(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False)+'\n',encoding='utf8')

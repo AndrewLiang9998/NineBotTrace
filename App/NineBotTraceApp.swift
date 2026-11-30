@@ -47,8 +47,92 @@ enum TraceAppearance {
     private static var lastDataFeedback: TimeInterval = -100
     static func data() {
         let now = ProcessInfo.processInfo.systemUptime
-        guard dataEnabled, UIApplication.shared.applicationState == .active, now - lastDataFeedback >= 0.25 else { return }
+        guard dataEnabled, UIApplication.shared.applicationState == .active, now - lastDataFeedback >= 0.75 else { return }
         lastDataFeedback = now; UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+}
+private struct TraceSuccessTick: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.width * 0.25, y: rect.height * 0.52))
+        p.addLine(to: CGPoint(x: rect.width * 0.43, y: rect.height * 0.69))
+        p.addLine(to: CGPoint(x: rect.width * 0.75, y: rect.height * 0.34))
+        return p
+    }
+}
+private struct TraceSuccessMark: View {
+    let tint: Color
+    let animate: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .headline) private var side: CGFloat = 22
+    @State private var fraction: CGFloat = 1
+    var body: some View {
+        ZStack {
+            Circle().fill(tint)
+            TraceSuccessTick().trim(from: 0, to: fraction)
+                .stroke(.white, style: StrokeStyle(lineWidth: max(1.8, side * 0.095), lineCap: .round, lineJoin: .round))
+        }.frame(width: side, height: side)
+            .onAppear {
+                guard animate, !reduceMotion else { fraction = 1; return }
+                fraction = 0
+                withAnimation(.easeOut(duration: 0.32)) { fraction = 1 }
+            }
+            .onChange(of: reduceMotion) { _, reduced in if reduced { fraction = 1 } }
+            .accessibilityHidden(true)
+    }
+}
+struct TraceStateIcon: View {
+    let symbol: String
+    let tint: Color
+    var token: Int = 0
+    @State private var entrance = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        Group {
+            if symbol == "checkmark.circle.fill" { TraceSuccessMark(tint: tint, animate: token > 0) }
+            else if reduceMotion { Image(systemName: symbol) }
+            else { Image(systemName: symbol).symbolEffect(.bounce, value: token + entrance).contentTransition(.symbolEffect(.replace)) }
+        }.foregroundStyle(tint).accessibilityHidden(true)
+        .onAppear { if !reduceMotion && symbol == "checkmark.circle.fill" && token > 0 { entrance = 1 } }
+    }
+}
+struct TraceActivityFeedback: View {
+    let count: Int
+    let label: String
+    var active = true
+    @State private var pulse = 0
+    @State private var lastPulse = -100.0
+    @State private var lastArrival: Double?
+    var body: some View {
+        HStack(spacing: 12) {
+            TraceStateIcon(symbol: active ? (count > 0 ? "waveform.circle.fill" : "waveform.circle") : "pause.circle",
+                tint: active && count > 0 ? TraceAppearance.accent : .secondary, token: pulse).font(.title2)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(active ? (count > 0 ? "已收到 " + String(count) + " " + label : "等待" + label) : "本轮保留 \(count) \(label)")
+                    .font(.headline).monospacedDigit()
+                if active && count > 0, let arrival = lastArrival {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        let seconds = max(0, Int(ProcessInfo.processInfo.systemUptime - arrival))
+                        Text(seconds < 2 ? "刚刚收到新增数据" : "最近一次新增反馈 · \(seconds) 秒前")
+                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                } else {
+                    Text(active ? (count > 0 ? "本轮已有记录，等待新增数据。" : "等待实际数据，不会自动增加计数。") : "观察已停止或暂停。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Text("原始回调不等于实体按键确认。").font(.caption2).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }.accessibilityElement(children: .combine)
+        .onChange(of: count) { old, new in
+            let now = ProcessInfo.processInfo.systemUptime
+            if new < old { lastArrival = nil }
+            if active && new > old {
+                lastArrival = now
+                if now - lastPulse >= 0.75 { pulse = (pulse + 1) % 100000; lastPulse = now }
+            }
+        }
+        .onChange(of: active) { _, value in if !value { lastArrival = nil } }
     }
 }
 struct TraceUXGuide: View {
@@ -58,7 +142,7 @@ struct TraceUXGuide: View {
     var tint: Color = TraceAppearance.accent
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: symbol).font(.headline.weight(.semibold)).foregroundStyle(tint)
+            TraceStateIcon(symbol: symbol, tint: tint, token: symbol == "checkmark.circle.fill" ? 1 : 0).font(.headline.weight(.semibold))
                 .frame(width: 44, height: 44)
                 .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 12, style: .continuous)).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
@@ -66,9 +150,169 @@ struct TraceUXGuide: View {
                 Text(detail).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
-        }.padding(.vertical, 12).accessibilityElement(children: .combine)
+        }.padding(12)
+            .background(tint.opacity(0.045), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(tint.opacity(0.15), lineWidth: 1).allowsHitTesting(false) }
+            .accessibilityElement(children: .combine)
     }
 }
+// R11 contextual operating help. No capture, permission or navigation side effects.
+struct TraceTaskGuideContent {
+    let title: String
+    let symbol: String
+    let steps: [(String, String)]
+    let recovery: String
+}
+enum TraceTaskGuide: String, CaseIterable, Identifiable {
+    case handlebar, full, buttons, returnLab, radio, gatt, projection, logs, pklg, network, records, history, legacyKeys, legacyProjection, legacyCapture, upload, uploadSetup, feedback, mac
+    var id: String { rawValue }
+    var content: TraceTaskGuideContent {
+        switch self {
+        case .handlebar: return .init(title: "车把采集", symbol: "gamecontroller", steps: [
+            ("准备车辆", "停车通电，按平时方式连接车辆与手机。"),
+            ("建立对照", "点「测确认键」，在车把上按确认键三次，每次松开。"),
+            ("测试返回", "点「测返回键」，在车把上按返回键三次，并记录仪表实际反应。"),
+            ("保存证据", "点「停止并保存」；回任务清单继续，最后统一导出。需要时补充同轮系统日志。"),
+        ], recovery: "没有回调：先确认连接、点观察区恢复焦点；仍无回调就保存零事件记录，补充同轮系统日志。屏幕标记不算实体输入。")
+        case .full: return .init(title: "综合采集", symbol: "waveform.path.ecg", steps: [
+            ("准备", "停车通电，保持正常车辆连接；车型资料可选。"),
+            ("记录初始状态", "点蓝色圆形按钮，保持本页，等初始观察结束。"),
+            ("操作车辆", "按提示逐键测试；需要测投屏时按平时方式开启并记录仪表实际结果。"),
+            ("结束与保存", "点结束，等本机保存完成；在本轮任务中点返回任务清单，最后统一导出。"),
+        ], recovery: "切换 App 只记录可见状态及时间线，公开输入观察可能暂停。保存失败先重试，勿把未覆盖时段当作零事件。")
+        case .buttons: return .init(title: "按键与媒体", symbol: "gamecontroller", steps: [
+            ("准备", "停车，保持车把与手机的正常连接。"),
+            ("静置对照", "开始后等初始观察完成，不操作车把。"),
+            ("逐键测试", "根据每组提示在车把上按键；三次都实际完成后才确认。媒体对照可选，不必开启。"),
+            ("保存", "结束后保存本轮记录；导入同轮系统蓝牙日志可进一步核验。"),
+        ], recovery: "没有输入时检查焦点、连接和仪表画面；间接音量变化、人工确认及软件自检都不是实体键证据。")
+        case .returnLab: return .init(title: "返回键对照", symbol: "arrow.uturn.backward", steps: [
+            ("选仪表画面", "先记录当前仪表画面，例如原车主页或官方导航。"),
+            ("测试确认键", "点击测试标记后，实际按车把确认键三次。"),
+            ("测试返回键", "保持同一画面，标记返回键并实际按三次；记下是否返回。"),
+            ("保存比较", "停止保存；不同画面分别采集并导入对应系统日志。"),
+        ], recovery: "若确认键有回调而返回键无回调，也保留该组和实际仪表反应；这不等于返回键未在车内产生事件。")
+        case .radio: return .init(title: "蓝牙广播", symbol: "antenna.radiowaves.left.and.right", steps: [
+            ("查找", "停车通电，点「查找附近设备」，允许蓝牙权限。"),
+            ("选目标", "只选已确认是自己车辆的设备；同名时核对短编号，不确定先停止。"),
+            ("记录", "选择 30 / 60 / 120 秒，点「开始记录此设备」；保持本页，可对照静置和操作。"),
+            ("保存", "等时限结束或点「停止并保存」；返回任务清单，无需单独分享。"),
+        ], recovery: "找不到：检查电源、距离及蓝牙权限，再查找。广播零样本仍是有效观察结果，不代表车辆没有发送。")
+        case .gatt: return .init(title: "GATT 通知采集", symbol: "point.3.connected.trianglepath.dotted", steps: [
+            ("准备", "停车通电，结束其他蓝牙直连实验，关闭正在占用车辆连接的 App。"),
+            ("选择设备", "点「搜索车辆」，选已确认属于自己的设备。"),
+            ("订阅并静置", "仅勾选获准观察的通知特征，确认订阅；静置 20 秒或按页面允许的时限提前结束。"),
+            ("测试并保存", "标记已知键、返回键，实际操作；点「断开并保存」，等原件与校验保存完成再继续。"),
+        ], recovery: "连接失败：先结束冲突连接，再重搜。订阅成功不等于收到通知；原始通知也不等于已识别实体键。")
+        case .projection: return .init(title: "投屏与网络", symbol: "display", steps: [
+            ("开始观察", "停车，点「开始观察」记录手机初始状态。"),
+            ("实际操作投屏", "切换九号出行，按平时方式开启投屏。"),
+            ("标记结果", "回到本页，根据仪表实际画面点「已出画」或「未出画」；未知可在其他仪表状态中记录。"),
+            ("结束保存", "点「结束并保存本轮」；需要时在保存后进入网络检查或统一导出。"),
+        ], recovery: "切换应用期间前台观察有缺口；人工出画标记不是协议成功证明。本页不会启动投屏或读取其他 App 网络包。")
+        case .logs: return .init(title: "系统日志导入", symbol: "doc.text.magnifyingglass", steps: [
+            ("取得日志", "按 Apple 官方说明获取本轮系统蓝牙日志，或在 Mac 上采集自己的网络记录。"),
+            ("存储原件", "在系统分享菜单选「存储到文件」，确认日期与采集轮次一致。"),
+            ("选择文件", "回到本页点「选择并保留原件」；也可从「记录」导入。"),
+            ("统一导出", "原件导入成功后返回任务清单；全部完成后到记录页选择本轮文件，生成 ZIP。"),
+        ], recovery: "没有日志：查看 Apple 官方获取说明；不必猜测快捷键。格式不支持时仍可保留原件用于电脑分析。")
+        case .pklg: return .init(title: "蓝牙日志离线分析", symbol: "doc.text.magnifyingglass", steps: [
+            ("取得文件", "准备同一轮、来自自己设备的 .pklg 原件；sysdiagnose 归档可先从系统日志页保留。"),
+            ("选择文件", "选择 .pklg 文件或已保留的原件，等待分析与本机保存。"),
+            ("读结果", "先看完整性，再看 HID、ATT 和候选通道统计；需要时关闭仅显示九号帧的筛选。"),
+            ("保存摘要", "摘要与原件自动保留；失败先重试保存，最后通过记录页统一导出。"),
+        ], recovery: "分析失败可重新选文件；上次有效分析仍保留。预览最多 60 条，不代表整个日志范围。")
+        case .network: return .init(title: "网络检查", symbol: "network", steps: [
+            ("准备端点", "确认自己的车载局域网及已知 IPv4、TCP 服务端口；不要猜测或扫描。"),
+            ("投屏前", "填地址和端口，确认本人端点与车辆静止，点「记录投屏前连通性」。"),
+            ("投屏后", "正常开启投屏，返回本页；保持同一网络、地址和端口，重新确认后点「记录投屏后连通性」。"),
+            ("查看对比", "每次检查完成后结果自动保存；端点改变时重新建立对照。回任务清单继续。"),
+        ], recovery: "无 Wi-Fi、权限拒绝或超时：检查设置、网络和已知端点。TCP 可达不代表投屏成功；此页不发送业务载荷。")
+        case .records: return .init(title: "记录与导出", symbol: "archivebox", steps: [
+            ("找记录", "切到「记录」；如有同轮系统日志，先点「导入文件」。"),
+            ("勾选", "完成任务后点「一键选择本轮」；核对文件，可手动增删。单独采集也可选择全部（含历史）。"),
+            ("生成", "点底部「生成 ZIP 证据包」，等待复制与校验。"),
+            ("存储或分享", "点「存储到文件」选择位置，或「分享证据包」；要加入新文件，清除旧副本后重建。"),
+        ], recovery: "取消、错误或空间不足时原件保留；先检查原因再重试。仅清除 ZIP 副本不会删除原件；筛选外的已选文件也会纳入。")
+        case .history: return .init(title: "历史记录管理", symbol: "clock.arrow.circlepath", steps: [
+            ("查找", "查看日期、板块及记录状态，找到对应一轮。"),
+            ("备份", "点记录或分享按钮，将文件保存到自己的「文件」。"),
+            ("管理", "仅在已确认备份后，使用可用的删除入口清理选中的旧记录。"),
+        ], recovery: "找不到记录：先检查当前页面的来源或筛选，回「记录」刷新；不完整记录仍可保留供分析。")
+        case .legacyKeys: return .init(title: "旧版按键时间线", symbol: "gamecontroller", steps: [
+            ("准备", "停车，按 Apple 官方说明开启系统蓝牙日志。"),
+            ("建立时间窗", "确认准备完成后开始，记录的是时间窗，不会启动系统抓包。"),
+            ("实际按键", "依屏幕提示完成三次实体按键；没按完就重测或跳过。"),
+            ("补充证据", "结束测试，导入同轮 .pklg 后保存报告。"),
+        ], recovery: "系统日志未取得时只能保留时间线。不可用自检或手动确认替代真实物理输入。")
+        case .legacyProjection: return .init(title: "旧版投屏时间线", symbol: "display", steps: [
+            ("准备", "停车，按 Apple 说明启用系统日志。"),
+            ("开始时间窗", "确认后开始；切到官方 App 正常开启投屏。"),
+            ("记录结果", "回到本页，记录实际出画或未出画；需要时再记录关闭过程。"),
+            ("保存报告", "结束测试，再导入同轮系统日志。"),
+        ], recovery: "只记录你确认的动作与时间；没有系统日志时不代表协议已取得。")
+        case .legacyCapture: return .init(title: "认证 / 启动 / 保活", symbol: "waveform.path.ecg", steps: [
+            ("准备日志", "按 Apple 官方说明开启蓝牙日志并确认停车。"),
+            ("选采集目标", "选择认证、启动或保活；根据当前准备说明操作。"),
+            ("跟随提示", "按当前步骤去九号出行操作，返回记录真实结果。"),
+            ("保留原件", "结束本轮，按 Apple 说明取得日志；导入或单独转存本轮时间线。"),
+        ], recovery: "上传摘要不是采集所必需；不要解绑车辆或强制停止正常服务来代替对照。")
+        case .upload: return .init(title: "脱敏报告上传", symbol: "square.and.arrow.up", steps: [
+            ("检查报告", "展开查看脱敏 JSON，确认报告内容与指定私有仓库。"),
+            ("确认发送", "使用已保存凭据或本人有效的临时令牌，勾选同意后上传。"),
+            ("确认结果", "只有明确显示发送成功才结束；失败时保留本机报告再重试。"),
+        ], recovery: "没有凭据也可以使用本机导出。不要分享令牌、上传配置文件或原始敏感日志。")
+        case .uploadSetup: return .init(title: "上传配置", symbol: "lock.shield", steps: [
+            ("准备文件", "将自己的 NineBotTrace-Upload-Setup.plist 保存到「文件」。"),
+            ("选择配置", "点「选择上传配置文件」，选择自己的配置文件。"),
+            ("完成", "确认设置成功，再关闭；之后仅在明确确认上传时使用。"),
+        ], recovery: "若失败，解锁手机并检查正确配置文件；上传不是必需步骤，不影响本机采集。")
+        case .feedback: return .init(title: "反馈设置", symbol: "waveform", steps: [
+            ("步骤震动", "操作阶段变化、保存成功等程序状态可使用震动。"),
+            ("数据震动", "真实公开输入或通知出现时可短震，受限频与系统设置影响。"),
+            ("按需关闭", "两种反馈可独立关闭，设置保留；媒体测试不额外播放提示音。"),
+        ], recovery: "震动、指示灯和软件自检不证明车辆发送了实体按键；以实际数据及记录为准。")
+        case .mac: return .init(title: "Mac 系统采集", symbol: "laptopcomputer", steps: [
+            ("选择方案", "蓝牙使用 Apple PacketLogger 等官方工具；网络使用 Apple 支持的连接设备诊断。"),
+            ("同步记录", "在停车状态完成同一轮操作并保留时间标记。"),
+            ("导入分析", "将取得的系统日志或网络原件保留在本机；可在「记录」中导入。"),
+        ], recovery: "工具可用性因系统及权限而异；按官方说明操作，NoRoot App 本身不能读取全机原始通信。")
+        }
+    }
+}
+struct TraceTaskHelp: View {
+    let task: TraceTaskGuide
+    @State private var expanded = false
+    var body: some View {
+        let content = task.content
+        DisclosureGroup(isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(Array(content.steps.enumerated()), id: \.offset) { index, step in
+                    HStack(alignment: .top, spacing: 10) {
+                        Text("\(index + 1)").font(.caption.bold())
+                            .frame(minWidth: 24, minHeight: 24)
+                            .foregroundStyle(TraceAppearance.accent)
+                            .background(TraceAppearance.accent.opacity(0.10), in: Circle())
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(step.0).font(.subheadline.weight(.semibold))
+                            Text(step.1).font(.subheadline).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }.accessibilityElement(children: .combine)
+                }
+                Divider()
+                Label("遇到问题", systemImage: "questionmark.circle").font(.subheadline.weight(.semibold))
+                Text(content.recovery).font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }.padding(.top, 10)
+        } label: {
+            Label("如何使用 · " + content.title, systemImage: content.symbol)
+                .font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+                .frame(minHeight: 44, alignment: .leading)
+        }.accessibilityIdentifier("guide." + task.rawValue)
+    }
+}
+
 private struct TraceFeatureRow: View {
     let title: String
     let subtitle: String
@@ -105,23 +349,65 @@ struct TraceHome: View {
     }
 }
 
+struct TraceProjectAboutView: View {
+    private let identity = TraceProjectIdentity.current
+    var body: some View {
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    Image(systemName: "waveform.path.ecg").font(.system(size: 34, weight: .semibold)).foregroundStyle(TraceAppearance.accent)
+                    Text(identity.project).font(.largeTitle.bold())
+                    Text(identity.displayVersion + " · NoRoot").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    Text("原项目 · " + identity.maintainer).font(.headline)
+                    Text("独立研究工具，非九号官方 App。来源声明不代表本版本经过设备厂商认证。")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }.padding(.vertical, 12)
+            }
+            Section("项目来源") {
+                if let url = URL(string: identity.repository) {
+                    Link(destination: url) { Label("GitHub 原项目", systemImage: "arrow.up.right.square").frame(minHeight: 44) }
+                }
+                Button { UIPasteboard.general.string = identity.citation; TraceUXFeedback.step() } label: {
+                    Label("复制完整引用", systemImage: "doc.on.doc").frame(minHeight: 44)
+                }
+                Text(identity.repository).font(.caption).textSelection(.enabled)
+            }
+            Section("引用与授权") {
+                Text("请保留原项目、维护者及版本，注明改动。引用不等于获得再分发许可；第三方素材和代码遵循原授权。")
+                Text("证据包保留生成工具声明和原始文件哈希；这些不是数字签名，也不证明数据来自官方版本。")
+            }.font(.subheadline)
+        }.navigationTitle("关于与来源").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 // Specialist pages are intentionally not collection shortcuts. Keep legacy
 // stores reachable without listing their overlapping workflows on this screen.
 struct UnifiedAdvancedTools: View {
     @AppStorage("trace.stepFeedback") private var stepFeedback = true
     @AppStorage("trace.dataFeedback") private var dataFeedback = true
     @Environment(\.dismiss) private var dismiss
+    @State private var rootVisible = true
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    Text("先选要查的问题。普通车把测试从首页开始；其他工具按需使用。")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    NavigationLink { StudioGuideView() } label: {
+                        Label("各功能操作指南", systemImage: "questionmark.circle").frame(minHeight: 44)
+                    }.accessibilityIdentifier("guide.directory")
+                }
                 Section("补充采集") {
-                    ForEach([StudioRoute.fullCapture, .buttons, .bluetooth, .projection]) { route in
+                    ForEach([StudioRoute.fullCapture, .buttons, .returnLab, .bluetooth, .projection]) { route in
                         NavigationLink { route.destination } label: {
-                            TraceFeatureRow(title: route.title, subtitle: route == .fullCapture ? "连接、按键与投屏的完整对照" : route == .buttons ? "逐键与媒体回调" : route == .bluetooth ? "广播或只读通知" : "仪表出画与连接变化", icon: route.symbol)
+                            TraceFeatureRow(title: route.title, subtitle: route == .fullCapture ? "连接、按键与投屏的完整对照" : route == .buttons ? "逐键与媒体回调" : route == .returnLab ? "确认键与返回键对照" : route == .bluetooth ? "广播或只读通知" : "仪表出画与连接变化", icon: route.symbol)
                         }.accessibilityIdentifier("studio." + route.rawValue)
                     }
                 }
                 Section("离线分析") {
+                    NavigationLink { StudioRoute.logs.destination } label: {
+                        TraceFeatureRow(title: "系统日志导入", subtitle: "取得并保留同轮系统原件", icon: "folder.badge.plus")
+                    }.accessibilityIdentifier("studio.logs")
                     NavigationLink { PKLGQuickFilterView() } label: {
                         TraceFeatureRow(title: "检查蓝牙日志", subtitle: "选择 PKLG，查看 HID 与完整性", icon: "doc.text.magnifyingglass")
                     }.accessibilityIdentifier("home.pklgFilter")
@@ -134,6 +420,7 @@ struct UnifiedAdvancedTools: View {
                     Toggle("收到数据时震动", isOn: $dataFeedback)
                     Text("两种震动独立设置，跨采集保留。媒体测试不额外播放提示音。")
                         .font(.caption).foregroundStyle(.secondary)
+                    TraceTaskHelp(task: .feedback)
                 }
                 Section("记录管理") {
                     NavigationLink { ReturnKeyLabEntryView(historyOnly: true) } label: {
@@ -141,6 +428,10 @@ struct UnifiedAdvancedTools: View {
                     }.accessibilityIdentifier("home.returnHistory")
                 }
                 Section("其他") {
+                    NavigationLink { TraceProjectAboutView() } label: {
+                        TraceFeatureRow(title: "关于与来源", subtitle: TraceProjectIdentity.current.maintainer + " · " + TraceProjectIdentity.current.displayVersion, icon: "info.circle")
+                    }.accessibilityIdentifier("home.aboutSource")
+                    TraceTaskHelp(task: .mac)
                     Link(destination: URL(string: "https://developer.apple.com/videos/play/wwdc2019/901/")!) {
                         TraceFeatureRow(title: "Mac 实时蓝牙采集", subtitle: "PacketLogger 实时记录；与本机标记配合", icon: "laptopcomputer")
                     }
@@ -161,8 +452,10 @@ struct UnifiedAdvancedTools: View {
             .listStyle(.insetGrouped)
             .navigationTitle("高级工具")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() }.accessibilityIdentifier("advanced.close") } }
-        }.tint(TraceAppearance.accent)
+            .onAppear { rootVisible = true }
+            .onDisappear { rootVisible = false }
+            .toolbar { if rootVisible { ToolbarItem(placement: .confirmationAction) { Button("关闭") { if rootVisible { dismiss() } }.accessibilityIdentifier("advanced.close") } } }
+        }.interactiveDismissDisabled(true).tint(TraceAppearance.accent)
     }
 }
 
@@ -196,19 +489,39 @@ private struct TraceLegacyTools: View {
 
 struct DiagnosticPage:View {
     @StateObject private var trace:TraceController
+    @ObservedObject private var gatt = GATTObservationController.shared
     @Environment(\.scenePhase) private var phase
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmLeaveUnsaved = false
     let guided:Bool
     init(purpose:TracePurpose,method:Source,guided:Bool=false) {
         self.guided=guided;_trace=StateObject(wrappedValue:TraceController(purpose:purpose,method:method))
     }
     var body:some View {
         Group { if guided { GuidedTrace(trace:trace) } else { TraceView(trace:trace) } }
-            .navigationBarBackButtonHidden(trace.busy)
+            .navigationBarBackButtonHidden(trace.busy || trace.saveFailed)
+            .interactiveDismissDisabled(trace.busy || trace.saveFailed)
+            .toolbar {
+                if trace.saveFailed && !trace.importing {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("暂时返回") { confirmLeaveUnsaved = true }
+                            .accessibilityIdentifier("trace.leaveUnsaved")
+                    }
+                }
+            }
+            .alert("当前变化尚未保存", isPresented: $confirmLeaveUnsaved) {
+                Button("重试保存") { trace.retrySave() }
+                Button("留在本页", role: .cancel) { }
+                Button("保留已有文件并返回", role: .destructive) { dismiss() }
+            } message: {
+                Text("已经写入的报告会保留；未成功写入的变化可能丢失。可以先检查空间或解锁手机后重试。")
+            }
             .onChange(of:phase) { _,new in
                 if new == .background { trace.background() }
                 else if new == .active { trace.foreground() }
             }.onReceive(NotificationCenter.default.publisher(for:UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in trace.protectedDataAvailable() }
-            .onAppear {trace.foreground()}
+            .onAppear {trace.foreground(); trace.gattOwnershipChanged()}
+            .onChange(of: gatt.phase) { _, _ in trace.gattOwnershipChanged() }
             .onDisappear { trace.leave() }
     }
 }
@@ -261,6 +574,7 @@ struct GuidedTrace:View {
                 TraceUXGuide(title: trace.saveFailed ? "需要保存" : trace.systemReferenceOpen ? "跟随当前测试" : trace.report == nil ? "准备并开始" : "补充日志并导出",
                              detail: trace.systemReferenceOpen ? "仅记录操作时间，实际协议由系统日志核对。" : trace.report == nil ? "确认停车和日志准备状态。" : "可从记录或分享入口保留本轮文件。")
                 Text(trace.status).font(.footnote).foregroundStyle(.secondary)
+                if !trace.systemReferenceOpen { TraceTaskHelp(task: projection ? .legacyProjection : .legacyKeys) }
                 if trace.saveFailed {
                     Text("报告还没保存好，请先重新保存。").foregroundStyle(.orange)
                     Button(trace.report==nil ? "重新读取":"重新保存"){trace.retrySave()}.buttonStyle(.borderedProminent)
@@ -282,6 +596,8 @@ struct GuidedTrace:View {
             if case .success(let url)=result {
                 didUpload=false
                 trace.loadPacketLogger(url,includeCandidateSummaries:ownOnly)
+            } else if case .failure(let error)=result {
+                trace.reportPickerFailure(error)
             }
         }
         .sheet(isPresented:$upload) {
@@ -515,6 +831,7 @@ struct TraceView:View {
                              detail: legacy ? "查阅或分享已有记录，不会自动开始。" : "按下方提示操作；已有数据可在结束后保存。")
                 Text(trace.method.title).font(.headline)
                 Text(trace.status).font(.callout)
+                if legacy { TraceTaskHelp(task: .history) }
                 if trace.saveFailed {Button("重新保存"){trace.retrySave()}.buttonStyle(.borderedProminent)}
                 if !legacy {
                     Toggle("我已停车，只测试显示与媒体",isOn:$parked).disabled(trace.recording || trace.systemReferenceOpen)
@@ -539,6 +856,7 @@ struct TraceView:View {
         .navigationTitle(trace.purpose.title).navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented:$importer,allowedContentTypes:[.data]) { result in
             if case .success(let url)=result { trace.loadPacketLogger(url) }
+            else if case .failure(let error)=result { trace.reportPickerFailure(error) }
         }
         .confirmationDialog("开始新诊断？只会替换此入口中上一份本机报告；其他诊断不受影响。建议先导出旧报告。",isPresented:$beginConfirm,titleVisibility:.visible) {
             Button("确认开始"){begin()}
@@ -725,6 +1043,8 @@ struct UploadView:View {
         NavigationStack {
             Form {
                 Section("唯一上传目标") {
+                    TraceUXGuide(title: "先检查报告，再确认发送", detail: "上传可选；不影响本机采集和文件导出。")
+                    TraceTaskHelp(task: .upload)
                     Text(UploadPolicy.repo)
                     Text(report.effectivePurpose.title+" · "+report.source.title).font(.subheadline)
                     Text("仅发送下方脱敏报告。上传前再次验证仓库ID及私有状态。不同诊断和修订采用独立路径，不覆盖之前报告。不会上传原始日志或设备名称。GitHub提交会保留历史。").font(.caption)
@@ -740,7 +1060,17 @@ struct UploadView:View {
                         let credential=token.trimmingCharacters(in:.whitespacesAndNewlines)
                         token=""; busy=true; agreed=false; message="正在连接 GitHub；报告已保存在手机。若网络不通，请稍后重试。"
                         Task {
-                            do { try await GitHubUploader.upload(report,token:credential); try PersonalUploadCredential.save(credential); message="已发送成功，可以关闭页面。";onSuccess() }
+                            var uploaded = false
+                            do {
+                                try await GitHubUploader.upload(report,token:credential)
+                                uploaded = true; onSuccess()
+                                do {
+                                    try PersonalUploadCredential.save(credential)
+                                    message="已发送成功，可以关闭页面。"
+                                } catch {
+                                    message="报告已发送成功；本机凭据未能保存，下次上传需要重新输入令牌。无需重复上传本报告。"
+                                }
+                            }
                             catch let GitHubUploader.Failure.status(code) {
                                 if code==401 || code==403 {message="GitHub令牌无效、过期或权限不足。请检查之前创建的令牌。"}
                                 else if code==404 {message="无法访问指定私有仓库，请检查令牌的仓库授权。"}
@@ -752,6 +1082,7 @@ struct UploadView:View {
                                 } else {message="网络发送未确认，报告仍保存在手机，可重新发送。"}
                             }
                             catch { message="上传未确认成功：仓库身份、令牌或响应异常；本机报告仍保留。" }
+                            if !uploaded { token=credential }
                             busy=false
                         }
                     }.disabled(!agreed || !UploadPolicy.validToken(token.trimmingCharacters(in:.whitespacesAndNewlines)) || busy).accessibilityIdentifier("upload.send")

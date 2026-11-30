@@ -85,7 +85,7 @@ final class GuidedFlowTests:XCTestCase {
         visible(select, in: app); enabled(select); select.tap()
         let export = app.buttons["studio.records.export"]
         visible(export, in: app); enabled(export); export.tap()
-        let ready = app.buttons["studio.records.saveToFiles"]
+        let ready = app.buttons["studio.records.primarySave"]
         XCTAssertTrue(ready.waitForExistence(timeout: 60), app.debugDescription)
         enabled(ready, timeout: 30)
         XCTAssertFalse(select.isEnabled, "A prepared package must not silently change with the selection")
@@ -227,6 +227,33 @@ final class GuidedFlowTests:XCTestCase {
         XCTAssertEqual(ready.value as? String,"confirmed",app.debugDescription)
         visible(start,in:app);enabled(start);start.tap()
         return app
+    }
+    func testR11HomeGuideIsOptionalAndDoesNotStartCapture() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--wizard-test-id=" + UUID().uuidString]; app.launch()
+        let start = app.buttons["returnLab.open"]; visible(start, in: app); enabled(start)
+        let help = app.buttons["studio.home.help"]; visible(help, in: app); help.tap()
+        XCTAssertTrue(app.navigationBars["操作指南"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["returnLab.status"].exists)
+        XCTAssertFalse(app.buttons["wizard.end"].exists)
+        let topic = app.descendants(matching: .any)["guide.handlebar"].firstMatch
+        visible(topic, in: app); topic.tap()
+        XCTAssertTrue(app.staticTexts["建立对照"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["returnLab.status"].exists)
+    }
+    func testR11RecordsExplainNextActionBeforeAnyEvidence() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--wizard-test-id=" + UUID().uuidString]; app.launch()
+        studioTab("studio.tab.records", label: "记录", in: app)
+        let empty = app.descendants(matching: .any)["studio.records.empty"].firstMatch
+        XCTAssertTrue(empty.waitForExistence(timeout: 10))
+        let next = app.staticTexts["guide.records.next"]
+        visible(next, in: app); XCTAssertTrue(next.label.contains("导入文件"))
+        XCTAssertFalse(app.buttons["studio.records.export"].isEnabled)
+        let logs = app.buttons["studio.records.logHelp"]; visible(logs, in: app); logs.tap()
+        XCTAssertTrue(app.navigationBars["系统日志"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["studio.logs.import"].exists)
+        XCTAssertFalse(app.staticTexts["returnLab.status"].exists)
     }
     func testB72HomeAndToolsStaySeparated() {
         let app=XCUIApplication();app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString];app.launch()

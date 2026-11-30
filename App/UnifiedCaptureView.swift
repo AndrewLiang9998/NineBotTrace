@@ -12,10 +12,17 @@ enum WizardLaunchMode { case full, buttons }
 struct OneButtonWizardView: View {
     var launchMode: WizardLaunchMode = .full
     var studioMode = false
+    var batchMode = false
     @StateObject private var engine = OneButtonWizardEngine()
     @ObservedObject private var gatt = GATTObservationController.shared
-    private var gattBusy: Bool { switch gatt.phase { case .idle, .disconnected: return false; default: return true } }
+    private var gattBusy: Bool { gatt.blocksOtherCapture }
     @Environment(\.scenePhase) private var phase
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmLeaveUnsaved = false
+    @State private var confirmPause = false
+    @State private var pauseRequested = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var wizardActive: Bool { engine.step != .readyBefore && engine.step != .done }
     @ScaledMetric(relativeTo: .body) private var returnButtonHeight: CGFloat = 54
     @State private var exportFeedback = ""
     @State private var advancedResult = false
@@ -55,9 +62,10 @@ struct OneButtonWizardView: View {
     @State private var storageInventory: WizardLocalFiles.Inventory?
     @State private var vehicleProfile = WizardVehicleProfile()
 
-    init(launchMode: WizardLaunchMode = .full, studioMode: Bool = false) {
+    init(launchMode: WizardLaunchMode = .full, studioMode: Bool = false, batchMode: Bool = false) {
         self.launchMode = launchMode
         self.studioMode = studioMode
+        self.batchMode = batchMode
     }
 
     private var primaryAction: WizardPrimaryAction {
@@ -91,10 +99,10 @@ struct OneButtonWizardView: View {
         if engine.importing || engine.preparingTransfer || engine.cancelling { return "请保持本页打开。" }
         if engine.saveError { return engine.recoveryNeedsChoice ? "点击圆圈选择恢复方式，旧记录及原件仍保留。" : "已有记录不会被主动删除，请重试。" }
         switch engine.step {
-        case .readyBefore: return mediaFocused ? "先记录初始状态，再跟随逐键三次提示操作。" : "先记录初始状态，再操作按键与投屏，最后整理保存。"
+        case .readyBefore: return mediaFocused ? "停车通电，正常连接车辆。点圆形按钮后按逐键提示操作。" : "停车通电，点圆形按钮记录初始状态，再测试按键和投屏。"
         case .scanningBefore, .scanningAfter: return "蓝牙就绪后观察约8秒，请保持本页打开。"
-        case .switchToNinebot: return "按当前提示操作。测试音仅作可选对照；完成后点结束。"
-        case .done: return "点击圆圈，选择本轮系统日志并统一导出。"
+        case .switchToNinebot: return "按下方当前提示操作；媒体测试可选。完成后点结束，缺失结果按实际情况记录。"
+        case .done: return batchMode ? "本机记录已保存。刚完成本项就返回任务清单；若这是上次结果，请先新建一轮。" : "本轮已保存。可以直接返回记录页统一导出，也可单独导出。"
         }
     }
     private func publicKeyElement(_ key: KeyEquivalent) -> String? {
@@ -120,6 +128,9 @@ struct OneButtonWizardView: View {
                             Text(statusTitle).font(.subheadline.weight(.medium))
                                 .accessibilityIdentifier("wizard.phaseStatus")
                         }.foregroundStyle(.secondary)
+                        StudioStepStrip(titles: ["初始对照", "操作采集", "结束保存"],
+                            current: engine.step == .done || engine.step == .scanningAfter ? 2 : engine.step == .switchToNinebot ? 1 : 0,
+                            completed: engine.saveError ? [] : engine.step == .done ? [0, 1, 2] : engine.step == .scanningAfter ? [0, 1] : engine.step == .switchToNinebot ? [0] : [])
                     }
                     // Completed capture keeps its export action ahead of this card.
                     if engine.step == .readyBefore {
@@ -149,6 +160,14 @@ struct OneButtonWizardView: View {
                         if engine.step == .switchToNinebot { operationPanel }
                         else if engine.step == .done { resultPanel }
                         if !engine.liveStatus.isEmpty { Text(engine.liveStatus).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+                        if engine.step == .switchToNinebot {
+                            if let signal = engine.lastLiveSignal {
+                                TraceUXGuide(title: "最近收到 · " + signal.channel, detail: signal.detail + " · 回调不等于实体键确认", symbol: "waveform", tint: TraceAppearance.accent)
+                                    .id(signal.id).transition(reduceMotion ? .identity : .opacity)
+                            } else {
+                                TraceUXGuide(title: "等待输入回调", detail: "按下方提示操作车把。没有回调也可以保留对照记录。", symbol: "waveform", tint: .secondary)
+                            }
+                        }
                         if !exportFeedback.isEmpty { Text(exportFeedback).font(.subheadline).multilineTextAlignment(.center).accessibilityIdentifier("wizard.exportStatus") }
                     }
                     .frame(maxWidth: .infinity)
@@ -180,6 +199,7 @@ struct OneButtonWizardView: View {
                         .accessibilityIdentifier("home.historyDirect")
                     }
                     if engine.step == .readyBefore {
+                        TraceTaskHelp(task: mediaFocused ? .buttons : .full).studioCard()
                         DisclosureGroup("其他设置（可选）") {
                             VStack(alignment: .leading, spacing: 14) {
                                 Toggle("只测车把，不测投屏",isOn:$mediaFocused)
@@ -222,6 +242,17 @@ struct OneButtonWizardView: View {
         }
         .disabled(engine.preparingTransfer)
         .toolbar {
+            if wizardActive && !engine.saveError && !presentingOrTransitioning && !engine.cancelling {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("暂停返回") { confirmPause = true }.accessibilityIdentifier("wizard.pauseReturn")
+                }
+            }
+            if engine.saveError && !engine.importing && !engine.preparingTransfer && !engine.cancelling {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("暂时返回") { confirmLeaveUnsaved = true }
+                        .accessibilityIdentifier("wizard.leaveUnsaved")
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button { openSheet(.tools) } label: { Image(systemName: "slider.horizontal.3") }
                     .accessibilityLabel("高级工具").accessibilityIdentifier("home.tools")
@@ -233,7 +264,23 @@ struct OneButtonWizardView: View {
         }
         .navigationTitle("NineBotTrace")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(engine.importing)
+        .navigationBarBackButtonHidden(wizardActive || engine.importing || engine.preparingTransfer || engine.cancelling || engine.saveError || presentingOrTransitioning)
+        .confirmationDialog("暂停本轮并返回？", isPresented: $confirmPause, titleVisibility: .visible) {
+            Button("保存草稿并返回") {
+                pauseRequested = true
+                if engine.pauseForReturn() { pauseRequested = false; dismiss() }
+                else if !engine.cancelling { pauseRequested = false }
+            }
+            Button("继续采集", role: .cancel) { }
+        } message: { Text("会停止本 App 的观察、释放输入和蓝牙扫描，保留草稿。下次进入可继续；这不算完成采集。") }
+        .interactiveDismissDisabled(engine.importing || engine.preparingTransfer || engine.cancelling || engine.saveError || presentingOrTransitioning || (engine.step != .readyBefore && engine.step != .done))
+        .alert("尚有内容未保存", isPresented: $confirmLeaveUnsaved) {
+            Button("重试保存") { engine.retrySave() }
+            Button("留在本页", role: .cancel) { }
+            Button("保留已有文件并返回", role: .destructive) { dismiss() }
+        } message: {
+            Text("已经写入的记录与原件会保留；本次未能写入的变化可能丢失。可以留在本页检查空间后重试。")
+        }
         .onAppear {
             isViewVisible = true; engine.appear()
             if let saved = engine.draft.vehicleProfile { vehicleProfile = saved }
@@ -259,6 +306,9 @@ struct OneButtonWizardView: View {
                 if engine.draft.buttonOnly == true { mediaExpanded = false; marksExpanded = true }
                 inputFocus = true
             }
+        }
+        .onChange(of: engine.cancelling) { _, cancelling in
+            if pauseRequested && !cancelling { pauseRequested = false; if !engine.saveError && engine.pauseForReturn() { dismiss() } }
         }
         .onChange(of: engine.saveError) { _, failed in if failed { TraceUXFeedback.issue() } }
         .onDisappear { leaveView() }
@@ -306,7 +356,7 @@ struct OneButtonWizardView: View {
             case .start: guard !gattBusy else { return }; exportFeedback = ""; engine.updateVehicleProfile(vehicleProfile); engine.startStep1(buttonOnly:mediaFocused)
             case .pause: engine.cancelActive()
             case .finish: if engine.guideActive { engine.finishGuided(confirmed:false) }; openSheet(.choice(.finish))
-            case .export: openSheet(.choice(.export))
+            case .export: if batchMode { dismiss() } else { openSheet(.choice(.export)) }
             case .retry: if engine.recoveryNeedsChoice { openSheet(.choice(.recovery)) } else { engine.retrySave() }
             case .waiting: break
             }
@@ -318,10 +368,10 @@ struct OneButtonWizardView: View {
                     if action == .waiting || action == .pause {
                         ProgressView().tint(.white)
                     } else {
-                        Image(systemName: action == .start ? "waveform" : action == .finish ? "stop.fill" : action == .export ? "square.and.arrow.up" : "arrow.clockwise")
+                        Image(systemName: action == .start ? "waveform" : action == .finish ? "stop.fill" : action == .export ? (batchMode ? "arrow.left" : "square.and.arrow.up") : "arrow.clockwise")
                             .font(.title2.weight(.semibold)).accessibilityHidden(true)
                     }
-                    Text(action == .retry && engine.recoveryNeedsChoice ? "恢复记录" : action.title)
+                    Text(action == .retry && engine.recoveryNeedsChoice ? "恢复记录" : batchMode && action == .export ? "返回任务清单" : action.title)
                         .font(.headline.weight(.semibold))
                         .lineLimit(2)
                         .minimumScaleFactor(0.65)
@@ -337,7 +387,7 @@ struct OneButtonWizardView: View {
         .disabled(!action.enabled || presentingOrTransitioning)
         .disabled(gattBusy && action == .start)
         .opacity(action.enabled ? 1 : 0.76)
-        .accessibilityLabel(action == .retry && engine.recoveryNeedsChoice ? "恢复记录" : action.accessibilityTitle)
+        .accessibilityLabel(action == .retry && engine.recoveryNeedsChoice ? "恢复记录" : batchMode && action == .export ? "返回任务清单" : action.accessibilityTitle)
         .accessibilityIdentifier(action.identifier)
     }
     /// App 内实时状态与计时条：替代灵动岛扩展，不占额外侧载名额，且可实时查看经过时间、当前阶段与已记录操作数。
@@ -748,12 +798,16 @@ struct OneButtonWizardView: View {
                     }
                 }
             }
-            if engine.draft.captureBuild != "0.9.44-B72" { Text("历史采集版本不能用于 B72 验收，请结束并新建一轮。 ").font(.caption2).foregroundStyle(.orange) }
+            if engine.draft.captureBuild != "0.9.49-B77" { Text("历史采集版本不能用于本版本验收，请结束并新建一轮。 ").font(.caption2).foregroundStyle(.orange) }
             Text("已记录 \(guide?.groups.filter { $0.phase == .confirmed }.count ?? 0) 组。人工确认不等于抓到信号。").font(.caption2).foregroundStyle(.secondary)
         }
     }
     private var resultPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if batchMode {
+                Button("新建一轮（保留已保存记录）") { engine.reset(); synchronizeSessionMode() }.disabled(engine.saveError || presentingOrTransitioning || gattBusy).frame(minHeight: 44)
+                Button("单独导出或补充日志（可选）") { openSheet(.choice(.export)) }.disabled(engine.saveError || presentingOrTransitioning).frame(minHeight: 44)
+            }
             if let text = engine.reportJSON() {
                 HStack(spacing: 10) {
                     Button {

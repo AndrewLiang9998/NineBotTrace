@@ -1,83 +1,65 @@
-<div align="center">
-<img src="Documentation/images/00-cover.jpg" width="100%" alt="NineBotTrace 概念封面，非真机截图">
+# NineBotTrace · 九号车辆诊断与证据采集
 
-# NineBotTrace · MultiEndpoint R9
+[English](README.en.md) · [功能介绍](Documentation/功能全览.md) · [图文使用指南](Documentation/图文使用指南.md) · [引用与署名](ATTRIBUTION.md)
 
-**让复杂的车辆诊断，变成简单、可核验的数据采集。**
+**NoRoot R14 · v0.9.49 / Build 77 · iPhone · iOS 17+**
 
-iOS NoRoot · SwiftUI / UIKit · Mac 联合分析 · R9 Stability
+NineBotTrace 是独立的九号车辆观察和诊断工具。它把车把输入、蓝牙广播、只读 GATT 通知、投屏上下文、系统日志和离线分析集中到可复核的本机证据流程中。普通用户只需跟随引导操作车辆；无需越狱，不要求逐项导出，也不自动上传原始通信记录。
 
-[English](README.en.md) · [功能介绍](Documentation/功能全览.md) · [使用指南](Documentation/图文使用指南.md) · [引用与署名](ATTRIBUTION.md)
-</div>
+> 当前为源码候选版。本次 main 更新仅作静态预检、文档和原型验证，不运行 Xcode 编译、不生成 IPA。原生体验和实车兼容性尚需验证。
 
-## 项目介绍
+## 界面预览
 
-NineBotTrace 是面向九号电动车车主、开发者及协议研究人员的非越狱 iPhone 诊断工具。它观察 iOS 公开接口交付的输入、媒体事件、蓝牙广播、GATT 通知和投屏上下文，将独立记录与用户提供的系统日志整合为可核验的证据包，供电脑进一步分析。
+![R14 首页、任务目标、实时观察](Documentation/images/r14/01-capture.jpg)
 
-当前主分支整合 **v0.9.44 / Build 72 + MultiEndpoint-r9-stability** 的完整源码。无需重复应用旧版补丁。R9 为源码候选版，并非已签名、完成实车验证的 IPA。
+![R14 蓝牙、投屏和日志工具](Documentation/images/r14/02-tools.jpg)
 
-## 核心功能
+![R14 本轮记录与分阶段 ZIP 导出](Documentation/images/r14/03-export.jpg)
 
-| 板块 | 用途 |
-|---|---|
-| 一键车把采集 | 公开输入及媒体回调，实时计数、前台覆盖、震动反馈 |
-| 返回键及仪表模式对照 | 已知键、返回键、静置与人工仪表反应独立记录 |
-| GATT | 服务、特征发现、用户确认通知订阅、原始通知与会话边界 |
-| 蓝牙广播 | 所选设备的公开广播字段及时间记录 |
-| 综合采集 / 按键与媒体 | 分阶段观察连接、输入、媒体及投屏 |
-| 投屏与网络 | 手机可见的状态、人工出画结果、授权单端点连通性对照 |
-| 数据中心 | 搜索、筛选、导入、持久 ZIP、SHA-256 校验及重复分享 |
-| Mac / Vehicle 离线分析 | PKLG、PCAP、PCAPNG、应用日志和授权外部记录 |
+以上是随本版交付的实际 HTML 交互原型渲染（演示数据），不是 iPhone 原生截图。[下载后用浏览器打开交互原型](Documentation/preview/index.html)。App 真实震动与动画需在 iPhone 验收。
 
-[查看详细功能](Documentation/功能全览.md)
+## 主要功能
 
-## 快速开始
+| 功能 | 说明 |
+| --- | --- |
+| 车把与返回键 | 公开键盘、手柄、鼠标和媒体事件；按键对照与人工仪表反应分开保存 |
+| 本轮采集 | 车把按键、投屏与连接、完整采集三类任务；支持暂停、继续、跳过和重测 |
+| 蓝牙广播 | 仅记录用户选择的目标广播字段、RSSI、时间和原始字节 |
+| GATT | 用户选择可访问设备与通知特征；静置对照、通知留存、结束校验 |
+| 投屏与网络 | 手机侧连接环境、公开状态、人工出画标记；单一授权端点对照 |
+| 系统日志 | 导入自有 PKLG、sysdiagnose、PCAP/PCAPNG 或 JSON 原件；离线分析 |
+| 数据中心 | 统一记录选择、原件校验、ZIP 分阶段进度、文件分享、失败恢复 |
+| UI 与反馈 | 19 项就地指南，步骤进度、实际数据计数、限频震动、动态勾选、减少动态效果支持 |
 
-1. 停车通电、保持本人车辆正常连接，点击蓝色「开始采集」。
-2. 先测试确认键或方向键，再测试返回键，观察实际回调、颜色与短震；需要时标记仪表模式及反应。
-3. 点击「停止并保存」，进入「记录」，按需导入同轮系统日志。
-4. 勾选文件，生成 ZIP 证据包，校验后「存储到文件」或「分享证据包」。
+## 三步使用
 
-[完整使用及故障处理指南](Documentation/图文使用指南.md)
+1. 停车通电，保持正常车辆连接。首页选择「按步骤完成一轮」，或点蓝色按钮单独测试。
+2. 按当前页面指引操作。结束后先本机保存，再返回任务清单，核对文件后确认、记录无结果或跳过。切换功能前等蓝牙及写入结束。
+3. 进入「记录」，一键选择本轮候选并核对，生成 ZIP，等待最终校验，存储到文件或分享。无需逐项导出。超出容量限制时分批。
 
-## 安装
+[详细图文步骤与异常处理](Documentation/图文使用指南.md) · [实车操作卡](本轮实车操作卡.md) · [MMAX2 与 Mac 分析](MMAX2_手机采集与Mac分析.md)
 
-需要 Mac、完整 Xcode、iOS 17+ 设备及自己的有效签名身份。下载 main 源码，打开 NineBotTrace.xcodeproj，选择 NineBotTrace scheme 并配置签名。升级前先备份原始记录，不要直接卸载旧版。
+## 构建与验证
 
-用户自行选择本地构建时可执行：
+打开 `NineBotTrace.xcodeproj`，选择 NineBotTrace scheme，配置自己的 Apple 开发签名再安装到设备。需要 macOS 完整 Xcode 和 iOS 17 或更高 SDK。只在需要时运行：
 
 ```bash
-bash Tools/build_iphoneos.sh
-bash Tools/verify_macos_release.sh
+python3 Tools/verify_xcode_project.py
+python3 Tools/verify_scope.py
+bash Tools/build_iphoneos.sh     # 仅在 Mac 上生成未签名 IPA
+bash Tools/verify_macos_release.sh build/apple-verification  # Apple 完整验证
 ```
 
-本次源码提交不执行编译，不生成 IPA。
+未签名 IPA 不可直接作为已签名安装包使用。离线工具在 `Tools/` 与 `MultiEndpoint/`；历史版本证据仅供追溯。当前审核范围见 [R14 发布预检](Verification/R14-publication.md)。
 
-## Mac 证据分析
+## 数据与能力边界
 
-从仓库根目录运行（输出目录须为新目录）：
+NoRoot 仅能读取 iOS 交付给本 App 的公开事件和用户提供的日志。真实数据计数、人工标记、候选协议及物理按键确认不能混为一谈。历史 B65 五键观察不代表本版所有车型已验证；`0x80` 返回键仍为候选。没有全机实时 HCI 抓包、跨 App 任意通信监听或独立唤醒九号仪表的承诺。本项目与 NineBotPlay 职责不同。
 
-```bash
-python3 MultiEndpoint/tools/audit_bundle.py "/path/to/evidence.zip" --out "/path/to/audit"
-python3 MultiEndpoint/tools/audit_bundle.py "/path/to/evidence.zip" --out "/path/to/verify" --verify-only
-```
+仅在本人或授权车辆上停车测试；原始日志可能含敏感信息，只交给授权接收方。正常采集及导出在本机完成，旧版可选摘要上传需明确确认。
 
-[MultiEndpoint](MultiEndpoint/) 包含离线工具、测试、合成示例及原 R9 补丁包参考。其旧补丁安装说明不适用于已整合的 main 工程。
+## 原创来源与授权
 
-## 研究证据与安全边界
+**AndrewLiang9998 / NineBotTrace** · https://github.com/AndrewLiang9998/NineBotTrace
 
-历史实车日志观察到五类经典 HID 按键报告。A1 01 80 是根据描述符推导的 AC Back 候选，实体返回键尚未确认。哈希一致、GATT 订阅、软件自检或人工标记都不能独立证明物理按键。普通 iOS App 也不等于系统全量抓包器，可使用 [Apple Bluetooth 诊断工具](https://developer.apple.com/bluetooth/) 和 [RVI 网络诊断](https://developer.apple.com/documentation/network/recording-a-packet-trace) 补充。
-
-Root 后台服务、厂商 SDK 和 Vehicle 实时硬件采集尚未接入；本项目不是 CarPlay 接收器，不发送车辆控制指令，不绕过认证。仅在本人拥有或获授权的车辆上停车测试。默认本地保存，由用户主动选择分享；原始日志可能含敏感信息。
-
-原 R9 记录的本地及历史回归为 150/150，原型复跑 108/110（两条超时）。这不是本次提交重新执行的编译或真机验收。[发布状态](Verification/R9-source-publication.md)
-
-## 必须引用与署名
-
-**任何经授权使用本项目的人员必须保留项目名称、维护者、使用版本及源仓库链接；在二次开发、授权再分发、文章、论文、教程、视频及公开研究成果中须明确引用：**
-
-> AndrewLiang9998. *NineBotTrace · MultiEndpoint R9*, v0.9.44 (B72), R9 Stability. https://github.com/AndrewLiang9998/NineBotTrace
-
-修改版须注明来源和修改内容，不得冒充原项目。详见 [ATTRIBUTION.md](ATTRIBUTION.md) 与 [CITATION.cff](CITATION.cff)。引用不等于授权；仓库未另行授予通用开源许可证。
-
-本项目为独立研究工具，与 Apple、Segway-Ninebot 无官方隶属关系。封面为概念插画；旧 B72 图文及报告仅属历史记录。
+经授权的二次开发、转载、技术介绍或再分发，请保留原项目及版本并标明修改。App 内置来源、导出生成者声明和构建校验；不构成不可删除水印或数字签名。`CITATION.cff` 提供标准引用，不等同于软件许可证。仓库现有版权与授权方式不变。详见 [ATTRIBUTION.md](ATTRIBUTION.md)。非九号官方产品。

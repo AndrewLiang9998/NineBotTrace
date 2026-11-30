@@ -4,7 +4,7 @@ No capture device is opened. No commands are sent to vehicles or remote apps.
 Epoch conversion is explicit per source; a source's file extent is not link coverage.
 """
 from __future__ import annotations
-import argparse, collections, csv, hashlib, html, json, math, os, pathlib, re, stat, struct, sys
+import argparse, collections, csv, hashlib, html, json, math, os, pathlib, re, shutil, stat, struct, sys, tempfile
 from bisect import bisect_left
 from decimal import Decimal, InvalidOperation
 from dataclasses import dataclass, field
@@ -40,9 +40,10 @@ def word(v, limit=120):
     return v
 def time_ns(v):
     if isinstance(v,bool) or not isinstance(v,(str,int,float,Decimal)): fail('invalid time')
+    if isinstance(v,str) and len(v)>128:fail('time text too long')
     try: d=Decimal(str(v))
     except InvalidOperation: fail('invalid time')
-    if not d.is_finite() or abs(d)>Decimal('1e11'): fail('time outside supported range')
+    if not d.is_finite() or d.copy_abs()>Decimal('1e11'): fail('time outside supported range')
     return int((d*NS).to_integral_value())
 def number(v):
     if type(v) is not int or v<0: fail('invalid nonnegative count')
@@ -53,7 +54,16 @@ def pairs(p):
         if k in d: fail('duplicate JSON key')
         d[k]=v
     return d
-def jload(s): return json.loads(s,object_pairs_hook=pairs,parse_constant=lambda x:fail('nonfinite JSON'))
+def jload(s):
+    try:return json.loads(s,object_pairs_hook=pairs,parse_constant=lambda x:fail('nonfinite JSON'))
+    except RecursionError:fail('JSON nesting exceeds parser limit')
+
+def json_document(path,limit=16*1024**2):
+    with path.open('rb') as f:data=f.read(limit+1)
+    if len(data)>limit:fail('JSON document size limit')
+    return obj(jload(data.decode('utf-8-sig')))
+
+def file_signature(st):return st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns
 def check_file(p):
     p=pathlib.Path(p)
     st=p.lstat()
@@ -63,9 +73,11 @@ def check_file(p):
 def stable_hash(p,st):
     h=hashlib.sha256()
     with p.open('rb') as f:
+        if file_signature(os.fstat(f.fileno()))!=file_signature(st):fail('input replaced during analysis')
         for b in iter(lambda:f.read(1024**2),b''): h.update(b)
-    s=p.stat()
-    if (s.st_ino,s.st_size,s.st_mtime_ns,s.st_dev)!=(st.st_ino,st.st_size,st.st_mtime_ns,st.st_dev): fail('input changed during analysis')
+        if file_signature(os.fstat(f.fileno()))!=file_signature(st):fail('input changed during analysis')
+    s=p.lstat()
+    if file_signature(s)!=file_signature(st) or not stat.S_ISREG(s.st_mode): fail('input changed during analysis')
     return h.hexdigest()
 
 def payload_digest(v):
@@ -104,12 +116,13 @@ class Source:
     def add_window(self,a,b,action,mode='unknown',basis='manual',**extra):
         lo,hi=time_ns(a)+self.offset,time_ns(b)+self.offset
         if hi<=lo or len(self.windows)>=MAX_WINDOWS: fail('invalid/excessive test range')
+        if action not in ACTIONS or mode not in MODES:fail('unknown test action/mode')
         self.windows.append(dict(start_ns=lo,end_ns=hi,action=word(action),mode=word(mode),basis=basis,source=self.sid,**extra))
 
 def lab_kind(e):
     src=e.get('source'); c=e.get('channel'); ph=e.get('phase'); code=e.get('code'); d=obj(e.get('details',{}))
     if src=='observedInput':
-        if d.get('isTrusted')=='false': return 'synthetic'
+        if d.get('isTrusted') is False or d.get('isTrusted')=='false': return 'synthetic'
         if d.get('timeBasis')=='callbackArrival': return 'context'
         if (c=='media' and code=='volume') or ph in {'move','scroll','stationary','changed','cancelled','pointermove','pointercancel'}: return 'indirect'
         return 'input'
@@ -122,7 +135,7 @@ def lab_kind(e):
     return 'context'
 
 def parse_lab(s):
-    d=obj(jload(s.path.read_text(encoding='utf-8-sig')))
+    d=json_document(s.path)
     if d.get('schema')!='ReturnKeyLab-v2': fail('unsupported lab schema')
     anchor=obj(d['clockAnchor']); ae,au=time_ns(anchor['epochSeconds']),time_ns(anchor['uptime'])
     def anchored(e,ek='epochSeconds',uk='uptime'):
@@ -145,6 +158,7 @@ def parse_lab(s):
         if k=='manual' and e.get('phase')=='marker' and dt.get('scope')=='freeCapture': marks.append((t,i,e))
         if k=='manual' and e.get('phase')=='dashboardReaction' and dt.get('meaning')=='operatorReportedDashboardState': reactions[str(dt.get('markerID'))].append((t,dt.get('dashboardMode'),e['code']))
     for c in arr(d['coverage']):
+        c=obj(c)
         a=anchored(c,'startEpoch','startUptime'); b=anchored(c,'endEpoch','endUptime')
         if b<a or type(c['active']) is not bool: fail('invalid lab coverage')
         s.coverage.append((a+s.offset,b+s.offset,c['active']))
@@ -153,9 +167,10 @@ def parse_lab(s):
     if s.loss['clockDiscontinuities']:
         s.warnings.append('clock discontinuity: no usable test ranges'); s.anchored=False; return
     for g in arr(d['groups']):
+        g=obj(g)
         if g.get('status')!='confirmed' or g.get('valid') is not True: continue
-        ws=arr(g['windows'])
-        if len(ws)!=3 or sorted(w['attempt'] for w in ws)!=[1,2,3]: fail('invalid confirmed test group')
+        ws=[obj(w) for w in arr(g['windows'])]
+        if len(ws)!=3 or sorted(number(w['attempt']) for w in ws)!=[1,2,3]: fail('invalid confirmed test group')
         if g.get('scope') not in {'foregroundWindow','externalTimeline'}: fail('invalid lab group scope')
         ordered=sorted(ws,key=lambda w:w['attempt'])
         if any(time_ns(x['endEpoch'])>time_ns(y['startEpoch']) for x,y in zip(ordered,ordered[1:])): fail('overlapping/reversed attempts')
@@ -182,19 +197,23 @@ def parse_lab(s):
     if d['status']!='closed': s.warnings.append('session not closed')
 
 def parse_gatt(s):
-    start=None; end=None; count=0; lastseq=0; marks=[]; closed=False; active=set(); loss=0; last_t=None; inventory_rows=[]; service_rows=[]
+    start=None; end=None; count=0; lastseq=0; marks=[]; closed=False; active=set(); loss=0; last_t=None; previous_elapsed=None;inventory_rows=[]; service_rows=[]
     for i,e in read_jsonl(s.path):
         k=e.get('type')
         if closed: fail('data after session_end')
         if k=='session_start':
             if start is not None or i!=1: fail('duplicate/misplaced GATT session')
             start=time_ns(e['epochSeconds']); s.meta['build']=word(e.get('candidateRevision',e.get('tool','unknown')))
+        if k=='session_resume':fail('resumed GATT segment requires its original session_start and clock anchor')
         if start is None: fail('missing GATT session header')
         if 'elapsedSeconds' not in e:
             if k in {'notification','operator_marker','subscription','session_end','restoration_gap','baseline_start','group_start','gatt_service_inventory','gatt_characteristic_inventory','subscription_coverage_lost','gatt_services_invalidated'}: fail('missing GATT record time')
             continue
         elapsed=time_ns(e['elapsedSeconds']); t=Decimal(start+elapsed)/NS
         if elapsed<0: fail('negative elapsed')
+        if previous_elapsed is not None and elapsed<previous_elapsed:
+            s.loss['recordTimeReversals']=s.loss.get('recordTimeReversals',0)+1
+        previous_elapsed=elapsed
         last_t=t if last_t is None else max(last_t,t)
         if 'epochSeconds' in e and abs(time_ns(e['epochSeconds'])-(start+elapsed))>2*NS:
             s.anchored=False
@@ -226,7 +245,9 @@ def parse_gatt(s):
             count+=1; seq=number(e['sequence']);
             if seq<=lastseq: fail('GATT sequence reversal')
             loss+=seq-lastseq-1;lastseq=seq
-            dg=payload_digest(e.get('hex')); size=number(e.get('byteCount',0)); raw=e.get('hex','').replace(' ','')
+            raw=e.get('hex','')
+            if not isinstance(raw,str):fail('GATT hex must be a string')
+            dg=payload_digest(raw); size=number(e.get('byteCount',0)); raw=raw.replace(' ','')
             if len(raw)//2!=size: fail('GATT payload length mismatch')
             import base64
             try: decoded=base64.b64decode(e['base64'],validate=True)
@@ -248,7 +269,8 @@ def parse_gatt(s):
             marks.append((t,e['marker'],mode)); s.add(t,'manual',e['marker'],'gatt',i)
         elif k in {'baseline_start','group_start','restoration_gap','session_end','subscription_coverage_lost','gatt_services_invalidated'}:
             if marks and t<marks[-1][0]: fail('GATT boundary time reversal')
-            if k=='restoration_gap': s.loss['restorationGaps']=s.loss.get('restorationGaps',0)+1
+            if k=='restoration_gap':
+                active.clear();s.loss['restorationGaps']=s.loss.get('restorationGaps',0)+1
             if k=='subscription_coverage_lost':
                 active.clear(); s.loss['subscriptionCoverageLost']=s.loss.get('subscriptionCoverageLost',0)+1
             if k=='gatt_services_invalidated':
@@ -282,8 +304,9 @@ def parse_gatt(s):
     s.meta['declaredExpectedLines']=e.get('expectedLines') if closed else None
 
 def parse_play(s):
-    d=obj(jload(s.path.read_text(encoding='utf-8-sig'))); runs={}
+    d=json_document(s.path); runs={}
     for i,e in enumerate(arr(d['events']),1):
+        e=obj(e)
         k=word(e['kind']); run=word(e['run']); seq=number(e['sequence']); t=e['time']
         if run in runs and seq<=runs[run]: fail('Play run sequence reversal')
         runs[run]=seq
@@ -355,6 +378,8 @@ def parse_pcapng(s):
                 if total<28 or total>MAX_RECORD or total%4:fail('invalid section block')
                 tail=exact(f,total-12)
                 if struct.unpack(endian+'I',tail[-4:])[0]!=total:fail('PCAPNG length mismatch')
+                major,minor,section_length=struct.unpack_from(endian+'HHq',tail)
+                if (major,minor)!=(1,0) or section_length < -1:fail('unsupported PCAPNG section header')
                 interfaces=[]; sections+=1;continue
             if endian is None:fail('missing PCAPNG section')
             typ,total=struct.unpack(endian+'II',h)
@@ -364,20 +389,26 @@ def parse_pcapng(s):
             body=b[:-4]
             if typ==1:
                 if len(body)<8 or len(interfaces)>=64:fail('invalid interface block')
-                link,_,snap=struct.unpack_from(endian+'HHI',body);res=Decimal('0.000001');ofs=0;p=8
+                link,_,snap=struct.unpack_from(endian+'HHI',body);res=Decimal('0.000001');ofs=0;p=8;clock_options=set()
                 while p+4<=len(body):
                     opt,n=struct.unpack_from(endian+'HH',body,p);p+=4
                     if p+((n+3)//4)*4>len(body):fail('invalid PCAPNG option')
                     v=body[p:p+n];p+=((n+3)//4)*4
                     if opt==0:
                         if n:fail('bad end option')
+                        if any(body[p:]):fail('data after PCAPNG end option')
+                        p=len(body)
                         break
+                    if opt in (9,14):
+                        if opt in clock_options:fail('duplicate PCAPNG clock option')
+                        clock_options.add(opt)
                     if opt==9:
                         if n!=1:fail('invalid tsresol')
                         res=Decimal(2 if v[0]&128 else 10)**-(v[0]&127)
                     if opt==14:
                         if n!=8:fail('invalid tsoffset')
                         ofs=struct.unpack(endian+'q',v)[0]
+                if p!=len(body):fail('truncated PCAPNG interface option')
                 interfaces.append((link,snap,res,ofs))
             elif typ==6:
                 if len(body)<20:fail('short enhanced packet block')
@@ -388,17 +419,22 @@ def parse_pcapng(s):
                 i+=1
                 if cap<wire:s.loss['truncatedPackets']=s.loss.get('truncatedPackets',0)+1
                 s.add(Decimal((hi<<32)|lo)*res+ofs,'raw_packet','packet','pcapng_link_'+str(link),i)
-            else: unknown+=1
+            else:
+                unknown+=1
+                if typ in (2,3):s.loss['unparsedPacketBlocks']=s.loss.get('unparsedPacketBlocks',0)+1
+    if not sections:fail('missing PCAPNG section')
     s.meta.update(sections=sections,unparsedBlocks=unknown,protocolDecode='metadata_only')
     if unknown:s.warnings.append('non-EPB blocks not interpreted, including possible untimed packets/statistics')
 
 def csv_rows(p,fields):
     csv.field_size_limit(65536)
     r=csv.DictReader(text_lines(p))
-    if not r.fieldnames or len(r.fieldnames)!=len(set(r.fieldnames)) or not fields.issubset(r.fieldnames):fail('CSV headers missing/duplicate')
-    for i,e in enumerate(r,2):
-        if None in e or any(v is None for v in e.values()):fail('invalid CSV row')
-        yield i,e
+    try:
+        if not r.fieldnames or len(r.fieldnames)!=len(set(r.fieldnames)) or not fields.issubset(r.fieldnames):fail('CSV headers missing/duplicate')
+        for i,e in enumerate(r,2):
+            if None in e or any(v is None for v in e.values()):fail('invalid CSV row')
+            yield i,e
+    except csv.Error as e:fail('invalid CSV record: '+str(e))
 
 def parse_vehicle(s):
     for i,e in csv_rows(s.path,{'epochSeconds','channel','kind','code','payloadHex'}):
@@ -437,7 +473,7 @@ def parse_authorized(s):
     s.warnings.append('provider provenance is declared by importer, not authenticated by this tool')
 
 def parse_root(s):
-    d=obj(jload(s.path.read_text(encoding='utf-8-sig')))
+    d=json_document(s.path,1024**2)
     if d.get('schema')!=1 or 'generatedAt' not in d:fail('unsupported root status schema')
     fields=('appBuild','expectedServiceBuild','installation','startupReadIssue','startupRecent','statusReadIssue','phoneAuthorization','vehicleAuthorization','targetConfigured','rawDataIncluded','credentialsIncluded')
     for k in fields:
@@ -617,13 +653,21 @@ def render_html(report):
 
 def main(argv=None):
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('manifest',type=pathlib.Path);ap.add_argument('--out',type=pathlib.Path,required=True,help='new output directory (must not exist)');a=ap.parse_args(argv)
+    stage=None
     try:
         p,st=check_file(a.manifest)
         if st.st_size>1024**2:fail('manifest size limit')
         result=fuse(jload(p.read_text(encoding='utf-8-sig')),p.parent)
-        a.out.mkdir(parents=True,exist_ok=False)
-        (a.out/'report.json').write_text(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False)+'\n',encoding='utf-8')
-        (a.out/'report.html').write_text(render_html(result),encoding='utf-8')
+        stable_hash(p,st)
+        if a.out.exists() or a.out.is_symlink():raise FileExistsError(a.out)
+        a.out.parent.mkdir(parents=True,exist_ok=True)
+        stage=pathlib.Path(tempfile.mkdtemp(prefix='.trace-fusion-',dir=a.out.parent))
+        (stage/'report.json').write_text(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False)+'\n',encoding='utf-8')
+        (stage/'report.html').write_text(render_html(result),encoding='utf-8')
+        if a.out.exists() or a.out.is_symlink():raise FileExistsError(a.out)
+        stage.rename(a.out)
         print(f"PASS: {len(result['sources'])} sources; {len(result['windows'])} operator ranges; physical Back NOT confirmed. Reports: {a.out}")
     except (OSError,ValueError,KeyError,TypeError,OverflowError,InvalidOperation,UnicodeError,struct.error) as e: ap.error(str(e))
+    finally:
+        if stage is not None and stage.exists():shutil.rmtree(stage,ignore_errors=True)
 if __name__=='__main__':main()

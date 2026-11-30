@@ -88,10 +88,14 @@ def _classify_att_opcode(pkt_type: int, payload: bytes) -> Optional[str]:
 
 
 def _generation_boundary(typ, data):
-    if typ == 0xfe:
+    if typ == 0xfe or (typ == 0 and data == b'\x03\x0c\x00'):
         return "all"
-    if typ != 1 or len(data) < 2 or data[1] != len(data)-2:
+    if typ != 1:
         return None
+    # A reset completion may be absent, and a malformed event may conceal a
+    # connection boundary. Neither permits channel or fragment state to carry on.
+    if len(data) < 2 or data[1] != len(data)-2:
+        return "all"
     if data[:2] == b'\x10\x01':
         return "all"
     if len(data) == 6 and data[0] == 0x0e and data[3:6] == b'\x03\x0c\x00':
