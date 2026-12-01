@@ -18,3 +18,7 @@
 - 精简基线提交 `716f636b8412eeaaf5cd28fea7734abb9310a980` 的 [实际 Actions 编译](https://github.com/AndrewLiang9998/NineBotTrace/actions/runs/46606086828) 在 iPhoneOS / Simulator Debug 和 Release 四种配置中，均出现 `App/SpeedVehicleProtocol.swift:505:9` 类型检查超时；原生 IPA 构建未通过。Linux 与 macOS 桌面检查通过，Windows 桌面检查仍有文件身份/换行符兼容性问题，不能标记全部平台通过。
 - 在上述精简基线之后，仅将 `NinebotWakeCredentialRecord.isValid` 的复合可选值表达式改为显式分支，未改变合法长度、空值、确认状态的校验规则。实际 Swift 穷举对照 8,712 组通过；控制器替身 44/44、加密检查 61/61、分片位置 312/312 重新通过。上一节的受保护文件字节一致性指精简基线；此修订只改变该 Swift 文件，其他 App/Core/工程及测试不变。
 - 此修订仍需对应的新 GitHub Actions 原生构建结果；不以宿主回归代替 Apple SDK 编译或实车结果。
+
+## 第二次原生编译定位
+
+提交 `2a6385279f6a45da327cd657153ddc51e5b76470` 的 [Actions 46606889053](https://github.com/AndrewLiang9998/NineBotTrace/actions/runs/46606889053) 四种 iOS 配置均报 `UnifiedCaptureView.swift:401:63` 类型检查超时，原凭据校验错误不再出现；portable-swift、macOS/Linux 桌面任务通过。此修订将 OneButtonWizardView 的布局、展示与生命周期分为独立 opaque view 表达式，并将骑行退出/前后台保存条件移入普通方法。事件与保存顺序不变，BLE/遥测核心不变。Apple SDK 是否通过以新提交的 Actions 结果为准。

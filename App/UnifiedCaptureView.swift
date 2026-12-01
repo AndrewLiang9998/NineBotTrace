@@ -158,7 +158,9 @@ struct OneButtonWizardView: View {
             .deleteForward: "key.deleteForward", .home: "key.home", .end: "key.end", .pageUp: "key.pageUp", .pageDown: "key.pageDown"]
         return names[key]
     }
-    var body: some View {
+    // Separate opaque view boundaries keep SwiftUI's result-builder and modifier
+    // inference local, without changing layout, identity or event ordering.
+    private var wizardLayout: some View {
         GeometryReader { geometry in
             let diameter = min(engine.step == .readyBefore ? 154.0 : 178.0, max(0, geometry.size.width - 64))
             ScrollView {
@@ -299,6 +301,9 @@ struct OneButtonWizardView: View {
             .background(Color(uiColor: .systemGroupedBackground))
             .scrollDismissesKeyboard(.interactively)
         }
+    }
+    private var wizardPresentation: some View {
+        wizardLayout
         .disabled(engine.preparingTransfer)
         .toolbar {
             if wizardActive && !engine.saveError && !presentingOrTransitioning && !engine.cancelling {
@@ -340,6 +345,9 @@ struct OneButtonWizardView: View {
         } message: {
             Text("已经写入的记录与原件会保留；本次未能写入的变化可能丢失。可以留在本页检查空间后重试。")
         }
+    }
+    private var wizardEngineLifecycle: some View {
+        wizardPresentation
         .onAppear {
             isViewVisible = true; engine.appear()
             if let saved = engine.draft.vehicleProfile { vehicleProfile = saved }
@@ -397,9 +405,14 @@ struct OneButtonWizardView: View {
             if pauseRequested && !cancelling { pauseRequested = false; if !engine.saveError && engine.pauseForReturn() { dismiss() } }
         }
         .onChange(of: engine.saveError) { _, failed in if failed { TraceUXFeedback.issue() } }
-        .onChange(of: rideProbe.active) { _, active in if !active && rideStage == 1 && !rideSaving { saveRide() } }
-        .onDisappear { rideProbe.stop(reason: "viewLeft"); if rideStage == 1 && !rideSaving { saveRide() }; leaveView() }
-        .onChange(of: phase) { _, value in if value == .background { rideProbe.stop(reason: "background"); if rideStage == 1 && !rideSaving { saveRide() }; attemptedMedia = false }; engine.sceneChanged(value); if value == .active && engine.step == .switchToNinebot { inputFocus = true } }
+    }
+    var body: some View {
+        wizardEngineLifecycle
+        .onChange(of: rideProbe.active) { _, active in
+            if !active { saveRideIfCollecting() }
+        }
+        .onDisappear { handleWizardDisappear() }
+        .onChange(of: phase) { _, value in handleWizardSceneChange(value) }
         .onChange(of: inputFocus) { _, value in engine.setFocusedInputAvailable(value) }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in if engine.saveError { engine.retrySave() } }
         .onChange(of: engine.importCompletion) { _, result in
@@ -420,6 +433,27 @@ struct OneButtonWizardView: View {
                 present(.consent(nil))
             }
         }
+    }
+    // Keep lifecycle effects outside the result builder. The save guard and
+    // stop/save/leave sequence are identical to the original callbacks.
+    private func saveRideIfCollecting() {
+        guard rideStage == 1 else { return }
+        guard !rideSaving else { return }
+        saveRide()
+    }
+    private func handleWizardDisappear() {
+        rideProbe.stop(reason: "viewLeft")
+        saveRideIfCollecting()
+        leaveView()
+    }
+    private func handleWizardSceneChange(_ value: ScenePhase) {
+        if value == .background {
+            rideProbe.stop(reason: "background")
+            saveRideIfCollecting()
+            attemptedMedia = false
+        }
+        engine.sceneChanged(value)
+        if value == .active && engine.step == .switchToNinebot { inputFocus = true }
     }
     private var returnRecommendation: some View {
         VStack(alignment: .leading, spacing: 14) {
