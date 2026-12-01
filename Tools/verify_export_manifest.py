@@ -9,6 +9,9 @@ import os
 import re
 import stat
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "MultiEndpoint" / "tools"))
+from trace_file_identity import path_stat, fd_stat
 
 MAX_FILE = 2 * 1024**3
 ORIGINAL = re.compile(r"original-[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\.(?:tar\.gz|tar|pklg|zip|logarchive|json|nbtsdk)\Z")
@@ -16,7 +19,7 @@ SHA = re.compile(r"[0-9a-f]{64}\Z")
 
 
 def regular(path):
-    value = path.lstat()
+    value = path_stat(path)
     if not stat.S_ISREG(value.st_mode) or path.is_symlink():
         raise ValueError("not_regular_file")
     return value
@@ -51,10 +54,10 @@ def read_manifest_snapshot(root):
     if not 0 < before.st_size <= 1_000_000:
         raise ValueError("manifest_size")
     with path.open("rb") as source:
-        if fingerprint(os.fstat(source.fileno())) != fingerprint(before):
+        if fingerprint(fd_stat(source.fileno())) != fingerprint(before):
             raise ValueError("manifest_changed")
         raw = source.read(1_000_001)
-        if fingerprint(os.fstat(source.fileno())) != fingerprint(before):
+        if fingerprint(fd_stat(source.fileno())) != fingerprint(before):
             raise ValueError("manifest_changed")
     if len(raw) != before.st_size or fingerprint(regular(path)) != fingerprint(before):
         raise ValueError("manifest_changed")
@@ -103,7 +106,7 @@ def verify(root):
                 digest = hashlib.sha256()
                 total = 0
                 with path.open("rb") as source:
-                    if fingerprint(os.fstat(source.fileno())) != fingerprint(before):
+                    if fingerprint(fd_stat(source.fileno())) != fingerprint(before):
                         raise ValueError("file_changed_before_read")
                     while True:
                         part = source.read(1024**2)
@@ -113,7 +116,7 @@ def verify(root):
                         if total > entry["bytes"]:
                             break
                         digest.update(part)
-                    open_after = os.fstat(source.fileno())
+                    open_after = fd_stat(source.fileno())
                 after = regular(path)
                 if (total != entry["bytes"] or fingerprint(after) != fingerprint(before)
                         or fingerprint(open_after) != fingerprint(before)):

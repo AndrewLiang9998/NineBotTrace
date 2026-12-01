@@ -8,7 +8,10 @@ class B30UnifiedCircleTests(unittest.TestCase):
         self.app=app_source()
         self.view=self.app.split('struct OneButtonWizardView: View',1)[1].split('struct PKLGQuickFilterView: View',1)[0]
     def test_one_centered_primary_action(self):
-        main=self.view.split('var body: some View {',1)[1].split('.disabled(engine.preparingTransfer)',1)[0]
+        main=self.view.split('private var wizardLayout: some View {',1)[1].split('private var wizardPresentation: some View {',1)[0]
+        self.assertIn('wizardEngineLifecycle\n        .onChange',self.view)
+        self.assertIn('wizardPresentation\n        .onAppear',self.view)
+        self.assertIn('wizardLayout\n        .disabled',self.view)
         self.assertEqual(main.count('primaryCircle(diameter:'),1)
         self.assertIn('minHeight: geometry.size.height',main)
         self.assertIn('if studioMode && !mediaFocused { StudioPathIllustration(kind: .overview) }',main)

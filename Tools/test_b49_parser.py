@@ -2,6 +2,7 @@
 import ctypes
 import io
 import json
+import os
 import shutil
 import struct
 import subprocess
@@ -167,7 +168,13 @@ class B49ZIPStreamingTests(unittest.TestCase):
         cls.library=ctypes.CDLL(str(library));cls.callback_type=ctypes.CFUNCTYPE(ctypes.c_int,ctypes.c_int,ctypes.POINTER(ctypes.c_uint8),ctypes.c_size_t,ctypes.c_void_p)
         cls.library.nbt_stream_zip_pklg.argtypes=[ctypes.c_char_p,cls.callback_type,ctypes.c_void_p];cls.library.nbt_stream_zip_pklg.restype=ctypes.c_int
     @classmethod
-    def tearDownClass(cls):cls.temp.cleanup()
+    def tearDownClass(cls):
+        # Windows locks a loaded DLL until the native handle is released.
+        if os.name == 'nt':
+            import _ctypes
+            _ctypes.FreeLibrary(cls.library._handle)
+            del cls.library
+        cls.temp.cleanup()
     def inspect(self,data):
         path=Path(self.temp.name)/'input.zip';path.write_bytes(data);members=[];current=[]
         @self.callback_type

@@ -10,7 +10,7 @@ import math
 import os
 from pathlib import Path
 from verify_export_manifest import (MAX_FILE, ORIGINAL, SHA, regular, fingerprint,
-                                    unique_object, invalid_constant)
+                                    unique_object, invalid_constant, fd_stat)
 
 LIMITS = {'authentication': 240, 'startup': 240, 'keepalive': 600}
 ACTIONS = frozenset(('baseline','connectRequested','connected','connectionFailed','alreadyConnected',
@@ -24,10 +24,10 @@ def _snapshot(path):
     if not 0 < before.st_size < 1_000_000:
         raise ValueError('manifest_size')
     with path.open('rb') as source:
-        if fingerprint(os.fstat(source.fileno())) != fingerprint(before):
+        if fingerprint(fd_stat(source.fileno())) != fingerprint(before):
             raise ValueError('manifest_changed')
         raw = source.read(1_000_000)
-        if fingerprint(os.fstat(source.fileno())) != fingerprint(before):
+        if fingerprint(fd_stat(source.fileno())) != fingerprint(before):
             raise ValueError('manifest_changed')
     if len(raw) != before.st_size or fingerprint(regular(path)) != fingerprint(before):
         raise ValueError('manifest_changed')
@@ -107,13 +107,13 @@ def inspect(folder):
         digest = hashlib.sha256()
         count = 0
         with path.open('rb') as stream:
-            if fingerprint(os.fstat(stream.fileno())) != fingerprint(before):
+            if fingerprint(fd_stat(stream.fileno())) != fingerprint(before):
                 raise ValueError('original_changed')
             for chunk in iter(lambda: stream.read(1024*1024), b''):
                 count += len(chunk)
                 if count > receipt['bytes']: raise ValueError('original_size_mismatch')
                 digest.update(chunk)
-            if fingerprint(os.fstat(stream.fileno())) != fingerprint(before):
+            if fingerprint(fd_stat(stream.fileno())) != fingerprint(before):
                 raise ValueError('original_changed')
         if (count != receipt['bytes'] or digest.hexdigest() != receipt['sha256']
                 or fingerprint(regular(path)) != fingerprint(before)):

@@ -13,6 +13,9 @@ import json
 import math
 import os
 from pathlib import Path, PurePosixPath
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "MultiEndpoint" / "tools"))
+from trace_file_identity import path_stat, fd_stat, open_read_fd, open_windows_member
 import re
 import stat
 import struct
@@ -88,7 +91,7 @@ def path_parts(name):
             name.startswith("/") or "\\" in name or any(ord(c) < 32 or ord(c) == 127 for c in name)):
         raise ValueError("unsafe relative path")
     parts = name.split("/")
-    if len(parts) > MAX_DEPTH or any(p in ("", ".", "..") for p in parts) or ":" in parts[0]:
+    if len(parts) > MAX_DEPTH or any(p in ("", ".", "..") for p in parts) or any(":" in part for part in parts):
         raise ValueError("unsafe relative path")
     return parts
 
@@ -105,6 +108,10 @@ def snapshot(info):
 @contextlib.contextmanager
 def open_relative(root, name):
     parts = path_parts(name)
+    if os.name == "nt":
+        with open_windows_member(root, parts) as member:
+            yield member
+        return
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0))
     try:
         for part in parts[:-1]:
@@ -114,11 +121,11 @@ def open_relative(root, name):
     finally:
         os.close(fd)
     with os.fdopen(leaf, "rb") as stream:
-        info = os.fstat(stream.fileno())
+        info = fd_stat(stream.fileno())
         if not stat.S_ISREG(info.st_mode):
             raise ValueError("non-regular bundle member")
         yield stream, info
-        if snapshot(os.fstat(stream.fileno())) != snapshot(info):
+        if snapshot(fd_stat(stream.fileno())) != snapshot(info):
             raise ValueError("bundle member changed during read")
 
 
@@ -132,6 +139,9 @@ class BundleReader:
         self.zip_snapshot = None
         if self.path.is_symlink():
             raise ValueError("bundle root cannot be a symbolic link")
+        # Reject Windows junction/reparse roots before resolve() can follow them.
+        if os.name == "nt":
+            path_stat(self.path)
         if self.path.is_dir():
             self.path = self.path.resolve()
             self.members = self._directory_members()
@@ -140,9 +150,9 @@ class BundleReader:
             self.initial_members = dict(self.members)
         else:
             try:
-                fd = os.open(self.path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+                fd = open_read_fd(self.path)
                 self.zip_stream = os.fdopen(fd, "rb")
-                info = os.fstat(self.zip_stream.fileno())
+                info = fd_stat(self.zip_stream.fileno())
                 if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_TOTAL + MAX_MANIFEST + 16 * 1024**2:
                     raise ValueError("ZIP container limit or type")
                 self.zip_snapshot = snapshot(info)
@@ -213,7 +223,7 @@ class BundleReader:
                 if visited > MAX_MEMBERS:
                     raise ValueError("bundle directory entry limit")
                 child = Path(directory) / name
-                info = child.lstat()
+                info = path_stat(child)
                 relative = child.relative_to(self.path).as_posix()
                 normalized = canonical_name(relative)
                 if normalized in seen:
@@ -295,7 +305,7 @@ class BundleReader:
 
     def check_unchanged(self):
         if self.zip:
-            if snapshot(os.fstat(self.zip_stream.fileno())) != self.zip_snapshot or snapshot(self.path.lstat()) != self.zip_snapshot:
+            if snapshot(fd_stat(self.zip_stream.fileno())) != self.zip_snapshot or snapshot(path_stat(self.path)) != self.zip_snapshot:
                 raise ValueError("ZIP changed during verification")
         elif self._directory_members() != self.initial_members:
             raise ValueError("bundle changed during verification")

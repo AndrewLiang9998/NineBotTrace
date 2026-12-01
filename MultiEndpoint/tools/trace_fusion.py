@@ -5,6 +5,7 @@ Epoch conversion is explicit per source; a source's file extent is not link cove
 """
 from __future__ import annotations
 import argparse, collections, csv, hashlib, html, json, math, os, pathlib, re, shutil, stat, struct, sys, tempfile
+from trace_file_identity import path_stat, fd_stat
 from bisect import bisect_left
 from decimal import Decimal, InvalidOperation
 from dataclasses import dataclass, field
@@ -66,17 +67,17 @@ def json_document(path,limit=16*1024**2):
 def file_signature(st):return st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns
 def check_file(p):
     p=pathlib.Path(p)
-    st=p.lstat()
+    st=path_stat(p)
     if not stat.S_ISREG(st.st_mode) or st.st_size>MAX_FILE: fail('not a regular file or size exceeds limit')
     return p,st
 
 def stable_hash(p,st):
     h=hashlib.sha256()
     with p.open('rb') as f:
-        if file_signature(os.fstat(f.fileno()))!=file_signature(st):fail('input replaced during analysis')
+        if file_signature(fd_stat(f.fileno()))!=file_signature(st):fail('input replaced during analysis')
         for b in iter(lambda:f.read(1024**2),b''): h.update(b)
-        if file_signature(os.fstat(f.fileno()))!=file_signature(st):fail('input changed during analysis')
-    s=p.lstat()
+        if file_signature(fd_stat(f.fileno()))!=file_signature(st):fail('input changed during analysis')
+    s=path_stat(p)
     if file_signature(s)!=file_signature(st) or not stat.S_ISREG(s.st_mode): fail('input changed during analysis')
     return h.hexdigest()
 

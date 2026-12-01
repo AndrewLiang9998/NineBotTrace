@@ -2,6 +2,9 @@
 """Analyze exported NineBotTrace B66 GATT JSONL files with multi-baseline and strict adversarial evidence verification."""
 import argparse, base64, collections, hashlib, json, math, os, stat
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "MultiEndpoint" / "tools"))
+from trace_file_identity import path_stat, fd_stat, open_read_fd
 
 
 def _is_int(v) -> bool:
@@ -64,9 +67,9 @@ def _snapshot(value):
 
 
 def _open_regular(path, max_bytes):
-    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    descriptor = open_read_fd(path)
     try:
-        info = os.fstat(descriptor)
+        info = fd_stat(descriptor)
         if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
             raise ValueError("input must be a bounded regular file")
         return os.fdopen(descriptor, "rb"), info
@@ -141,9 +144,9 @@ def analyze_gatt_jsonl(path: Path, max_timeline_events: int = 5000) -> dict:
                 corrupted_lines += 1
                 continue
             records.append(obj)
-        if consumed != initial.st_size or _snapshot(os.fstat(stream.fileno())) != _snapshot(initial):
+        if consumed != initial.st_size or _snapshot(fd_stat(stream.fileno())) != _snapshot(initial):
             raise ValueError("GATT source changed while reading")
-    if _snapshot(path.lstat()) != _snapshot(initial):
+    if _snapshot(path_stat(path)) != _snapshot(initial):
         raise ValueError("GATT source was replaced while reading")
     actual_sha256 = digest.hexdigest()
 
@@ -155,7 +158,7 @@ def analyze_gatt_jsonl(path: Path, max_timeline_events: int = 5000) -> dict:
             sidecar, initial_sc = _open_regular(sidecar_path, MAX_LINE_BYTES)
             with sidecar:
                 raw_sc = sidecar.read(MAX_LINE_BYTES + 1)
-                if len(raw_sc) != initial_sc.st_size or _snapshot(os.fstat(sidecar.fileno())) != _snapshot(initial_sc):
+                if len(raw_sc) != initial_sc.st_size or _snapshot(fd_stat(sidecar.fileno())) != _snapshot(initial_sc):
                     raise ValueError("sidecar changed while reading")
                 sc = _strict_json(raw_sc.decode("utf-8", errors="strict"))
             sha256_verified = (
@@ -166,7 +169,7 @@ def analyze_gatt_jsonl(path: Path, max_timeline_events: int = 5000) -> dict:
                 and sc.get("expectedLines") == len(records)
                 and _is_int(sc.get("writeErrors"))
                 and sc.get("writeErrors") == 0
-                and _snapshot(sidecar_path.lstat()) == _snapshot(initial_sc)
+                and _snapshot(path_stat(sidecar_path)) == _snapshot(initial_sc)
             )
         except Exception:
             sha256_verified = False

@@ -22,3 +22,9 @@
 ## 第二次原生编译定位
 
 提交 `2a6385279f6a45da327cd657153ddc51e5b76470` 的 [Actions 46606889053](https://github.com/AndrewLiang9998/NineBotTrace/actions/runs/46606889053) 四种 iOS 配置均报 `UnifiedCaptureView.swift:401:63` 类型检查超时，原凭据校验错误不再出现；portable-swift、macOS/Linux 桌面任务通过。此修订将 OneButtonWizardView 的布局、展示与生命周期分为独立 opaque view 表达式，并将骑行退出/前后台保存条件移入普通方法。事件与保存顺序不变，BLE/遥测核心不变。Apple SDK 是否通过以新提交的 Actions 结果为准。
+
+## 真实 Apple SDK 验收及桌面兼容修订
+
+- 提交 `05eeebf883ebefe896feb6d1a2134a3dacab114d` 的 [Actions 46609882204](https://github.com/AndrewLiang9998/NineBotTrace/actions/runs/46609882204)：iPhoneOS 与 Simulator Debug/Release 四种原生构建全部通过，独立 iPhoneOS Release 构建、IPA ZIP 检查及上传通过。产物为未签名 IPA，尚非实车验证。portable-swift 通过。桌面测试当时仍因旧静态定位器及 Windows 文件 API 不兼容失败，不能把该次 workflow 整体标为通过。
+- 后续桌面修订统一文件路径与打开句柄的 Windows FileIdInfo / BasicInfo / StandardInfo 读取，保留完整 128 位文件 ID、卷 ID、大小及修改时间、变更时间比较；拒绝 reparse point，目录读取采用受保护句柄；POSIX 保留原有 lstat/fstat 与 dir_fd 路径。校验清单中的字节不得被 Git 自动转换换行符。Windows 测试结束后显式释放 C 动态库句柄。旧 UI 静态测试改为检查新的实际布局入口，不减少原有断言。
+- 本地 Linux 复验：主项目 426 项中 425 通过、1 项 Windows 专属测试跳过，MultiEndpoint 92/92，Web 9/9；工程与范围检查通过。Windows 专属行为以随后实际 CI 为准。此次后续修订不改任何 App/Core/LiveActivity/Xcode 工程或资源。

@@ -4,6 +4,7 @@ Local only. No network, arbitrary extraction, device commands, or inferred ident
 """
 from __future__ import annotations
 import argparse, collections, hashlib, json, os, pathlib, re, stat, tempfile, zipfile, shutil, unicodedata
+from trace_file_identity import path_stat, fd_stat
 import trace_fusion as fusion
 from hid_service_audit import file_audit
 from att_inventory import audit_file
@@ -42,13 +43,13 @@ def classify(p):
 def inspect_bundle(archive, out, analyze=True):
     archive=pathlib.Path(archive);out=pathlib.Path(out)
     if out.exists() or out.is_symlink():raise FileExistsError(out)
-    st=archive.lstat()
+    st=path_stat(archive)
     if not stat.S_ISREG(st.st_mode) or not 22<=st.st_size<=MAX_TOTAL+MAX_MANIFEST+16*1024**2:bad('archive not a regular bounded file')
     out.parent.mkdir(parents=True,exist_ok=True)
     stage=pathlib.Path(tempfile.mkdtemp(prefix='.nbtrace-audit-',dir=out.parent));work=stage/'temporary';work.mkdir()
     try:
         with archive.open('rb') as af:
-            if signature(os.fstat(af.fileno()))!=signature(st):bad('archive replaced')
+            if signature(fd_stat(af.fileno()))!=signature(st):bad('archive replaced')
             with zipfile.ZipFile(af) as z:
                 infos=z.infolist()
                 if not 2<=len(infos)<=MAX_ENTRIES:bad('ZIP member count limit')
@@ -97,7 +98,7 @@ def inspect_bundle(archive, out, analyze=True):
                     if read!=e['bytes'] or h.hexdigest()!=e['sha256']:bad('original SHA-256 mismatch: '+name)
                     row={'path':name,'bytes':read,'sha256':h.hexdigest(),'integrity':'verified','analysis':'originalOnly'};rows.append(row)
                     if dest is not None:staged[name]=dest;used+=read
-                if signature(os.fstat(af.fileno()))!=signature(st) or signature(archive.lstat())!=signature(st):bad('archive changed during verification')
+                if signature(fd_stat(af.fileno()))!=signature(st) or signature(path_stat(archive))!=signature(st):bad('archive changed during verification')
         # Analysis is independent for every original. A failed optional parser
         # never changes the integrity result or implies zero packets.
         for i,row in enumerate(rows,1):

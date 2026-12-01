@@ -6,6 +6,8 @@ Supports PacketLogger files (ordered by input), classic basic L2CAP and fixed AT
 Not an EATT/LE CoC or SDP descriptor decoder. Unknown channels are retained as counts.
 """
 import argparse, bisect, collections, datetime, hashlib, json, pathlib, struct, sys, os, stat
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools"))
+from trace_file_identity import path_stat, fd_stat
 MAX_FILE=256*1024*1024
 MAX_RECORD=1024*1024
 
@@ -29,13 +31,13 @@ def records(paths):
     if not 1<=len(paths)<=12:raise ValueError('expected 1 to 12 independent PKLG files')
     for source_index,path in enumerate(paths):
         p=pathlib.Path(path)
-        initial=p.lstat()
+        initial=path_stat(p)
         if not stat.S_ISREG(initial.st_mode) or initial.st_size>MAX_FILE: raise ValueError('PKLG file type/size limit')
         def identity(st):return st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns
         order='>'
         count=0; types=collections.Counter(); times=collections.defaultdict(list); h=hashlib.sha256(); file_seen=set();retained_repeats=0
         with p.open('rb') as f:
-            if identity(os.fstat(f.fileno()))!=identity(initial):raise ValueError('PKLG replaced')
+            if identity(fd_stat(f.fileno()))!=identity(initial):raise ValueError('PKLG replaced')
             first=f.read(13);f.seek(0)
             if first:
                 if len(first)!=13:raise ValueError('truncated record header')
@@ -69,7 +71,7 @@ def records(paths):
                     retained_repeats+=1
                 if len(out)>=600000:raise ValueError('aggregate PKLG record limit')
                 out.append(SourceRecord(t,k,d,source_index,count))
-            if identity(os.fstat(f.fileno()))!=identity(initial) or identity(p.lstat())!=identity(initial):raise ValueError('PKLG changed during read')
+            if identity(fd_stat(f.fileno()))!=identity(initial) or identity(path_stat(p))!=identity(initial):raise ValueError('PKLG changed during read')
         seen.update(file_seen)
         acl=times[2]+times[3]
         stats.append(dict(file=p.name,sha256=h.hexdigest(),records=count,types=dict(types),endian='big' if order=='>' else 'little',acl_first=min(acl,default=None),acl_last=max(acl,default=None),identicalHCIRecordsRetained=retained_repeats))
@@ -161,7 +163,7 @@ def acl_packets(rs):
 def iso(t): return datetime.datetime.fromtimestamp(t,datetime.timezone.utc).replace(tzinfo=None).isoformat(timespec='milliseconds') if t is not None else None
 
 def read_json_file(path):
-    p=pathlib.Path(path);st=p.lstat()
+    p=pathlib.Path(path);st=path_stat(p)
     if not stat.S_ISREG(st.st_mode) or st.st_size>16*1024**2:raise ValueError('JSON input type/size limit')
     def unique_pairs(items):
         out={}
@@ -172,9 +174,9 @@ def read_json_file(path):
     def invalid_constant(value):raise ValueError('nonfinite JSON value')
     def identity(s):return s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns
     with p.open('rb') as f:
-        if identity(os.fstat(f.fileno()))!=identity(st):raise ValueError('JSON input replaced')
+        if identity(fd_stat(f.fileno()))!=identity(st):raise ValueError('JSON input replaced')
         raw=f.read(16*1024**2+1)
-        if len(raw)>16*1024**2 or identity(os.fstat(f.fileno()))!=identity(st) or identity(p.lstat())!=identity(st):raise ValueError('JSON input changed/oversized')
+        if len(raw)>16*1024**2 or identity(fd_stat(f.fileno()))!=identity(st) or identity(path_stat(p))!=identity(st):raise ValueError('JSON input changed/oversized')
     try:d=json.loads(raw.decode('utf-8-sig'),object_pairs_hook=unique_pairs,parse_constant=invalid_constant)
     except RecursionError:raise ValueError('JSON nesting exceeds parser limit') from None
     if not isinstance(d,dict):raise ValueError('expected JSON object')
