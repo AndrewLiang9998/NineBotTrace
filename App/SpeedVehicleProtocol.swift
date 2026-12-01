@@ -502,8 +502,17 @@ struct NinebotWakeCredentialRecord: Codable, Equatable {
         return result
     }
     var isValid: Bool {
-        [confirmedKey, pendingKey].allSatisfy { $0 == nil || $0!.count == 16 || $0!.count == 32 }
-            && (!pendingWriteAcknowledged || pendingKey != nil)
+        // Explicit branches avoid Apple Swift's overload/type-checker timeout.
+        if let confirmedKey {
+            let length: Int = confirmedKey.count
+            guard length == 16 || length == 32 else { return false }
+        }
+        if let pendingKey {
+            let length: Int = pendingKey.count
+            guard length == 16 || length == 32 else { return false }
+        }
+        if pendingWriteAcknowledged { return pendingKey != nil }
+        return true
     }
     mutating func prepare(_ fresh: Data, replacing: Bool) throws -> Data {
         guard isValid, fresh.count == 32 else { throw Failure.invalidRecord }

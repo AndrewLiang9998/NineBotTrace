@@ -12,3 +12,9 @@
 - 主项目 Python 420/420；MultiEndpoint 92/92；Web 模拟 DOM 9/9；控制器替身 44/44；独立加密报文 61 项及通知分片位置 312 项通过。Swift 语法解析、同模块 Debug/Release 优化模式检查、Shell 语法与源码范围检查通过。
 - `Verification/NordicMock/` 为当前实际 CI 使用的测试源，不是历史日志；第三方来源、许可及旧数据解码器保留。B97-R2 原始安装包资源未删除，本次不承诺已编译 IPA 体积缩小。
 - 当前 Linux 环境无 Xcode，未进行 Apple SDK 原生编译、iPhone UI 或实车验证。历史证据不能代替当前编译结果。
+
+## GitHub 原生编译与最小修订
+
+- 精简基线提交 `716f636b8412eeaaf5cd28fea7734abb9310a980` 的 [实际 Actions 编译](https://github.com/AndrewLiang9998/NineBotTrace/actions/runs/46606086828) 在 iPhoneOS / Simulator Debug 和 Release 四种配置中，均出现 `App/SpeedVehicleProtocol.swift:505:9` 类型检查超时；原生 IPA 构建未通过。Linux 与 macOS 桌面检查通过，Windows 桌面检查仍有文件身份/换行符兼容性问题，不能标记全部平台通过。
+- 在上述精简基线之后，仅将 `NinebotWakeCredentialRecord.isValid` 的复合可选值表达式改为显式分支，未改变合法长度、空值、确认状态的校验规则。实际 Swift 穷举对照 8,712 组通过；控制器替身 44/44、加密检查 61/61、分片位置 312/312 重新通过。上一节的受保护文件字节一致性指精简基线；此修订只改变该 Swift 文件，其他 App/Core/工程及测试不变。
+- 此修订仍需对应的新 GitHub Actions 原生构建结果；不以宿主回归代替 Apple SDK 编译或实车结果。
