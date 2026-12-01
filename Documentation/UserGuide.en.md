@@ -1,44 +1,36 @@
-# R14 B77 illustrated user guide
+# B97 illustrated user guide — v0.9.69 / Build 97
 
-[Home](../README.en.md) · [中文](图文使用指南.md)
+> Current build: B97-R2 slim source edition (v0.9.69 / Build 97). B96 UI and B95 capture core are unchanged. Native Apple SDK build verification remains required.
 
-## Prepare
 
-Park safely, power on and use only your own or authorized vehicle. Back up existing evidence and leave enough free space. Do not operate the phone while riding. Keep normal official-app connections; if GATT competes with them, run a separate diagnostic round instead of forcing all channels to run at once.
+[Home](../README.en.md) · [中文](图文使用指南.md) · [Features](Features.en.md)
 
-![Capture and task screens](images/r14/01-capture.jpg)
+Screens below are browser demonstration captures aligned to B96, with synthetic data, not iPhone screenshots. [Interactive demo](preview/index.html).
 
-## Follow a guided round
+## Speed capture (four stages)
 
-On Home select a handlebar, projection/connectivity or full-capture goal. Open the current task and follow its on-screen instruction. Stop and save, return to the list, review relevant files, then confirm, record no result or skip. Resume later as needed. A check mark indicates a saved step/record, not a decoded protocol.
+![Home](images/b96/home.png)
 
-| Tool | Procedure |
-|---|---|
-| Handlebar | Start, mark known key, press and release it three times, mark Back, repeat, record dashboard reaction, save |
-| Full/media | Establish baseline, follow actual key prompts, optional media comparison, mark projection outcome and save |
-| Back lab | Select current dashboard mode; compare known key and short/long/double Back presses; confirm only actual operations |
-| Advertisements | Find and select your target, choose duration, start recording, wait for stop/save |
-| GATT | Find your target, connect, select accessible notification characteristics, observe baseline, press keys, stop and verify |
-| Projection | Start observing, operate normal projection, mark what the dashboard actually displays, save |
-| Network | Enter one authorized endpoint, confirm and test before/after projection; reconfirm if changed |
-| System logs | Obtain matching logs using [Apple Profiles and Logs](https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios), then import from Files |
-| PKLG | Select the original, wait for offline analysis, retain the result and source |
+**Connect.** Park safely, power on, enable Bluetooth and select Start speed capture (开始车速采集). Remembered authorization auto-connects by default; Connection settings (连接设置) includes the toggle and connection-only entry. Select your own MMAX2, confirm the profile if needed, and press P once only when prompted. Wait for the four readiness statuses. Normal timeout: retry connection, not credential deletion.
 
-![Specialized tools](images/r14/02-tools.jpg)
+![Verified connection demo](images/b96/ready.png)
 
-## Export once
+**Stationary test.** Tap 下一步 · 停车测试, keep still and grant required permissions. Automatic rate selection and validation run without manual Hz configuration. If a sensor is missing, retry or retain partial evidence as prompted.
 
-Records → Select this round → Review originals → Generate ZIP. Wait for copy, archive and final validation. Save to Files or share once. If new files were imported after an archive was prepared, clear only the generated copy and rebuild. Originals remain. Split large batches or preserve oversized originals on Mac.
+![Duration demo](images/b96/duration.png)
 
-![Evidence and export](images/r14/03-export.jpg)
+**Ride.** Default 3 minutes; select 30 or 120 minutes while parked. Secure phone, tap 下一步 · 骑行采集 and wait for the actual ride instruction. Keep app in foreground and do not operate the phone while moving. It auto-stops at the selected duration; early ending requires parking and confirming. A background/lock interruption or storage problem may stop the run while retaining existing data.
 
-## Troubleshooting
+![Ride demo](images/b96/ride.png)
 
-- No callback: check connection and focus; retain zero-result evidence and the actual dashboard reaction. Add matching system logs.
-- Permission denied: use normal iOS settings to restore the app permission; do not bypass restrictions.
-- Busy: wait for the current channel to stop and writes to finish. Retry failed saves before leaving.
-- Background: public input observation may pause; resume and establish a new comparison. Coverage gaps are not zero events.
-- ZIP failure or cancellation: originals are retained; check storage, refresh and retry.
-- Feedback: data and procedure haptics have separate settings; Reduce Motion is respected.
+The live screen distinguishes fresh OEM speed from missing data (—), countdown, sensor state and storage health. Advanced diagnostics includes host-side RTT, counts and actual observed frequencies. On BLE loss the phone attempts recovery; phone-only mode explicitly marks vehicle speed unavailable. No added sound/vibration during riding.
 
-Images are rendered from the supplied offline prototype, not native screenshots. Native iPhone and vehicle acceptance remain pending.
+**Export.** Wait for local saving and ZIP verification, then tap 下一步 · 存储到文件 or share. Cancelling the file picker keeps the local archive. If only ZIP generation fails after original data is sealed, retry it from Records without preventing a new healthy connection. Protect unsealed data first. Partial evidence can be useful; never equate ZIP integrity with physical measurement accuracy.
+
+![Result demo](images/b96/result.png)
+
+## Other tasks
+
+Handlebar: park, confirm system media connection, follow the actual physical-key prompts, save. Specialist tools include Back comparison and batch plans. Advanced tools include full capture, advertisements, accessible GATT, projection context, authorized network checks, system logs and feedback settings. Use independent sessions and preserve zero-result observations. Import own matching system logs via Records, using [Apple Profiles and Logs](https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios). Export selected evidence, review privacy, and send only to trusted recipients.
+
+[Desktop analysis](B95_Companion.md) · [Current verification](../Verification/README.md). Retired guides and screenshots are outside the current source tree.

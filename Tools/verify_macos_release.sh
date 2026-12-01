@@ -1,5 +1,5 @@
 #!/bin/bash
-# Local/CI Apple release gate. Uses the selected full Xcode and iOS SDKs >= 17.
+# Local/CI Apple release gate. Uses the selected full Xcode and iOS SDKs >= 18 / Swift 6 compiler.
 # Bash 3.2 compatible. Creates its own simulator; never erases existing devices.
 set -euo pipefail
 
@@ -8,7 +8,7 @@ usage() {
 Usage: bash Tools/verify_macos_release.sh [new-output-directory]
 
 Run from any directory. DEVELOPER_DIR may select a full Xcode installation.
-Requires macOS, Python 3.12+, Node.js 18+, iPhoneOS/iOS Simulator SDKs >= 17, and an available
+Requires macOS, Python 3.12+, Node.js 18+, iPhoneOS/iOS Simulator SDKs >= 18 (Xcode 16+, Swift 6+ compiler), and an available
 iPhone simulator whose runtime major/minor version matches the simulator SDK.
 No Apple account, provisioning profile, or signing certificate is required.
 USAGE
@@ -85,7 +85,7 @@ preflight() {
     if [ ! -d "$DEVELOPER_DIR/Platforms/iPhoneOS.platform" ]; then
         echo "Select full Xcode, not Command Line Tools (xcode-select or DEVELOPER_DIR)." >&2; return 2
     fi
-    xcodebuild -version
+    bash Tools/check_apple_toolchain.sh
     xcodebuild -showsdks
     python3 Tools/select_ios_simulator.py --validate-sdk \
         "$(xcrun --sdk iphoneos --show-sdk-version)" "$(xcrun --sdk iphonesimulator --show-sdk-version)"
@@ -114,6 +114,9 @@ run_logged 06-swift-python-roundtrip python3 Tools/verify_b49_roundtrip.py "$NBT
 run_logged 07-iphoneos-build xcodebuild -project NineBotTrace.xcodeproj -scheme NineBotTrace \
     -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
     -derivedDataPath "$NBT_OUTPUT/DerivedData" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ARCHS=arm64 build
+run_logged 07b-iphoneos-debug-build xcodebuild -project NineBotTrace.xcodeproj -scheme NineBotTrace \
+    -configuration Debug -sdk iphoneos -destination 'generic/platform=iOS' \
+    -derivedDataPath "$NBT_OUTPUT/DeviceDebugDerived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ARCHS=arm64 build
 NBT_APP="$NBT_OUTPUT/DerivedData/Build/Products/Release-iphoneos/NineBotTrace.app"
 check_product() {
     test -f "$NBT_APP/NineBotTrace"

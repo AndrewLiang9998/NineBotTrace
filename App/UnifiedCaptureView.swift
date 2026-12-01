@@ -8,11 +8,13 @@ import NetworkExtension
 import Darwin
 import GameController
 
-enum WizardLaunchMode { case full, buttons }
+enum WizardLaunchMode { case full, buttons, automatic }
+@MainActor
 struct OneButtonWizardView: View {
     var launchMode: WizardLaunchMode = .full
     var studioMode = false
     var batchMode = false
+    var onOpenRecords: ((UUID) -> Void)? = nil
     @StateObject private var engine = OneButtonWizardEngine()
     @ObservedObject private var gatt = GATTObservationController.shared
     private var gattBusy: Bool { gatt.blocksOtherCapture }
@@ -26,10 +28,52 @@ struct OneButtonWizardView: View {
     @ScaledMetric(relativeTo: .body) private var returnButtonHeight: CGFloat = 54
     @State private var exportFeedback = ""
     @State private var advancedResult = false
-    @State private var mediaFocused = false
+    @State private var mediaFocused: Bool
     @State private var mediaExpanded = false
     @State private var marksExpanded = true
     @State private var techDetailsExpanded = false
+    @State private var proceedWithoutTone = false
+    @State private var autoRequested = false
+    @State private var attemptedMedia = false
+    @State private var autoFinalized = false
+    @State private var didEnterAutomatic = false
+    @State private var retryGroup = 0
+    @State private var autoExportRevision = UUID()
+    @StateObject private var rideProbe = B82RideProbe()
+    @State private var rideStage = 2 // 0 offered, 1 collecting, 2 saved/skipped
+    @State private var rideFailure: String?
+    @State private var rideSaving = false
+    private var automaticMode: Bool { engine.draft.automaticGuidance == true || (launchMode == .automatic && engine.draft.timeline.isEmpty) }
+    private var autoCount: Int { (engine.guidedPreview ?? engine.draft.operationEvidence?.guidedKeys)?.automaticCompleted ?? 0 }
+    private var automaticGroupCount: Int { engine.guidedPreview?.groups.count ?? engine.draft.operationEvidence?.guidedKeys?.groups.count ?? 0 }
+    private var needsAutomaticRetry: Bool {
+        guard let group = engine.guidedPreview?.groups.last, group.phase == .interrupted || group.phase == .cancelled else { return false }
+        return retryGroup != group.id
+    }
+    private var autoTaskKey: String { "\(engine.draft.id)-\(engine.step.rawValue)-\(engine.guideAvailable)-\(engine.mediaTestActive)-\(engine.guidedPreview?.groups.last?.id ?? 0)-\(engine.guidedPreview?.groups.last?.phase.rawValue ?? "none")-\(phase == .active)-\(autoRequested)-\(retryGroup)-\(engine.saveError)" }
+    private func runAutomaticStep() async {
+        guard automaticMode, autoRequested, isViewVisible, phase == .active, engine.step == .switchToNinebot, engine.guideAvailable, !engine.saveError else { return }
+        if autoCount == WizardGuidedKeys.automaticPlan.count { engine.stopAutomaticMedia(); return }
+        if !engine.mediaTestActive {
+            guard !attemptedMedia, !engine.guideActive else { return }
+            attemptedMedia = true; engine.startAutomaticMedia(); return
+        }
+        guard !engine.guideActive, !needsAutomaticRetry, automaticGroupCount < WizardGuidedKeys.groupLimit else { return }
+        // Give the user a brief visual transition before the next group.
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        guard !Task.isCancelled, isViewVisible, phase == .active, autoRequested, !engine.guideActive, !needsAutomaticRetry, engine.mediaTestActive else { return }
+        engine.startAutomaticCue()
+    }
+    private func startAutomaticRound() {
+        guard !gattBusy, !BluetoothSurveyController.radioInUse, !engine.saveError, engine.step == .readyBefore else { return }
+        autoRequested = true; attemptedMedia = false; rideStage = 2; autoFinalized = false; retryGroup = 0; autoExportRevision = UUID()
+        engine.updateVehicleProfile(vehicleProfile); engine.startStep1(buttonOnly: false, automaticGuide: true)
+    }
+    private func finishAutomaticRound(visible: Bool? = nil) {
+        guard !autoFinalized, engine.step == .switchToNinebot, !engine.saveError, !rideSaving, !rideProbe.active, !gattBusy, !engine.cancelling else { return }
+        if let visible { engine.startStep2(visible: visible) } else { engine.finishWithoutProjection() }
+        autoFinalized = engine.step == .scanningAfter || engine.step == .done
+    }
     @FocusState private var inputFocus: Bool
 
     private enum Choice { case finish, export, recovery }
@@ -62,10 +106,12 @@ struct OneButtonWizardView: View {
     @State private var storageInventory: WizardLocalFiles.Inventory?
     @State private var vehicleProfile = WizardVehicleProfile()
 
-    init(launchMode: WizardLaunchMode = .full, studioMode: Bool = false, batchMode: Bool = false) {
+    init(launchMode: WizardLaunchMode = .full, studioMode: Bool = false, batchMode: Bool = false, onOpenRecords: ((UUID) -> Void)? = nil) {
         self.launchMode = launchMode
         self.studioMode = studioMode
         self.batchMode = batchMode
+        self.onOpenRecords = onOpenRecords
+        self.mediaFocused = launchMode == .buttons
     }
 
     private var primaryAction: WizardPrimaryAction {
@@ -74,7 +120,7 @@ struct OneButtonWizardView: View {
     }
     private func synchronizeSessionMode() {
         if let savedMode = engine.draft.buttonOnly {
-            mediaFocused = savedMode; mediaExpanded = false; marksExpanded = true
+            mediaFocused = savedMode; mediaExpanded = false; marksExpanded = true; proceedWithoutTone = false
         } else if engine.step == .readyBefore && engine.draft.timeline.isEmpty {
             mediaFocused = launchMode == .buttons
         }
@@ -99,9 +145,9 @@ struct OneButtonWizardView: View {
         if engine.importing || engine.preparingTransfer || engine.cancelling { return "请保持本页打开。" }
         if engine.saveError { return engine.recoveryNeedsChoice ? "点击圆圈选择恢复方式，旧记录及原件仍保留。" : "已有记录不会被主动删除，请重试。" }
         switch engine.step {
-        case .readyBefore: return mediaFocused ? "停车通电，正常连接车辆。点圆形按钮后按逐键提示操作。" : "停车通电，点圆形按钮记录初始状态，再测试按键和投屏。"
+        case .readyBefore: return mediaFocused ? "停车通电，连接车辆；开始后按屏幕提示逐个测试。" : "停车通电，点圆形按钮记录初始状态，再测试按键和投屏。"
         case .scanningBefore, .scanningAfter: return "蓝牙就绪后观察约8秒，请保持本页打开。"
-        case .switchToNinebot: return "按下方当前提示操作；媒体测试可选。完成后点结束，缺失结果按实际情况记录。"
+        case .switchToNinebot: return "按当前提示操作车把，每个键三次。"
         case .done: return batchMode ? "本机记录已保存。刚完成本项就返回任务清单；若这是上次结果，请先新建一轮。" : "本轮已保存。可以直接返回记录页统一导出，也可单独导出。"
         }
     }
@@ -118,7 +164,7 @@ struct OneButtonWizardView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     VStack(alignment: .leading, spacing: 7) {
-                        Text(engine.step == .readyBefore ? (mediaFocused ? "按键与媒体" : "综合采集") : "本轮采集")
+                        Text(engine.step == .readyBefore ? (mediaFocused ? "车把六键测试" : "综合采集") : "本轮采集")
                             .font(.largeTitle.bold())
                             .accessibilityAddTraits(.isHeader)
                         HStack(spacing: 7) {
@@ -134,33 +180,46 @@ struct OneButtonWizardView: View {
                     }
                     // Completed capture keeps its export action ahead of this card.
                     if engine.step == .readyBefore {
-                        if studioMode { StudioPathIllustration(kind: mediaFocused ? .input : .overview) }
-                        else { returnRecommendation }
+                        if studioMode && !mediaFocused { StudioPathIllustration(kind: .overview) }
+                        else if !studioMode { returnRecommendation }
                     }
                     VStack(spacing: 12) {
                         if engine.step == .readyBefore {
                             HStack {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(mediaFocused ? "车把与媒体对照" : "完整采集").font(.headline)
-                                    Text(mediaFocused ? "测试全部按键与媒体响应" : "测试全部按键及投屏状态").font(.subheadline).foregroundStyle(.secondary)
+                                    Text(mediaFocused ? "测试六个实体按键" : "完整采集").font(.headline)
+                                    Text(mediaFocused ? "上、下、左、右、确认、返回" : "测试全部按键及投屏状态").font(.subheadline).foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 0)
                                 Image(systemName: "waveform.path").font(.title2).foregroundStyle(.secondary).accessibilityHidden(true)
                             }
                         }
-                        primaryCircle(diameter: diameter)
-                        Text(statusDetail)
+                        if !automaticMode || engine.step != .switchToNinebot && engine.step != .done || engine.saveError { if engine.step != .switchToNinebot || !mediaFocused || engine.saveError { primaryCircle(diameter: diameter) } }
+                        if (!automaticMode || engine.step != .switchToNinebot && engine.step != .done) && (engine.step != .switchToNinebot || !mediaFocused || engine.saveError) { Text(statusDetail)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if engine.step == .scanningBefore || engine.step == .switchToNinebot || engine.step == .scanningAfter {
+                            .fixedSize(horizontal: false, vertical: true) }
+                        if !automaticMode && (engine.step == .scanningBefore || (!mediaFocused && engine.step == .switchToNinebot) || engine.step == .scanningAfter) {
                             inAppLiveStatusBanner
                         }
-                        if engine.step == .switchToNinebot { operationPanel }
-                        else if engine.step == .done { resultPanel }
-                        if !engine.liveStatus.isEmpty { Text(engine.liveStatus).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center) }
-                        if engine.step == .switchToNinebot {
+                        if engine.step == .switchToNinebot { if automaticMode { automaticPanel } else if mediaFocused { simpleButtonOperationPanel } else { operationPanel } }
+                        else if engine.step == .done {
+                            if automaticMode && !engine.saveError {
+                                StudioAutomaticExportView(sessionID: engine.draft.id).id(autoExportRevision).disabled(presentingOrTransitioning)
+                                Button("补充 NineBotPlay 或系统日志") { openSheet(.importLogs) }.disabled(presentingOrTransitioning).frame(minHeight:44)
+                                Button("查看记录") { if let onOpenRecords { onOpenRecords(engine.draft.id) } else { openSheet(.history) } }.frame(minHeight: 44)
+                                Button("新建一轮") { engine.reset(); synchronizeSessionMode(); startAutomaticRound() }.frame(minHeight:44).disabled(presentingOrTransitioning)
+                            } else if onOpenRecords != nil {
+                                Button("再测一轮") { engine.reset(); synchronizeSessionMode() }.buttonStyle(.bordered).disabled(engine.saveError || presentingOrTransitioning).frame(minHeight: 44)
+                                DisclosureGroup("查看结果 / 单独导出") {
+                                    resultPanel
+                                    Button("单独导出本轮") { openSheet(.choice(.export)) }.disabled(presentingOrTransitioning || engine.saveError).frame(minHeight: 44)
+                                }
+                            } else { resultPanel }
+                        }
+                        if !engine.liveStatus.isEmpty && (!automaticMode || engine.saveError || engine.importing) && (engine.step != .switchToNinebot || !mediaFocused || engine.saveError) { Text(engine.liveStatus).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+                        if engine.step == .switchToNinebot && !mediaFocused && !automaticMode {
                             if let signal = engine.lastLiveSignal {
                                 TraceUXGuide(title: "最近收到 · " + signal.channel, detail: signal.detail + " · 回调不等于实体键确认", symbol: "waveform", tint: TraceAppearance.accent)
                                     .id(signal.id).transition(reduceMotion ? .identity : .opacity)
@@ -199,7 +258,7 @@ struct OneButtonWizardView: View {
                         .accessibilityIdentifier("home.historyDirect")
                     }
                     if engine.step == .readyBefore {
-                        TraceTaskHelp(task: mediaFocused ? .buttons : .full).studioCard()
+                        DisclosureGroup("操作说明") { TraceTaskHelp(task: mediaFocused ? .buttons : .full) }.studioCard()
                         DisclosureGroup("其他设置（可选）") {
                             VStack(alignment: .leading, spacing: 14) {
                                 Toggle("只测车把，不测投屏",isOn:$mediaFocused)
@@ -285,24 +344,51 @@ struct OneButtonWizardView: View {
             isViewVisible = true; engine.appear()
             if let saved = engine.draft.vehicleProfile { vehicleProfile = saved }
             synchronizeSessionMode()
+            if launchMode == .automatic && !engine.saveError && !didEnterAutomatic {
+                didEnterAutomatic = true
+                if engine.step == .done { engine.reset(); synchronizeSessionMode() }
+                if engine.step == .readyBefore && engine.draft.timeline.isEmpty { startAutomaticRound() }
+                else if engine.draft.automaticGuidance == true {
+                    autoRequested = true
+                    let path = StudioStorage.applicationSupport.appendingPathComponent("SessionDiagnostics-v1/ride-" + engine.draft.id.uuidString + ".json")
+                    if FileManager.default.fileExists(atPath: path.path) { rideStage = 2 }
+                }
+            }
         }
+        .task(id: autoTaskKey) { await runAutomaticStep() }
         .onChange(of: engine.draft.id) { _, _ in synchronizeSessionMode() }
         .onChange(of: gatt.phase) { _, _ in engine.gattPhaseChanged() }
         .onChange(of: engine.draft.vehicleProfile) { _, saved in if let saved, saved != vehicleProfile { vehicleProfile = saved } }
         .onChange(of: engine.lastLiveSignal) { _, signal in
-            if let signal, !["系统音量", "音频路由/HFP", "音频中断/语音"].contains(signal.channel) { TraceUXFeedback.data() }
+            guard let signal else { return }
+            if automaticMode {
+                // Feedback only for a real callback inside the current press window.
+                // It is a candidate event, not proof of a specific physical key.
+                if let group = engine.guidedPreview?.groups.last, group.phase == .pressing,
+                   let attempt = group.attempts.last, attempt.contains(signal.elapsedSeconds),
+                   ["系统音量", "媒体遥控", "焦点键盘", "标准控制器", "硬件键盘"].contains(signal.channel) { TraceUXFeedback.data() }
+            } else if !["系统音量", "音频路由/HFP", "音频中断/语音"].contains(signal.channel) { TraceUXFeedback.data() }
         }
         .onChange(of: engine.guidedPreview?.groups.last?.phase) { oldPhase, newPhase in
             guard oldPhase != newPhase, let newPhase else { return }
             switch newPhase {
             // Instructions are shown visually, not with the same pulse as received data.
-            case .pressing, .gap, .awaitingConfirmation: break
+            case .pressing: if automaticMode { TraceUXFeedback.step() }
+            case .gap, .awaitingConfirmation: break
+            case .prompted:
+                if automaticMode, let group = engine.guidedPreview?.groups.last,
+                   group.attempts.reduce(0, { $0 + $1.down + $1.media + $1.volume }) == 0 { TraceUXFeedback.issue() }
             default: break
             }
         }
         .onChange(of: engine.step) { oldStep, newStep in
-            if oldStep != newStep && newStep == .done && !engine.saveError { TraceUXFeedback.saved() }
+            if oldStep != newStep && newStep == .done && !engine.saveError {
+                let groups = engine.draft.operationEvidence?.guidedKeys?.groups ?? []
+                if automaticMode && !groups.isEmpty && groups.flatMap(\.attempts).allSatisfy({ $0.down + $0.media + $0.volume == 0 }) { TraceUXFeedback.issue() }
+                else { TraceUXFeedback.saved() }
+            }
             if newStep == .switchToNinebot {
+                autoFinalized = false
                 if engine.draft.buttonOnly == true { mediaExpanded = false; marksExpanded = true }
                 inputFocus = true
             }
@@ -311,14 +397,20 @@ struct OneButtonWizardView: View {
             if pauseRequested && !cancelling { pauseRequested = false; if !engine.saveError && engine.pauseForReturn() { dismiss() } }
         }
         .onChange(of: engine.saveError) { _, failed in if failed { TraceUXFeedback.issue() } }
-        .onDisappear { leaveView() }
-        .onChange(of: phase) { _, value in engine.sceneChanged(value); if value == .active && engine.step == .switchToNinebot { inputFocus = true } }
+        .onChange(of: rideProbe.active) { _, active in if !active && rideStage == 1 && !rideSaving { saveRide() } }
+        .onDisappear { rideProbe.stop(reason: "viewLeft"); if rideStage == 1 && !rideSaving { saveRide() }; leaveView() }
+        .onChange(of: phase) { _, value in if value == .background { rideProbe.stop(reason: "background"); if rideStage == 1 && !rideSaving { saveRide() }; attemptedMedia = false }; engine.sceneChanged(value); if value == .active && engine.step == .switchToNinebot { inputFocus = true } }
         .onChange(of: inputFocus) { _, value in engine.setFocusedInputAvailable(value) }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in if engine.saveError { engine.retrySave() } }
         .onChange(of: engine.importCompletion) { _, result in
             guard isViewVisible, let result, let request = importRequest, let ticket = presentation.ticket,
                   presentation.stage == .working else { return }
             importRequest = nil
+            if automaticMode {
+                presentation.finish(ticket); autoExportRevision = UUID()
+                exportFeedback = result.success ? "日志已保存，将重新生成本轮 ZIP。" : "部分日志可能未保存，请核对记录后重试。已保留的原件会纳入本轮 ZIP。"
+                return
+            }
             guard result.success, canContinue(request), phase == .active else {
                 presentation.finish(ticket)
                 if result.success { exportFeedback = "日志已保留，请返回后点导出报告与日志。" }
@@ -353,17 +445,17 @@ struct OneButtonWizardView: View {
             // Resolve again at tap time, not from a stale rendered view.
             guard !presentingOrTransitioning else { return }
             switch primaryAction {
-            case .start: guard !gattBusy else { return }; exportFeedback = ""; engine.updateVehicleProfile(vehicleProfile); engine.startStep1(buttonOnly:mediaFocused)
+            case .start: guard !gattBusy, !BluetoothSurveyController.radioInUse else { return }; exportFeedback = ""; proceedWithoutTone = false; if automaticMode { startAutomaticRound() } else { engine.updateVehicleProfile(vehicleProfile); engine.startStep1(buttonOnly:mediaFocused) }
             case .pause: engine.cancelActive()
             case .finish: if engine.guideActive { engine.finishGuided(confirmed:false) }; openSheet(.choice(.finish))
-            case .export: if batchMode { dismiss() } else { openSheet(.choice(.export)) }
+            case .export: if batchMode { dismiss() } else if let onOpenRecords { onOpenRecords(engine.draft.id) } else { openSheet(.choice(.export)) }
             case .retry: if engine.recoveryNeedsChoice { openSheet(.choice(.recovery)) } else { engine.retrySave() }
             case .waiting: break
             }
         } label: {
             ZStack {
                 Circle().fill(LinearGradient(colors: [TraceAppearance.primaryBlue, Color(red: 0.035, green: 0.22, blue: 0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .overlay(Circle().strokeBorder(.white.opacity(0.16), lineWidth: 1))
+                    .overlay { Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 1) }
                 VStack(spacing: 10) {
                     if action == .waiting || action == .pause {
                         ProgressView().tint(.white)
@@ -371,7 +463,7 @@ struct OneButtonWizardView: View {
                         Image(systemName: action == .start ? "waveform" : action == .finish ? "stop.fill" : action == .export ? (batchMode ? "arrow.left" : "square.and.arrow.up") : "arrow.clockwise")
                             .font(.title2.weight(.semibold)).accessibilityHidden(true)
                     }
-                    Text(action == .retry && engine.recoveryNeedsChoice ? "恢复记录" : batchMode && action == .export ? "返回任务清单" : action.title)
+                    Text(action == .retry && engine.recoveryNeedsChoice ? "恢复记录" : batchMode && action == .export ? "返回任务清单" : action == .export && onOpenRecords != nil ? "前往记录" : action.title)
                         .font(.headline.weight(.semibold))
                         .lineLimit(2)
                         .minimumScaleFactor(0.65)
@@ -387,7 +479,7 @@ struct OneButtonWizardView: View {
         .disabled(!action.enabled || presentingOrTransitioning)
         .disabled(gattBusy && action == .start)
         .opacity(action.enabled ? 1 : 0.76)
-        .accessibilityLabel(action == .retry && engine.recoveryNeedsChoice ? "恢复记录" : batchMode && action == .export ? "返回任务清单" : action.accessibilityTitle)
+        .accessibilityLabel(action == .retry && engine.recoveryNeedsChoice ? "恢复记录" : batchMode && action == .export ? "返回任务清单" : action == .export && onOpenRecords != nil ? "前往记录" : action.accessibilityTitle)
         .accessibilityIdentifier(action.identifier)
     }
     /// App 内实时状态与计时条：替代灵动岛扩展，不占额外侧载名额，且可实时查看经过时间、当前阶段与已记录操作数。
@@ -488,6 +580,7 @@ struct OneButtonWizardView: View {
     private func guidedPhaseLabel(_ phase: WizardGuidedPhase) -> String {
         switch phase {
         case .confirmed: return "已完成确认"
+        case .prompted: return "提示已结束（未人工确认）"
         case .cancelled: return "已取消"
         case .interrupted: return "已中断"
         case .awaitingConfirmation: return "待确认"
@@ -590,6 +683,159 @@ struct OneButtonWizardView: View {
         return confirmedCount > 0
             ? "媒体遥控监听中：继续选下一个车把键对照，全部测完点上方蓝圈「结束」。"
             : "第 2 步：先按车把键看下方绿条，再点「上/下/左/右/确认/返回」逐键测三次。"
+    }
+    /// User-facing six-key flow; the evidence monitor is unchanged. A zero-event group is still useful.
+    private var automaticPanel: some View {
+        let group = engine.guidedPreview?.groups.last
+        return VStack(alignment: .leading, spacing: 16) {
+            if autoCount < WizardGuidedKeys.automaticPlan.count {
+                Text("车把测试 · \(min(autoCount + 1, 7))/7").font(.headline)
+                ProgressView(value: Double(autoCount), total: 7).accessibilityLabel("操作提示进度，不代表收到数据")
+                if automaticGroupCount >= WizardGuidedKeys.groupLimit {
+                    Text("本轮重试次数已达上限，请提前保存。").font(.headline)
+                } else if !engine.mediaTestActive {
+                    Text("等待媒体控制连接").font(.title2.bold())
+                    Text("确认系统蓝牙连接了车机，暂停其他音乐，音量保持中间。测试音必须正常启动；返回键本地退出也会记录为待核实。") .font(.subheadline).foregroundStyle(.secondary)
+                    Button("启动测试音并继续") { autoRequested = true; attemptedMedia = true; retryGroup = group?.id ?? 0; engine.startAutomaticMedia() }
+                        .buttonStyle(.borderedProminent).disabled(!engine.guideAvailable)
+                } else if let group, group.phase.active {
+                    let key = guidedKeyName(group.expected)
+                    Image(systemName: group.expected == .up ? "arrow.up" : group.expected == .down ? "arrow.down" : group.expected == .left ? "arrow.left" : group.expected == .right ? "arrow.right" : group.expected == .enter ? "checkmark.circle" : "arrow.uturn.backward")
+                        .font(.system(size: 56, weight: .semibold)).foregroundStyle(TraceAppearance.accent).frame(maxWidth: .infinity)
+                    Text(group.phase == .pressing ? (group.doublePress == true ? "现在快速双击中键" : "现在按一下\(key)键") : group.phase == .preparing ? "准备：\(group.doublePress == true ? "中键双击" : key + "键")" : "松开，等待提示")
+                        .font(.title2.bold()).frame(maxWidth: .infinity).multilineTextAlignment(.center).accessibilityIdentifier("wizard.guided.prompt")
+                    Text("第 \(min(3, max(1, group.attempts.count)))/3 次").font(.headline).monospacedDigit().frame(maxWidth: .infinity)
+                } else if needsAutomaticRetry {
+                    Text("上组提示被中断，请停车后重试。").font(.headline)
+                    Button("重新测试当前键") { retryGroup = group?.id ?? 0; autoRequested = true }.buttonStyle(.borderedProminent)
+                } else { Text(autoRequested ? "准备下一项…" : "继续本轮测试").font(.headline) }
+                if let group {
+                    let hits = group.attempts.reduce(0) { $0 + $1.down + $1.media + $1.volume }
+                    Text(hits > 0 ? "本组收到 \(hits) 条输入回调（候选）" : "本组尚未收到输入回调")
+                        .font(.subheadline.weight(.medium)).foregroundStyle(hits > 0 ? Color.green : Color.orange)
+                    if let attempt = group.attempts.last, let signal = engine.lastLiveSignal,
+                       attempt.contains(signal.elapsedSeconds) { Text("本次最近回调：" + signal.detail).font(.caption).foregroundStyle(.secondary) }
+                }
+                if !autoRequested && engine.mediaTestActive { Button("继续自动测试") { autoRequested = true }.buttonStyle(.borderedProminent) }
+                Button("提前保存（未完成）") { autoRequested = false; if engine.guideActive { engine.finishGuided(confirmed: false) }; finishAutomaticRound() }.font(.subheadline).disabled(rideSaving).accessibilityIdentifier("wizard.auto.partial")
+            } else {
+                Text("按键提示已完成").font(.title2.bold())
+                if let groups = engine.guidedPreview?.groups {
+                    ForEach(groups.filter { $0.phase == .prompted || $0.phase == .confirmed }, id: \.id) { item in
+                        let hits = item.attempts.reduce(0) { $0 + $1.down + $1.media + $1.volume }
+                        HStack {
+                            Text(item.doublePress == true ? "中键双击" : guidedKeyName(item.expected))
+                            Spacer()
+                            Text(hits > 0 ? "\(hits) 条候选回调" : "未收到回调").foregroundStyle(hits > 0 ? Color.green : Color.orange)
+                        }.font(.caption)
+                    }
+                }
+                Text("记录的是实际系统回调；没有回调的键不会被标为成功。") .font(.caption).foregroundStyle(.secondary)
+                if rideStage == 0 {
+                    Text("下一步：真实速度对照").font(.headline)
+                    Text("停车时固定手机，开启精准定位。开始后只记录速度和惯性传感器，不保存经纬度；正常骑行，停稳后结束。最长 120 秒，无需边骑边操作。") .font(.subheadline).foregroundStyle(.secondary)
+                    Button("开始测速采集") { rideProbe.start(sessionID: engine.draft.id); rideStage = 1 }.buttonStyle(.borderedProminent)
+                    Button("本轮不骑行") { rideStage = 2 }.frame(minHeight: 44)
+                } else if rideStage == 1 {
+                    Text(rideProbe.active ? "正在采集速度与运动数据" : "采集已停止，停稳后保存").font(.headline)
+                    Text("定位 \(rideProbe.locationCount) 条 · IMU \(rideProbe.motionCount) 条").font(.caption.monospacedDigit())
+                    if let rideFailure { Text(rideFailure).font(.caption).foregroundStyle(.orange) }
+                    Button(rideSaving ? "正在保存…" : "停稳，结束并保存测速") { saveRide() }.buttonStyle(.borderedProminent).disabled(rideSaving)
+                } else {
+                    Text("最后核对：本轮结束时仪表是否出画？").font(.headline)
+                    Button("有出画，保存整轮") { finishAutomaticRound(visible:true) }.buttonStyle(.borderedProminent).disabled(engine.saveError)
+                    Button("未出画，保存整轮") { finishAutomaticRound(visible:false) }.buttonStyle(.bordered)
+                    Button("本轮未观察投屏") { finishAutomaticRound() }.frame(minHeight:44)
+                }
+            }
+        }
+    }
+    private func saveRide() {
+        guard !rideSaving else { return }
+        rideSaving = true; rideProbe.stop(reason: "operatorStopped")
+        let value = rideProbe.snapshot, root = StudioStorage.applicationSupport
+        Task {
+            do {
+                guard let value else { throw CocoaError(.fileWriteUnknown) }
+                try await Task.detached(priority: .utility) { try EvidenceCatalog.storeDiagnostic(value, id: value.id, kind: "ride", applicationSupport: root) }.value
+                rideStage = 2; rideFailure = nil
+            } catch { rideFailure = "测速记录未保存，请检查空间后重试。" }
+            rideSaving = false
+        }
+    }
+    private var simpleButtonOperationPanel: some View {
+        let guide = engine.guidedPreview ?? engine.draft.operationEvidence?.guidedKeys
+        let completed = guide?.completedRequiredCount ?? 0
+        let active = engine.guideActive
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("已操作 \(completed) / 6 个键").font(.headline.monospacedDigit())
+                Spacer(minLength: 4)
+                Text("记录中").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            }
+            if engine.draft.operationEvidence?.simulated == true { Text(engine.draft.operationEvidence?.callbackSummary ?? "模拟观察").font(.caption).accessibilityIdentifier("wizard.operationStatus") }
+            ProgressView(value: Double(completed), total: 6).accessibilityLabel("已人工确认操作的按键数，不代表捕获成功")
+            if !active && completed == 0 && !engine.mediaTestActive && !proceedWithoutTone && guide?.groups.isEmpty != false && engine.guideAvailable {
+                Text("先开启测试音").font(.title2.bold())
+                Text("车把的切歌和确认键可能通过音乐指令发送。暂停其他音乐，音量调到中间，再点下方按钮。")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Button { engine.toggleMediaTest(); inputFocus = true } label: {
+                    Label("播放测试音", systemImage: "speaker.wave.2").frame(maxWidth: .infinity, minHeight: 44)
+                }.buttonStyle(.borderedProminent).accessibilityIdentifier("wizard.mediaTest")
+                if let media = engine.draft.operationEvidence?.mediaCapture, (media.counts["testBlocked"] ?? 0) > 0 || (media.counts["testFailed"] ?? 0) > 0 {
+                    Text("测试音未启动。暂停其他音频后重试，或继续记录非媒体输入。") .font(.caption).foregroundStyle(.orange)
+                }
+                Button("不播放，继续测试") { proceedWithoutTone = true; inputFocus = true }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            } else {
+                if !active && completed < 6 && !engine.mediaTestActive {
+                    Button { engine.toggleMediaTest(); inputFocus = true } label: { Label("开启测试音", systemImage: "speaker.wave.2").frame(minHeight: 44) }
+                        .buttonStyle(.bordered).disabled(!engine.guideAvailable).accessibilityIdentifier("wizard.mediaTest")
+                }
+                guidedKeyPanel
+            }
+            if let signal = engine.lastLiveSignal {
+                Text("最近收到：" + signal.detail).font(.subheadline.weight(.medium)).foregroundStyle(TraceAppearance.accent)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else { Text("尚无系统回调；仍可按提示完成。") .font(.subheadline).foregroundStyle(.secondary) }
+            if !engine.guideAvailable && !active { Text("当前无法启动下一组。请检查保存状态、回到前台，或结束并保留现有记录。") .font(.caption).foregroundStyle(.orange) }
+            if !active {
+                Button {
+                    guard !presentingOrTransitioning, !gattBusy else { return }
+                    if completed == 6 { engine.finishWithoutProjection() } else { openSheet(.choice(.finish)) }
+                } label: { Label(completed == 6 ? "完成并保存" : "提前结束并保存", systemImage: "checkmark.circle").frame(maxWidth: .infinity, minHeight: 44) }
+                    .buttonStyle(.borderedProminent).disabled(engine.saveError || presentingOrTransitioning || gattBusy)
+                    .accessibilityIdentifier("wizard.end")
+            }
+            Text("轻点恢复输入观察").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle()).onTapGesture { inputFocus = true }
+                .focusable().focused($inputFocus)
+                .onKeyPress(keys: [.upArrow,.downArrow,.leftArrow,.rightArrow,.return,.escape,.space,.tab,.delete,.deleteForward,.home,.end,.pageUp,.pageDown], phases: [.down,.repeat,.up]) { press in
+                    if let element = publicKeyElement(press.key) {
+                        engine.observeFocusedKey(element, phase: press.phase == .up ? .up : press.phase == .repeat ? .repeated : .down)
+                        return .handled
+                    }
+                    return .ignored
+                }.onAppear { inputFocus = true }.onDisappear { inputFocus = false; engine.setFocusedInputAvailable(false) }
+                .accessibilityIdentifier("wizard.inputArea")
+            DisclosureGroup("采集详情", isExpanded: $techDetailsExpanded) {
+                if let op = engine.draft.operationEvidence {
+                    Text(op.callbackSummary).font(.caption).accessibilityIdentifier("wizard.operationStatus")
+                    if let media = op.mediaCapture, let volume = media.lastVolume {
+                        Text("系统音量：\(Int((volume * 100).rounded()))%") .font(.caption)
+                        if volume <= 0.05 || volume >= 0.95 { Text("音量接近上下限，请手动调整后再测。") .font(.caption).foregroundStyle(.orange) }
+                    }
+                    if let probe = op.inputProbe {
+                        Text("控制器 \(probe.controllerCount) · 键盘 \(keyboardStatusLabel(probe.keyboardStatus))").font(.caption)
+                        Button("切换键盘监听路径") { engine.toggleKeyboardRoute(); inputFocus = true }.disabled(active).frame(minHeight: 44)
+                    }
+                    if let capture = op.inputCapture, let dropped = capture.queueDroppedEvents, dropped > 0 { Text("输入队列丢失 \(dropped) 条事件") .font(.caption).foregroundStyle(.orange) }
+                    if op.limitReached { Text("已达到采集限制；已有数据保留。") .font(.caption).foregroundStyle(.orange) }
+                }
+                if engine.mediaTestActive { Button("停止测试音") { engine.toggleMediaTest(); inputFocus = true }.disabled(active).frame(minHeight: 44) }
+                Text("系统回调、媒体回调和人工操作分别保存；不能证明每次物理按键已到达手机。") .font(.caption).foregroundStyle(.secondary)
+            }.font(.subheadline).disabled(active)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
     private var operationPanel: some View {
         VStack(spacing: 10) {
@@ -725,34 +971,20 @@ struct OneButtonWizardView: View {
         let group=guide?.groups.last
         return VStack(spacing:10) {
             let ordered: [WizardInputKind] = [.up,.down,.left,.right,.enter,.escape]
-            let next = ordered.first { kind in guide?.groups.contains(where: { $0.expected == kind && $0.phase == .confirmed }) != true }
+            let next = guide?.nextRequiredKey ?? (guide == nil ? ordered.first : nil)
             if let next, !engine.guideActive {
                 Button("测试下一个：\(guidedKeyName(next))键") {
                     if engine.mediaTestActive { engine.renewMediaTest() }
                     engine.markExpectedInput(next); inputFocus = true
-                }.buttonStyle(.borderedProminent).controlSize(.large).disabled(!engine.guideAvailable)
+                }.buttonStyle(.borderedProminent).controlSize(.large).disabled(!engine.guideAvailable || (guide?.groups.count ?? 0) >= WizardGuidedKeys.groupLimit)
                     .accessibilityIdentifier("wizard.nextKey")
+                if (guide?.groups.count ?? 0) >= WizardGuidedKeys.groupLimit { Text("已达本轮重测上限，请保存已有记录。 ").font(.caption).foregroundStyle(.orange) }
+                if let group, group.phase == .interrupted || group.phase == .cancelled { Text("上一组未完成，可重新测试。 ").font(.caption).foregroundStyle(.orange) }
             } else if next == nil && !engine.guideActive {
                 Text("六个键均已完成操作记录，可结束采集。").font(.headline)
             }
-            Text("跟着提示，每次只按一下并松开，共三次。") .font(.caption)
-            DisclosureGroup("手动选择 / 重测某个键") {
-            LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible()),GridItem(.flexible())],spacing:8) {
-                ForEach([WizardInputKind.up,.down,.left,.right,.enter,.escape],id:\.self) { kind in
-                    Button { engine.markExpectedInput(kind);inputFocus=true } label: {
-                        VStack(spacing:4) {
-                            Text(guidedKeyName(kind)).font(.headline)
-                            if guide?.groups.contains(where:{$0.expected == kind && $0.phase == .confirmed}) == true {
-                                Text("已做过对照").font(.caption2)
-                            }
-                        }.frame(maxWidth:.infinity,minHeight:44)
-                    }.buttonStyle(.borderedProminent).tint(group?.expected == kind && engine.guideActive ? .blue : .gray)
-                    .disabled(engine.guideActive || !engine.guideAvailable || (guide?.groups.count ?? 0) >= WizardGuidedKeys.groupLimit)
-                    .accessibilityIdentifier("wizard.guided."+kind.rawValue)
-                }
-            }
-            }
-            if let group {
+            if engine.guideActive { Text("每次只按一下并松开，共三次。") .font(.caption).foregroundStyle(.secondary) }
+            if let group, group.phase.active || !mediaFocused {
                 let key=guidedKeyName(group.expected)
                 let title: String = {
                     switch group.phase {
@@ -761,6 +993,7 @@ struct OneButtonWizardView: View {
                     case .gap:return "松开，等待下一次提示"
                     case .awaitingConfirmation:return "三次提示结束 · 你实际按完了吗？"
                     case .confirmed:return "「\(key)」三次操作已由你确认"
+                    case .prompted:return "「\(key)」提示已结束，回调以证据为准"
                     case .cancelled:return "已取消 · 保留已记录数据"
                     case .interrupted:return group.interruption == .timerDelayed ? "提示延迟过久 · 请重新测试「\(key)」" : "提示中断 · 请重新测试「\(key)」"
                     }
@@ -798,8 +1031,31 @@ struct OneButtonWizardView: View {
                     }
                 }
             }
-            if engine.draft.captureBuild != "0.9.49-B77" { Text("历史采集版本不能用于本版本验收，请结束并新建一轮。 ").font(.caption2).foregroundStyle(.orange) }
-            Text("已记录 \(guide?.groups.filter { $0.phase == .confirmed }.count ?? 0) 组。人工确认不等于抓到信号。").font(.caption2).foregroundStyle(.secondary)
+            if mediaFocused, let group, group.phase == .confirmed {
+                let hits = group.attempts.reduce(0) { $0 + $1.down + $1.media + $1.volume }
+                Text("\(guidedKeyName(group.expected))键：已操作 · " + (hits > 0 ? "收到 \(hits) 条回调候选" : "未收到回调"))
+                    .font(.caption).foregroundStyle(hits > 0 ? Color.secondary : Color.orange)
+            }
+            if !engine.guideActive {
+            DisclosureGroup("手动选择 / 重测某个键") {
+            LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible()),GridItem(.flexible())],spacing:8) {
+                ForEach([WizardInputKind.up,.down,.left,.right,.enter,.escape],id:\.self) { kind in
+                    Button { if engine.mediaTestActive { engine.renewMediaTest() }; engine.markExpectedInput(kind);inputFocus=true } label: {
+                        VStack(spacing:4) {
+                            Text(guidedKeyName(kind)).font(.headline)
+                            if guide?.groups.contains(where:{$0.expected == kind && $0.phase == .confirmed}) == true {
+                                Text("已做过对照").font(.caption2)
+                            }
+                        }.frame(maxWidth:.infinity,minHeight:44)
+                    }.buttonStyle(.borderedProminent).tint(group?.expected == kind && engine.guideActive ? .blue : .gray)
+                    .disabled(engine.guideActive || !engine.guideAvailable || (guide?.groups.count ?? 0) >= WizardGuidedKeys.groupLimit)
+                    .accessibilityIdentifier("wizard.guided."+kind.rawValue)
+                }
+            }
+            }
+            }
+            if engine.draft.captureBuild != "0.9.69-B97" { Text("历史采集版本不能用于本版本验收，请结束并新建一轮。 ").font(.caption2).foregroundStyle(.orange) }
+            if !mediaFocused { Text("已记录 \(guide?.groups.filter { $0.phase == .confirmed }.count ?? 0) 组。人工确认不等于抓到信号。").font(.caption2).foregroundStyle(.secondary) }
         }
     }
     private var resultPanel: some View {
@@ -964,10 +1220,15 @@ struct OneButtonWizardView: View {
             List {
                 switch item {
                 case .finish:
-                    Section("确认仪表实际结果") {
+                    if mediaFocused {
+                        Section("提前结束测试？") {
+                            Button("保存已完成的按键记录") { select(.finishWithoutProjection, sheetID: sheetID) }.accessibilityIdentifier("wizard.notTested")
+                        }
+                    } else { Section("确认仪表实际结果") {
                         Button("仪表已出画") { select(.finish(true), sheetID: sheetID) }.accessibilityIdentifier("wizard.visible")
                         Button("未出画 / 连接失败") { select(.finish(false), sheetID: sheetID) }.accessibilityIdentifier("wizard.missing")
                         Button("本轮仅测按键 / 未测试投屏") { select(.finishWithoutProjection, sheetID: sheetID) }.accessibilityIdentifier("wizard.notTested")
+                    }
                     }
                     Text("确认后自动结束操作阶段观察并完成最后一次 BLE 与网络状态观察。")
                         .font(.caption).foregroundStyle(.secondary)
@@ -1270,7 +1531,7 @@ struct OneButtonWizardView: View {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("NineBotTrace-Export-" + UUID().uuidString, isDirectory: true)
         do {
             guard text.utf8.count < 1_000_000 else { throw CocoaError(.fileWriteOutOfSpace) }
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             // Report-only export uses the same local integrity manifest format.
             // No originals are read or copied on this route.
             let store = LocalCaptureStore(root: directory)

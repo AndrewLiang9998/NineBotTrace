@@ -38,7 +38,8 @@ struct CaptureGuide:View {
     var body:some View {
         List {
             Section {
-                Text("MMAX2 三步采集").font(.title2.bold())
+                Text("系统日志专项").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text("仅用于认证、启动、保活的时间线和日志；车速采集请使用首页「开始车速采集」。").font(.subheadline).foregroundStyle(.secondary)
                 TraceUXGuide(title: capture.failed ? "需要恢复记录" : capture.running ? "跟随当前步骤" : capture.session == nil ? "选择目标并准备系统日志" : "补充本轮系统日志",
                              detail: capture.failed ? "重试保存或读取，旧文件保留。" : capture.running ? "操作后按屏幕提示记录实际结果。" : capture.session == nil ? "按 Apple 指引开启诊断；停车后开始。" : "按需补充系统日志；已保存的时间线可最后统一导出。")
                 Button("可选：设置脱敏摘要上传"){activeSheet = .uploadSettings}.disabled(capture.running || capture.copying || transferBusy)

@@ -1,6 +1,0 @@
-Swift frontend parse: 49 files PASS (not Apple SDK type checking).
-Xcode project references: PASS (27 app sources, 5 resources).
-NoRoot scope guard: PASS.
-All Tools shell syntax: PASS.
-Expected unsigned IPA: NineBotTrace-0.9.43-B71-unsigned.ipa.
-Apple SDK, simulator UI, signing/install, physical vehicle: not executed.

@@ -16,3 +16,6 @@ xcuserdata/
 *.x963
 .env
 __pycache__/
+*.xcresult/
+.pytest_cache/
+*.log

@@ -7,7 +7,7 @@ from collections import Counter
 KEYS={'up','down','left','right','enter','escape','space'}
 ACTIVE={'preparing','pressing','gap','awaitingConfirmation'}
 TIMED={'preparing','pressing','gap'}
-TERMINAL={'confirmed','cancelled','interrupted'}
+TERMINAL={'confirmed','prompted','cancelled','interrupted'}
 COUNTERS=('down','up','repeated','media','volume')
 
 def num(v,lo,hi):return type(v) in (int,float) and lo<=v<=hi and math.isfinite(v)
@@ -24,7 +24,7 @@ def sanitize_guided_keys(value,*,finished=False):
         require(isinstance(g,dict));phase=g.get('phase');expected=g.get('expected');start=g.get('startedSeconds');end=g.get('endedSeconds');due=g.get('deadline');attempts=g.get('attempts')
         require(type(phase) is str and phase in ACTIVE|TERMINAL and type(expected) is str and expected in KEYS and integer(g.get('id'),i+1,i+1) and num(start,previous,900) and start<900 and isinstance(attempts,list) and len(attempts)<=3)
         interruption=g.get('interruption');media=g.get('mediaTestAtStart')
-        require(type(media) is bool and ((phase=='interrupted' and type(interruption) is str and interruption in {'timerDelayed','background','sessionEnded','checkpoint','timeLimit','storageError'}) or (phase!='interrupted' and interruption is None)))
+        require(type(media) is bool and ((phase=='interrupted' and type(interruption) is str and interruption in {'timerDelayed','background','sessionEnded','checkpoint','timeLimit','storageError','mediaUnavailable'}) or (phase!='interrupted' and interruption is None)))
         if phase in ACTIVE:require(not finished and i==len(value['groups'])-1 and end is None)
         else:require(num(end,start,900))
         if phase in TIMED:require(num(due,start,900))
@@ -38,8 +38,11 @@ def sanitize_guided_keys(value,*,finished=False):
         if phase=='preparing':require(not rows)
         if phase=='pressing':require(bool(rows) and due==last)
         if phase=='gap':require(1<=len(rows)<=2 and due>=last)
-        if phase in ('confirmed','awaitingConfirmation'):require(len(rows)==3 and all(abs(a['endSeconds']-a['startSeconds']-2.5)<0.000001 for a in rows))
+        if phase in ('confirmed','prompted','awaitingConfirmation'):require(len(rows)==3 and all(abs(a['endSeconds']-a['startSeconds']-2.5)<0.000001 for a in rows))
         row={'id':i+1,'expected':expected,'startedSeconds':start,'phase':phase,'attempts':rows,'mediaTestAtStart':media}
+        if 'doublePress' in g:
+            require(type(g['doublePress']) is bool and (not g['doublePress'] or expected=='enter'))
+            row['doublePress']=g['doublePress']
         if interruption is not None:row['interruption']=interruption
         if due is not None:row['deadline']=due
         if end is not None:row['endedSeconds']=end

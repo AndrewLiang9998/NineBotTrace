@@ -8,11 +8,37 @@ import NetworkExtension
 import Darwin
 import GameController
 
-@main struct NineBotTraceApp: App {
-    init() {
-        GATTObservationController.shared.activateRestorationCentralIfNeeded()
+@MainActor
+final class NineBotTraceAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // Only activate CoreBluetooth synchronously at launch if iOS relaunched the app for BLE restoration.
+        if CBCentralManager.authorization == .allowedAlways {
+            SpeedVehicleConnection.shared.activateRestorationIfNeeded()
+        }
+        if launchOptions?[.bluetoothCentrals] != nil {
+            GATTObservationController.shared.activateRestorationCentralIfNeeded()
+        }
+        return true
     }
-    var body:some Scene { WindowGroup { TraceHome() } }
+    func applicationProtectedDataDidBecomeAvailable(_ application:UIApplication) {
+        SpeedVehicleConnection.shared.protectedDataBecameAvailable()
+    }
+}
+
+@main struct NineBotTraceApp: App {
+    @UIApplicationDelegateAdaptor(NineBotTraceAppDelegate.self) private var appDelegate
+    var body: some Scene {
+        WindowGroup {
+            TraceHome()
+                .task {
+                    // Defer BLE restoration activation until after the first SwiftUI frame renders,
+                    // and avoid triggering a Bluetooth permission prompt on first launch.
+                    if CBCentralManager.authorization == .allowedAlways {
+                        GATTObservationController.shared.activateRestorationCentralIfNeeded()
+                    }
+                }
+        }
+    }
 }
 // Shared presentation tokens. System surfaces remain adaptive to light/dark mode.
 enum TraceAppearance {
@@ -52,8 +78,8 @@ enum TraceAppearance {
     }
 }
 private struct TraceSuccessTick: Shape {
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
+    func path(in rect: CGRect) -> SwiftUI.Path {
+        var p = SwiftUI.Path()
         p.move(to: CGPoint(x: rect.width * 0.25, y: rect.height * 0.52))
         p.addLine(to: CGPoint(x: rect.width * 0.43, y: rect.height * 0.69))
         p.addLine(to: CGPoint(x: rect.width * 0.75, y: rect.height * 0.34))
@@ -164,16 +190,27 @@ struct TraceTaskGuideContent {
     let recovery: String
 }
 enum TraceTaskGuide: String, CaseIterable, Identifiable {
-    case handlebar, full, buttons, returnLab, radio, gatt, projection, logs, pklg, network, records, history, legacyKeys, legacyProjection, legacyCapture, upload, uploadSetup, feedback, mac
+    case speed, vehicleLink, handlebar, full, buttons, returnLab, radio, gatt, projection, logs, pklg, network, records, history, legacyKeys, legacyProjection, legacyCapture, upload, uploadSetup, feedback, mac
     var id: String { rawValue }
     var content: TraceTaskGuideContent {
         switch self {
+        case .speed: return .init(title: "车速采集", symbol: "speedometer", steps: [
+            ("连接", "停车通电，打开蓝牙。选择自己的 MMAX2；首次按提示授权，以后自动验证已有授权。"),
+            ("停车测试", "点击「下一步 · 停车测试」。按提示允许定位、运动权限，保持静止，等待自动选择稳定频率。"),
+            ("骑行采集", "默认 3 分钟，可选 30 或 120 分钟。固定手机，点击「下一步 · 骑行采集」，等到出发提示再骑行；期间保持前台，不操作手机。"),
+            ("保存导出", "安全停车后查看结果，点「下一步 · 存储到文件」或分享 ZIP。取消存储不会删除本机原件。"),
+        ], recovery: "蓝牙断线会尝试恢复；缺少数据、退到后台、存储不足时保留已有原件并明确提示。不确定时停车后重试；旧 ZIP 失败可在记录页处理。")
+        case .vehicleLink: return .init(title: "车辆 BLE 连接", symbol: "antenna.radiowaves.left.and.right", steps: [
+            ("进入", "在首页展开「连接设置」，选择「车辆 BLE 连接」。"),
+            ("确认车辆", "核对自己的 MMAX2。旧绑定可能需要确认一次车型，首次授权需按提示短按 P 键。"),
+            ("连接验证", "等待长期授权、原厂车速和写盘验证；可仅保存连接退出，或下一步开始测速。"),
+        ], recovery: "普通超时先重试连接，不清除凭据；只有明确需要重新授权时才确认。不要为测试而清理正常的 Keychain 授权。")
         case .handlebar: return .init(title: "车把采集", symbol: "gamecontroller", steps: [
-            ("准备车辆", "停车通电，按平时方式连接车辆与手机。"),
-            ("建立对照", "点「测确认键」，在车把上按确认键三次，每次松开。"),
-            ("测试返回", "点「测返回键」，在车把上按返回键三次，并记录仪表实际反应。"),
-            ("保存证据", "点「停止并保存」；回任务清单继续，最后统一导出。需要时补充同轮系统日志。"),
-        ], recovery: "没有回调：先确认连接、点观察区恢复焦点；仍无回调就保存零事件记录，补充同轮系统日志。屏幕标记不算实体输入。")
+            ("准备车辆", "停车通电，确认系统蓝牙媒体连接，暂停其他音乐，音量适中。"),
+            ("开始车把采集", "在首页进入「开始车把采集」，等待连接基线及测试音准备。"),
+            ("按提示逐键测试", "在实体车把上完成屏幕要求的方向、确认（含双击对照）和返回操作。只确认实际完成的操作，零回调也保留。"),
+            ("保存证据", "等待自动保存，选择存储到文件或分享 ZIP。单独核对返回键时，使用返回键专项。"),
+        ], recovery: "没有回调：停车后核对媒体连接及焦点，按提示保留零事件或复测。人工确认不等于实体输入。")
         case .full: return .init(title: "综合采集", symbol: "waveform.path.ecg", steps: [
             ("准备", "停车通电，保持正常车辆连接；车型资料可选。"),
             ("记录初始状态", "点蓝色圆形按钮，保持本页，等初始观察结束。"),
@@ -283,6 +320,7 @@ enum TraceTaskGuide: String, CaseIterable, Identifiable {
 struct TraceTaskHelp: View {
     let task: TraceTaskGuide
     @State private var expanded = false
+    init(task: TraceTaskGuide) { self.task = task }
     var body: some View {
         let content = task.content
         DisclosureGroup(isExpanded: $expanded) {
@@ -342,6 +380,7 @@ private struct TraceFeatureRow: View {
     }
 }
 
+@MainActor
 struct TraceHome: View {
     var body: some View {
         CaptureStudioView()
@@ -382,6 +421,7 @@ struct TraceProjectAboutView: View {
 
 // Specialist pages are intentionally not collection shortcuts. Keep legacy
 // stores reachable without listing their overlapping workflows on this screen.
+@MainActor
 struct UnifiedAdvancedTools: View {
     @AppStorage("trace.stepFeedback") private var stepFeedback = true
     @AppStorage("trace.dataFeedback") private var dataFeedback = true
@@ -438,9 +478,6 @@ struct UnifiedAdvancedTools: View {
                     Link(destination: URL(string: "https://developer.apple.com/documentation/network/recording-a-packet-trace")!) {
                         TraceFeatureRow(title: "Mac 网络采集", subtitle: "通过 USB 记录本人 iPhone 的网络诊断", icon: "network")
                     }
-                    NavigationLink { StudioGuideView() } label: {
-                        Label("使用帮助", systemImage: "questionmark.circle").frame(minHeight: 44)
-                    }.accessibilityIdentifier("studio.help")
                     Link(destination: URL(string: "https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios")!) {
                         Label("Apple 日志说明", systemImage: "doc.text").frame(minHeight: 44)
                     }
@@ -566,8 +603,8 @@ struct GuidedTrace:View {
                             Text(stepItem.name).font(.caption.weight(.semibold))
                         }
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(currentStep == stepItem.id ? Color.accentColor : Color.secondary.opacity(0.14))
-                        .foregroundStyle(currentStep == stepItem.id ? .white : .secondary)
+                        .background { currentStep == stepItem.id ? Color.accentColor : Color.secondary.opacity(0.14) }
+                        .foregroundStyle(currentStep == stepItem.id ? Color.white : Color.secondary)
                         .clipShape(Capsule())
                     }
                 }

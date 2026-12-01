@@ -1,21 +1,18 @@
-# R14 B77 Features and evidence levels
+# B97 features — v0.9.69 / Build 97
 
-[Home](../README.en.md) · [中文](功能全览.md)
+> Current build: B97-R2 slim source edition (v0.9.69 / Build 97). B96 UI and B95 capture core are unchanged. Native Apple SDK build verification remains required.
 
-| Entry | Purpose | Evidence boundary |
+
+[Home](../README.en.md) · [中文](功能全览.md) · [Guide](UserGuide.en.md)
+
+| Entry | Capability | Evidence boundary |
 |---|---|---|
-| Start capture | Public input feedback and known-key / Back comparison | iOS-delivered events are not complete classic HID traffic |
-| Guided round | Three goals, resume, repeat, skip, verify relevant files | Task progress is not a protocol success rate |
-| Full capture / buttons & media | Baseline, operation context, 17 media commands and public input | Manual marks and self-tests are not hardware events |
-| Back-key lab | Compare known keys, dashboard modes, short/long/double press | Candidate 0x80 is not a confirmed physical Back report |
-| Advertisements | Authorized target's raw fields, RSSI, timestamps, loss flags | No unrestricted cross-app BLE observation |
-| Read-only GATT | Accessible peripheral, selected notification characteristics, baseline, capture, verify | No vehicle command writes or authentication bypass |
-| Projection/network | Public phone context and user-marked dashboard outcome | Reachability does not prove a working video protocol |
-| System logs/PKLG | Retain originals, offline inspection, derived summary and source link | Unknown data stays unknown |
-| Endpoint comparison | One authorized endpoint, before/after results retained | TCP reachability does not prove UDP projection |
-| Evidence library | Search, select current round, stage ZIP creation and validate, retry | Hashes verify bytes, not physical event identity |
-| Guides and feedback | 19 contextual guides, independent haptic settings, animated checks, origin page | Native haptics/motion require device testing; origin is not a signature |
+| Start speed capture | Remembered authorization, OEM speed, GPS, fused motion, raw accelerometer/gyro; automatic rate selection; 3/30/120-minute segmented capture | MMAX2 profile; 2–50 Hz BLE and 100 Hz motion are targets, not confirmed controller refresh |
+| Connection settings → Vehicle BLE | Verify authorization, fresh telemetry and storage; continue to speed capture or save connection only | Own vehicle, explicit authorization; no bypass |
+| Start handlebar capture | Public input, media comparison, known-key and Back observations | Manual marks and self-tests are not physical input |
+| Specialist tools | Handlebar-only, Back comparison, guided batch | Step progress is not protocol success |
+| Advanced tools | Full capture, advertisements, accessible GATT, projection/network, log and PKLG import, legacy tools, feedback | Public app data or authorized external logs |
+| Records | Preserve originals, resume pending export, select evidence, validate ZIP | Hashes are byte integrity, not physical accuracy |
+| Desktop companion | B95 strict speed analysis, multi-anchor HCI comparison, supported ANT BLE24/BLE3 read-only collection | External optional tools; not a live iPhone BMS driver |
 
-![Interactive prototype render](images/r14/02-tools.jpg)
-
-Only test parked authorized vehicles. Obtain system logs through supported Apple methods. Do not interpret missing observations as absence of vehicle transmissions. Historical B65 evidence is separate from R14 source validation.
+Twenty-one contextual help topics. Blue connection pulse respects Reduce Motion; phase haptics retained, no added sound or vibration during ride. The current UI demo is synthetic. See [Current verification](../Verification/README.md).

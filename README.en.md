@@ -1,65 +1,40 @@
-# NineBotTrace · Vehicle Diagnostics & Evidence Capture
+# NineBotTrace — vehicle diagnostics and evidence capture
 
-[简体中文](README.md) · [Features](Documentation/Features.en.md) · [User guide](Documentation/UserGuide.en.md) · [Attribution](ATTRIBUTION.md)
+> Current build: B97-R2 slim source edition (v0.9.69 / Build 97). B96 UI and B95 capture core are unchanged. Native Apple SDK build verification remains required.
 
-**NoRoot R14 · v0.9.49 / Build 77 · iPhone · iOS 17+**
 
-NineBotTrace is an independent diagnostic and evidence collection tool for compatible Ninebot vehicles. It brings public handlebar input, Bluetooth advertisements, read-only GATT notifications, projection context, user-supplied system logs and offline analysis into one local evidence workflow. Follow the guided steps, save each result locally and export one verified bundle at the end. No jailbreak is required.
+**NoRoot · v0.9.69 / Build 97 · iPhone · iOS 17+**
 
-> Source candidate. This main-branch publication performs static preflight and browser-prototype checks only. No Xcode build, IPA generation, signing, installation or vehicle acceptance is claimed.
+[中文](README.md) · [Features](Documentation/Features.en.md) · [User guide](Documentation/UserGuide.en.md) · [Attribution](ATTRIBUTION.md)
 
-## Interface preview
+B96 improves the user-facing workflow without changing the B95 BLE, credential, storage, or telemetry protocol. Speed and handlebar capture have distinct home entries; engineering details are collapsed by default. The app UI uses Chinese labels. [Interactive B96 UI demonstration](Documentation/preview/index.html) is synthetic and does not connect to hardware.
 
-![R14 Home, capture goals and live feedback](Documentation/images/r14/01-capture.jpg)
+## Speed capture
 
-![R14 Bluetooth, projection and log tools](Documentation/images/r14/02-tools.jpg)
+Park safely, power on and enable Bluetooth. The remembered authorized vehicle opens the speed connection flow automatically by default; disable this in Connection settings if desired. Select your own MMAX2 and approve the first authorization; press P only when instructed. After verified connection, tap **下一步 · 停车测试** (stationary test), then **下一步 · 骑行采集** (ride capture), then **下一步 · 存储到文件** (save to Files). Default duration 3 minutes; choose 30 or 120 minutes while parked. Secure the phone, wait for the ride-ready instruction, keep the app foreground and do not touch it while moving. Early stop requires confirmation that you are parked. Data is saved locally before export; cancelling the file picker retains the local archive.
 
-![R14 Evidence selection and staged ZIP export](Documentation/images/r14/03-export.jpg)
+Target BLE polling rates span 2–50 Hz, automatically tested. Three motion streams request 100 Hz each; neither rate is a guarantee of actual delivery or controller refresh. Segmented capture has a 1 GiB session limit and may end early on storage issues. Advanced diagnostics retains source counts, observed rates, timeouts, host-side RTT and write metrics. [B96 usage](Documentation/UserGuide.en.md).
 
-Rendered from the supplied interactive HTML prototype with demonstration data; these are not native iPhone screenshots. [Download and open the interactive preview locally](Documentation/preview/index.html). Actual iPhone haptics and animations remain to be tested on-device.
+## Other tools
 
-## Features
+Handlebar capture, Back-key comparison, advertisements, accessible GATT notifications, projection context, authorized endpoint comparison, user-supplied system logs and PKLG analysis remain available. Use separate sessions, follow contextual help, and consolidate files in Records. Manual marks, self-tests and absent coverage are not physical evidence.
 
-| Module | What it does |
-| --- | --- |
-| Handlebar and Back key | Records public keyboard, controller, pointer and media observations separately from manual dashboard markers |
-| Guided round | Three goals: handlebar keys, projection/connectivity, or full capture; resume, skip and retry steps |
-| Bluetooth advertisements | Retains selected authorized target's advertisement fields, RSSI, timestamps and bytes |
-| Read-only GATT | Select an accessible peripheral and notification characteristics, establish baseline, record and finalize |
-| Projection and network | Phone-side context and manual dashboard outcome; single authorized endpoint comparison |
-| System logs | Retain user-provided PKLG, sysdiagnose, PCAP/PCAPNG and JSON originals for offline analysis |
-| Evidence library | Select local records, validate originals, generate ZIP with staged progress, save/share and retry |
-| Interaction | 19 contextual guides, real data counters, throttled haptics, animated checks and Reduce Motion support |
+## Source maintenance
 
-## Quick start
+This slim edition retains the active app, current guides, current demo, required attribution/licenses and executable verification. Superseded standalone test drivers, historical designs, duplicated guides, old patch tooling and generated logs are outside the working tree. Legacy evidence readers and active regressions are retained. Keep generated output in `build/` or Actions artifacts.
 
-1. Park safely and power on your vehicle. Keep normal connections. Select a guided round on Home or start an individual handlebar capture.
-2. Follow the current instruction. Stop and save locally, return to the task list, then confirm the relevant files or record no result / skip. Wait for Bluetooth and pending writes before switching tools.
-3. Open Records, select this round's candidates, review the files, generate the ZIP and wait for verification. Save to Files or share once. Split oversized bundles when necessary.
+## Build and verification
 
-[Detailed guide](Documentation/UserGuide.en.md) · [MMAX2 and Mac notes (Chinese)](MMAX2_手机采集与Mac分析.md)
+B97-R2 build-entry revision: `--device` checks both configurations, `--release` checks iPhoneOS Release only. Logs are collected in `build/native-compile-*/CompileDiagnostics.zip`. Native Apple compilation is not verified.
 
-## Build and verify
+Open `NineBotTrace.xcodeproj` on macOS with Xcode 16+ (Swift 6 or newer compiler, Swift 5 language mode), configure signing using the same team and bundle ID to preserve access to existing evidence where possible, and install on iOS 17+. An unsigned IPA is not an installable signed product. Back up evidence before upgrading.
 
-Open `NineBotTrace.xcodeproj` in full Xcode on macOS, select the NineBotTrace scheme and configure your development signing. Requires iOS 17+ SDK. Run the following only when appropriate:
-
-```bash
+```sh
 python3 Tools/verify_xcode_project.py
 python3 Tools/verify_scope.py
-bash Tools/build_iphoneos.sh     # macOS, unsigned IPA only
-bash Tools/verify_macos_release.sh build/apple-verification  # full Apple gates
+bash Native-Compile-Check.command --release
+bash Tools/build_iphoneos.sh
+bash Tools/verify_macos_release.sh build/apple-verification
 ```
 
-An unsigned IPA is not a signed installable release. Offline utilities are in `Tools/` and `MultiEndpoint/`. See [publication preflight](Verification/R14-publication.md) for the actual verification scope; historical tests do not certify this build.
-
-## Scope and privacy
-
-NoRoot observes only events iOS delivers to this app and logs the user provides. Manual marks, candidate packets, file checks and confirmed physical keys are different evidence levels. Historical five-key observations do not establish all-model compatibility; Back `0x80` is still a candidate. No full-device real-time HCI capture, unrestricted cross-app interception, or independent dashboard wake-up is claimed. NineBotPlay is a separate project.
-
-Test only your own or authorized vehicles while parked. Original logs may contain sensitive data. Keep or share them only with authorized recipients. Capture and export are local; the optional legacy summary upload requires confirmation.
-
-## Origin, citation and rights
-
-**AndrewLiang9998 / NineBotTrace** · https://github.com/AndrewLiang9998/NineBotTrace
-
-For authorized reuse, redistribution, modified versions, publications and demonstrations, preserve the upstream attribution and identify modifications. The app and evidence manifest declare the original project, with source/build checks. These are not unremovable watermarks or digital signatures. `CITATION.cff` provides citation metadata, not a software license. Existing copyright and licensing terms remain unchanged; see [ATTRIBUTION.md](ATTRIBUTION.md). This is not an official Ninebot product.
+[Current verification](Verification/README.md) · [Desktop and external HCI/BMS commands](Documentation/B95_Companion.md). Keep using the versioned `Tools/analyze_b95_speed.py` for B96 archives of the same schema. No unrestricted system HCI capture or other-app packet capture is promised; use authorized external diagnostics. Location-derived data, timestamps and vehicle IDs can be sensitive. The project is independent and not an official Ninebot product. Preserve source attribution and existing licenses.

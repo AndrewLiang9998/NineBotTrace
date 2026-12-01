@@ -1,11 +1,10 @@
-"""Regression tests against actual R9 code, not a mocked native app."""
+"""Offline bundle and ATT reliability regressions retained from R9; not a native app test."""
 import hashlib, json, os, pathlib, struct, sys, tempfile, unittest, zipfile, warnings
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(ROOT/'tools'),str(ROOT/'legacy'),str(ROOT/'ios_patch')]
+sys.path[:0]=[str(ROOT/'tools'),str(ROOT/'legacy')]
 from audit_bundle import inspect_bundle
 from att_inventory import Session,uuid
 from audit_return_packets import records
-from apply_local_patch import apply,verify_generated,digest,MANIFEST
 from trace_fusion import load_source
 
 def b(x):return bytes.fromhex(x)
@@ -67,16 +66,4 @@ class ATT(unittest.TestCase):
  def test_live_gatt_invalidation_retained(self):
     with tempfile.TemporaryDirectory() as t:
      p=pathlib.Path(t);(p/'g.jsonl').write_text('\n'.join(json.dumps(e) for e in [dict(type='session_start',epochSeconds=100),dict(type='gatt_services_invalidated',elapsedSeconds=4,serviceUUIDs=['1812'],invalidatedCount=1),dict(type='session_end',elapsedSeconds=5,totalNotifications=0,complete=True,writeErrors=0)]));s=load_source(dict(id='g',endpoint='NoRoot',format='gatt_jsonl',path='g.jsonl',clock=dict(offsetSecondsAdded=0,verified=False,basis='unverified')),p);self.assertEqual(s.loss['serviceTopologyChanged'],1)
-class Resume(unittest.TestCase):
- def setUp(self):
-    self.tmp=tempfile.TemporaryDirectory();self.r=pathlib.Path(self.tmp.name)/'base';self.r.mkdir();self.out=self.r.parent/'out';(self.r/'App').mkdir();(self.r/'NineBotTrace.xcodeproj').mkdir();(self.r/'App/F.swift').write_text('let a = 1');(self.r/'NineBotTrace.xcodeproj/project.pbxproj').write_text('fixture');names=['App/F.swift','NineBotTrace.xcodeproj/project.pbxproj'];(self.r/MANIFEST).write_text(''.join(digest((self.r/n).read_bytes())+'  '+n+'\n' for n in names));self.spec=dict(revision='test',files={'App/F.swift':dict(base_sha256=digest((self.r/'App/F.swift').read_bytes()),changes=[dict(old='a = 1',new='a = 2')])});apply(self.r,self.out,self.spec)
- def tearDown(self):self.tmp.cleanup()
- def test_resume_exact(self):self.assertGreaterEqual(verify_generated(self.out,self.spec)['verifiedCopiedFiles'],3)
- def test_resume_after_source_change(self):
-    (self.out/'App/F.swift').write_text('let a = 3');self.assertRaises(ValueError,verify_generated,self.out,self.spec)
- def test_resume_after_new_source(self):
-    (self.out/'App/New.swift').write_text('let b = 1');self.assertRaises(ValueError,verify_generated,self.out,self.spec)
- def test_wrong_revision(self):self.assertRaises(ValueError,verify_generated,self.out,dict(self.spec,revision='other'))
- def test_resume_generated_build_artifacts(self):
-    (self.out/'build').mkdir();(self.out/'build/output.txt').write_text('build output');self.assertEqual(verify_generated(self.out,self.spec)['revision'],'test')
 if __name__=='__main__':unittest.main()

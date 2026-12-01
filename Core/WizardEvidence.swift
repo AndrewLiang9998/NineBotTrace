@@ -528,7 +528,7 @@ enum WizardSDKImportPolicy {
 }
 
 struct WizardSanitizedReport: Encodable {
-    let tool = "NineBotTrace-OneButtonWizard-0.9.49-B77"
+    let tool = "NineBotTrace-OneButtonWizard-0.9.69-B97"
     let modeClassification = "passive-observation-only"
     let timeBasis = "device-wall-clock"
     let clockValid: Bool
@@ -550,7 +550,8 @@ struct WizardSanitizedReport: Encodable {
     var metadataBudget: WizardMetadataBudgetStatus? = nil
     var captureBuild: String? = nil
     var buttonOnly: Bool? = nil
-    let scopeDisclaimer = "前后 BLE 窗口仅为前台系统回调；操作阶段另记系统实际交付的前台及后台广播回调（含符合条件时的增强模式子集；可能被合并、暂停或延迟），最多统计256个不同外设及128个候选；不是无线空口总包数，不证明车辆归属或连接成功。标准控制器与键盘事件仅来自系统交付给本 App 的允许事件，不能确认车把身份；inputProbe.marks 为用户手动标记，不计作真实输入；用户出画、按键和稳定性报告不等同协议回执；前后台时间为 App 生命周期事件；网络变化仅为前后快照比较；日志结构检查不证明内容完整；离线经典 HID 统计不等于实时输入、车辆身份或物理键映射，归档成员可能重复。sessionChecks 为未确认的时钟偏移假设；边界附近有日志不证明连续覆盖或车辆身份。B50 音量和媒体回调均为独立证据，媒体播放需手动启动，不代表车辆来源或真实物理键；AVRCP 查询、回复与指令分开，未确认通道及分片不推断按键。buttonOnly=true 表示操作阶段主动不启动 BLE 扫描，前后窗口仍独立观察；captureBuild 缺失表示历史会话采集版本未知，tool 是导出器版本。guidedKeys 是三次提示窗及用户完成确认，计数为各通道回调而非物理按键；中断的组不能作为完整对照。"
+    var automaticGuidance: Bool? = nil
+    let scopeDisclaimer = "前后 BLE 窗口仅为前台系统回调；操作阶段另记系统实际交付的前台及后台广播回调（含符合条件时的增强模式子集；可能被合并、暂停或延迟），最多统计256个不同外设及128个候选；不是无线空口总包数，不证明车辆归属或连接成功。标准控制器与键盘事件仅来自系统交付给本 App 的允许事件，不能确认车把身份；inputProbe.marks 为用户手动标记，不计作真实输入；用户出画、按键和稳定性报告不等同协议回执；前后台时间为 App 生命周期事件；网络变化仅为前后快照比较；日志结构检查不证明内容完整；离线经典 HID 统计不等于实时输入、车辆身份或物理键映射，归档成员可能重复。sessionChecks 为未确认的时钟偏移假设；边界附近有日志不证明连续覆盖或车辆身份。B50 音量和媒体回调均为独立证据，媒体播放由用户开始整轮测试后启动或手动启动，不代表车辆来源或真实物理键；AVRCP 查询、回复与指令分开，未确认通道及分片不推断按键。buttonOnly=true 表示操作阶段主动不启动 BLE 扫描，前后窗口仍独立观察；captureBuild 缺失表示历史会话采集版本未知，tool 是导出器版本。guidedKeys 是三次提示窗；prompted 仅表示提示已走完，不代表人工完成确认，计数为各通道回调而非物理按键；中断的组不能作为完整对照。"
 }
 
 // Intermediate operation-stage evidence. Counts describe callbacks actually delivered
@@ -2092,6 +2093,7 @@ struct WizardDraft: Codable {
     var metadataBudget: WizardMetadataBudgetStatus? = nil
     var captureBuild: String? = nil
     var buttonOnly: Bool? = nil
+    var automaticGuidance: Bool? = nil
 }
 
 extension WizardDraft {
@@ -2105,7 +2107,7 @@ extension WizardDraft {
             && (self.operationEvidence?.consistent ?? true)
             && (step == .switchToNinebot || self.operationEvidence?.guidedKeys?.active != true)
             && (self.metadataBudget?.consistent ?? true)
-            && (self.captureBuild == nil || ["0.9.24-B52","0.9.25-B53","0.9.26-B54","0.9.27-B55","0.9.28-B56","0.9.29-B57","0.9.30-B58","0.9.31-B59","0.9.32-B60","0.9.33-B61","0.9.34-B62","0.9.35-B63","0.9.36-B64","0.9.37-B65","0.9.38-B66","0.9.39-B67","0.9.40-B68","0.9.41-B69","0.9.42-B70","0.9.43-B71","0.9.44-B72","0.9.45-B73","0.9.46-B74","0.9.47-B75","0.9.48-B76","0.9.49-B77"].contains(self.captureBuild ?? ""))
+            && (self.captureBuild == nil || ["0.9.24-B52","0.9.25-B53","0.9.26-B54","0.9.27-B55","0.9.28-B56","0.9.29-B57","0.9.30-B58","0.9.31-B59","0.9.32-B60","0.9.33-B61","0.9.34-B62","0.9.35-B63","0.9.36-B64","0.9.37-B65","0.9.38-B66","0.9.39-B67","0.9.40-B68","0.9.41-B69","0.9.42-B70","0.9.43-B71","0.9.44-B72","0.9.45-B73","0.9.46-B74","0.9.47-B75","0.9.48-B76","0.9.49-B77","0.9.53-B81","0.9.54-B82","0.9.55-B83","0.9.56-B84","0.9.57-B85","0.9.58-B86","0.9.59-B87","0.9.60-B88","0.9.61-B89","0.9.62-B90","0.9.63-B91","0.9.64-B92","0.9.65-B93","0.9.66-B94","0.9.67-B95","0.9.68-B96","0.9.69-B97"].contains(self.captureBuild ?? ""))
             && (self.bleBroadcastStats?.consistent ?? true)
             && (self.buttonOnly != true || (self.operationEvidence.map { $0.foregroundCallbacks == 0 && $0.backgroundCallbacks == 0 && $0.foregroundScanStarts == 0 && $0.backgroundScanStarts == 0 && $0.activityObservation == nil } ?? true))
             // The operation monitor does not exist until the baseline has been saved.

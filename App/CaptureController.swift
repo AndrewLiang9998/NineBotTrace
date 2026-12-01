@@ -106,7 +106,7 @@ import Darwin
         guard session.rawFiles.count < CaptureSession.maximumReceipts else { status="本轮已达本机历史记录上限；请保留原件并新建一轮。"; return }
         copying=true;status="正在复制原始文件并计算 SHA-256，请保持本页打开。"
         let store=self.store,id=session.id
-        DispatchQueue.global(qos:.userInitiated).async {
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
             let scoped=url.startAccessingSecurityScopedResource()
             defer{if scoped{url.stopAccessingSecurityScopedResource()}}
             var outcome:Result<RawCaptureReceipt,Error> = .failure(LocalCaptureStore.Failure.invalidSource)

@@ -574,6 +574,10 @@ private final class GATTAsyncJSONLWriter: @unchecked Sendable {
     }
 }
 
+private final class GATTDeinitTimerBox: @unchecked Sendable {
+    let timer: Timer?
+    init(_ timer: Timer?) { self.timer = timer }
+}
 @MainActor
 final class GATTObservationController: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     static let shared = GATTObservationController()
@@ -676,18 +680,18 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
 
     override init() {
         super.init()
-        refreshHistory()
+        DispatchQueue.main.async { [weak self] in self?.refreshHistory() }
     }
 
     deinit {
-        let timer = baselineTimer
+        let timerBox = GATTDeinitTimerBox(baselineTimer)
         let cTask = connectTimeoutTask
         let dTask = discoveryTimeoutTask
         let sTask = sessionTimeoutTask
         let gTask = guidedTask
         cTask?.cancel(); dTask?.cancel(); sTask?.cancel(); gTask?.cancel()
         historyTask?.cancel()
-        DispatchQueue.main.async { timer?.invalidate() }
+        DispatchQueue.main.async { timerBox.timer?.invalidate() }
     }
 
     // A restoration callback can open a writer on bleQueue before phase is published.
@@ -900,7 +904,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
 
         writer.append([
             "type": "session_start",
-            "tool": "NineBotTrace-GATT-0.9.49-B77",
+            "tool": "NineBotTrace-GATT-0.9.69-B97",
             "candidateRevision": "MultiEndpoint-r14-polish-origin",
             "epochSeconds": Date().timeIntervalSince1970,
             "deviceName": device.name,
@@ -1360,7 +1364,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
             }
         }
         let payload: [String: Any] = [
-            "tool": "NineBotTrace-GATT-0.9.49-B77",
+            "tool": "NineBotTrace-GATT-0.9.69-B97",
             "note": "手机摘要仅供快速预览，最终分析请使用已保存 JSONL 原件和 .sha256.json 校验文件，并检查观察范围是否截断。",
             "device": connectedDeviceName,
             "subscribedCount": subscribedChars.count,
@@ -1460,7 +1464,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         }
         writer.append([
             "type": "session_start",
-            "tool": "NineBotTrace-GATT-0.9.49-B77",
+            "tool": "NineBotTrace-GATT-0.9.69-B97",
             "candidateRevision": "MultiEndpoint-r14-polish-origin",
             "epochSeconds": Date().timeIntervalSince1970,
             "deviceName": deviceName,
@@ -2119,7 +2123,7 @@ struct GATTHandlebarLabView: View {
                 } label: {
                     HStack {
                         Image(systemName: ch.selected ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(ch.selected ? .blue : .secondary)
+                            .foregroundStyle(ch.selected ? Color.blue : Color.secondary)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(ch.id).font(.system(.caption2, design: .monospaced).weight(.semibold))
                             Text("\(ch.supportsNotify ? "Notify " : "")\(ch.supportsIndicate ? "Indicate" : "")")

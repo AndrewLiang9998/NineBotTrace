@@ -1,5 +1,0 @@
-Fetching https://github.com/apple/swift-crypto.git
-Fetching https://github.com/apple/swift-asn1.git
-error: Git command 'git -C /home/oai/.cache/org.swift.swiftpm/repositories/swift-crypto-7e0614ea config --get remote.origin.url' failed: fatal: cannot change to '/home/oai/.cache/org.swift.swiftpm/repositories/swift-crypto-7e0614ea': No such file or directory
-
-exit=1

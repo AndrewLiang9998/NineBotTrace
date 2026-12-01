@@ -117,7 +117,7 @@ struct PKLGQuickFilterView: View {
                             HStack {
                                 Text(item.direction).font(.caption2.bold())
                                     .padding(.horizontal, 6).padding(.vertical, 2)
-                                    .background(item.direction == "TX" ? Color.blue.opacity(0.15) : Color.green.opacity(0.15))
+                                    .background { item.direction == "TX" ? Color.blue.opacity(0.15) : Color.green.opacity(0.15) }
                                     .clipShape(Capsule())
                                 Text("属性句柄 \(item.handleHex)").font(.caption.monospaced())
                                 Spacer()

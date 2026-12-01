@@ -15,6 +15,6 @@ class PublicationGuards(unittest.TestCase):
     def test_unified_and_export_recheck_radio_owner(self):
         code=(ROOT/'App/UnifiedCaptureEngine.swift').read_text().split('private var gattIsBusy: Bool',1)[1].split('}',1)[0]
         self.assertIn('BluetoothSurveyController.radioInUse',code)
-        code=(ROOT/'App/CaptureStudioView.swift').read_text().split('func exportSelection()',1)[1].split('let chosen',1)[0]
+        code=(ROOT/'App/CaptureStudioView.swift').read_text().split('func exportSelection(',1)[1].split('let chosen',1)[0]
         self.assertIn('!BluetoothSurveyController.radioInUse',code)
 if __name__=='__main__':unittest.main()

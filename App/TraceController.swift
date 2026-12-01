@@ -22,7 +22,7 @@ private struct LocalSession: Codable {
     var clockVersion:Int? = nil
     var receipt:UploadReceipt? = nil
 }
-final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegate, CLLocationManagerDelegate {
+final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegate, CLLocationManagerDelegate, @unchecked Sendable {
     let purpose:TracePurpose
     let method:Source
     var slot:TraceSlot { TraceSlot(purpose:purpose,source:method) }
@@ -442,7 +442,7 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
         guard canImport,!saveFailed,let current=report else { return }
         importing=true;links=[]
         let anchor=wallStart, duration=current.durationMs, session=current.sessionID
-        DispatchQueue.global(qos:.userInitiated).async {
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
             let scoped=url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             let result:Result<(ArchiveImport.Result,[CandidateSummary]?),Error>
@@ -512,7 +512,7 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
             var directory=self.directory
             var values=URLResourceValues(); values.isExcludedFromBackup=true
             try directory.setResourceValues(values)
-            try JSONEncoder().encode(LocalSession(report:report,wallStart:wallStart,systemOpen:systemReferenceOpen,uptimeStart:uptimeStart,clockVersion:2,receipt:receipt)).write(to:savedURL,options:[.atomic,.completeFileProtection])
+            try JSONEncoder().encode(LocalSession(report:report,wallStart:wallStart,systemOpen:systemReferenceOpen,uptimeStart:uptimeStart,clockVersion:2,receipt:receipt)).write(to:savedURL,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
             refreshExport()
         } catch {saveFailed=true;status="本机保存失败，请先结束测试或点击重新保存；退出前请确认保存成功。"}
     }
@@ -523,10 +523,10 @@ final class TraceController: NSObject, ObservableObject, CBCentralManagerDelegat
             try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
             let data = try report.json()
             let url=directory.appendingPathComponent("NineBotTrace-\(slot.storageComponent)-sanitized.json")
-            try data.write(to:url,options:[.atomic,.completeFileProtection])
+            try data.write(to:url,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
             exportURL=url
             let txtURL=directory.appendingPathComponent("NineBotTrace-\(slot.storageComponent)-sanitized.txt")
-            try data.write(to:txtURL,options:[.atomic,.completeFileProtection])
+            try data.write(to:txtURL,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
             exportTextURL=txtURL
         } catch {exportURL=nil;exportTextURL=nil;saveFailed=true;status="报告导出文件保存失败，请重新保存。"}
     }

@@ -1,7 +1,11 @@
-# MultiEndpoint R14 offline utilities
+# MultiEndpoint — offline diagnostics
 
-This folder contains the offline tools and synthetic examples from NoRoot R14 B77. The root Xcode project is the authoritative integrated source; **do not apply an older R9 patch to it**. Historical patch recipes are available in Git history. The full R14 cumulative patch and replay tests are distributed in the separate release-source ZIP, not required to open the integrated project.
+Current integrated NineBotTrace B97-R2 slim provides the authoritative iOS source at the repository root. This directory retains the actively used offline ATT/HID/PKLG, bundle and cross-source timeline utilities, tests, and sample inputs. The superseded R9 patch application/reconstruction helper and its five patch-only tests have been retired from the current tree. Do not reapply historical patches to this project. `legacy/` contains parsers still imported by current offline tools; they are retained deliberately.
 
-本目录为 R14 的离线工具、兼容分析和演示样例，仓库根目录已经是整合后的源码，无需重复应用 R9 补丁。`tests` 中依赖独立累积补丁或 Apple 工具链的测试需使用完整交付包。
+本目录保留当前仍在使用的离线解析、数据融合、证据检查和示例。旧 R9 补丁工具已移出主工程；`legacy/` 中被现行工具引用的解析器继续保留。
 
-See [main README](../README.md).
+```sh
+python3 -m unittest discover -s MultiEndpoint/tests -p 'test_*.py'
+```
+
+[返回项目首页](../README.md)

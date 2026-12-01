@@ -1,5 +1,5 @@
 import AVFoundation
-import MediaPlayer
+@preconcurrency import MediaPlayer
 import Foundation
 import UIKit
 
@@ -14,6 +14,16 @@ private final class B50CommandLease: @unchecked Sendable {
     func accepts(_ timestamp: Double) -> Bool {
         lock.lock();defer{lock.unlock()}
         return active && timestamp.isFinite && timestamp < expires
+    }
+}
+private final class B50DeinitCleanup: @unchecked Sendable {
+    let owned: [(MPRemoteCommand, Any, Bool)]
+    let player: AVAudioPlayer?
+    let deadline: Timer?
+    init(owned: [(MPRemoteCommand, Any, Bool)], player: AVAudioPlayer?, deadline: Timer?) {
+        self.owned = owned
+        self.player = player
+        self.deadline = deadline
     }
 }
 @MainActor
@@ -46,6 +56,7 @@ final class B50MediaProbe {
     private var passiveConfigured = false
     private var suspendGeneration: UInt = 0
     var onTestStateChanged: ((Bool) -> Void)?
+    var keepPlaybackForKeyCapture = false
     private var oldInfo: [String:Any]?
     private var track = 0
     private var savedSkipIntervals: ([NSNumber],[NSNumber])?
@@ -339,9 +350,10 @@ final class B50MediaProbe {
         do {
             switch kind {
             case .play: if !player.play() { throw NSError(domain:"B50MediaProbe",code:2) }
-            case .pause: player.pause()
+            case .pause: if !keepPlaybackForKeyCapture { player.pause() }
             case .toggle:
-                if player.isPlaying { player.pause() }
+                if keepPlaybackForKeyCapture { if !player.isPlaying { _ = player.play() } }
+                else if player.isPlaying { player.pause() }
                 else if !player.play() { throw NSError(domain:"B50MediaProbe",code:2) }
             case .next,.previous:
                 try loadTrack(1-track)
@@ -390,13 +402,13 @@ final class B50MediaProbe {
         lease?.close();volume?.invalidate()
         for n in notifications { NotificationCenter.default.removeObserver(n) }
         // Normal teardown calls suspend on main. Fallback stops only owned resources.
-        let owned=targets,a=player,t=deadline
+        let cleanup = B50DeinitCleanup(owned: targets, player: player, deadline: deadline)
         DispatchQueue.main.async {
-            t?.invalidate();a?.stop()
-            for (command,handler,enabled) in owned {
+            cleanup.deadline?.invalidate(); cleanup.player?.stop()
+            for (command, handler, enabled) in cleanup.owned {
                 command.removeTarget(handler)
                 // Delayed deinit cleanup must not change a newer probe's state.
-                if B50MediaProbe.sessionOwner == nil { command.isEnabled=enabled }
+                if B50MediaProbe.sessionOwner == nil { command.isEnabled = enabled }
             }
         }
     }

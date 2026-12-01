@@ -136,12 +136,16 @@ private final class RadioSurveyFinalWriteLease {
     }
 }
 
+private final class RadioDeinitManagerBox: @unchecked Sendable {
+    let manager: CBCentralManager?
+    init(_ manager: CBCentralManager?) { self.manager = manager }
+}
 @MainActor
 final class BluetoothSurveyController: NSObject, ObservableObject, CBCentralManagerDelegate {
     enum Phase: String { case idle, waiting, discovering, ready, preparing, recording, saving, finished }
     private enum ScanMode { case discovery, capture }
     private static weak var activeOwner: BluetoothSurveyController?
-    static var radioInUse: Bool { activeOwner != nil }
+    static var radioInUse: Bool { activeOwner != nil || SpeedVehicleConnection.radioInUse }
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var status = "先查找附近设备，再选择一台开始记录。"
     @Published private(set) var devices: [BluetoothSurveyDevice] = []
@@ -221,6 +225,7 @@ final class BluetoothSurveyController: NSObject, ObservableObject, CBCentralMana
     private func mayStart() -> Bool {
         guard visible, UIApplication.shared.applicationState == .active else { status = "请保持此页面在前台。"; return false }
         guard !gattBusy else { status = "请先结束车辆蓝牙直连实验。"; return false }
+        guard !SpeedVehicleConnection.radioInUse else { status = "车辆测速连接或保存尚未结束，请先返回测速页面结束本轮。"; return false }
         guard Self.activeOwner == nil || Self.activeOwner === self else { status = "另一个窗口正在使用广播扫描，请先结束它。"; return false }
         permissionDenied = CBManager.authorization == .denied || CBManager.authorization == .restricted
         guard !permissionDenied else { status = "蓝牙访问未获允许，请在系统设置中检查本 App 的蓝牙权限。"; return false }
@@ -518,7 +523,7 @@ final class BluetoothSurveyController: NSObject, ObservableObject, CBCentralMana
         for token in notifications { NotificationCenter.default.removeObserver(token) }
         // Normal navigation calls leave() synchronously. A fallback only stops
         // this module's scan and never touches another module's central manager.
-        let owned = manager
-        DispatchQueue.main.async { if owned?.isScanning == true { owned?.stopScan() }; owned?.delegate = nil }
+        let ownedBox = RadioDeinitManagerBox(manager)
+        DispatchQueue.main.async { if ownedBox.manager?.isScanning == true { ownedBox.manager?.stopScan() }; ownedBox.manager?.delegate = nil }
     }
 }

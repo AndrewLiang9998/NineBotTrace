@@ -75,7 +75,7 @@ struct ReturnLabLaunchButton: UIViewRepresentable {
     func makeUIView(context: Context) -> UIButton {
         let button = UIButton(type: .system)
         var configuration = UIButton.Configuration.filled()
-        configuration.title = circular ? "开始采集" : "一键车把信号采集"
+        configuration.title = circular ? "开始采集" : "开始返回键测试"
         configuration.titleLineBreakMode = .byWordWrapping
         configuration.image = UIImage(systemName: circular ? "waveform" : "arrow.uturn.backward.circle")
         configuration.imagePadding = circular ? 12 : 8
@@ -207,7 +207,7 @@ private final class ReturnLabStore: @unchecked Sendable {
                 try data.write(to: stored, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                 originalSaved = true
                 let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ReturnLabExport-" + UUID().uuidString, isDirectory: true)
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false); directory = folder
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true); directory = folder
                 let destination = folder.appendingPathComponent(stored.lastPathComponent)
                 try data.write(to: destination, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                 completion(destination, true)
@@ -220,7 +220,7 @@ private final class ReturnLabStore: @unchecked Sendable {
     static func removeExport(_ url: URL) {
         let directory = url.deletingLastPathComponent()
         guard directory.lastPathComponent.hasPrefix("ReturnLabExport-"),
-              directory.deletingLastPathComponent().standardizedFileURL.path == FileManager.default.temporaryDirectory.standardizedFileURL.path else { return }
+              directory.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath().path == FileManager.default.temporaryDirectory.standardizedFileURL.resolvingSymlinksInPath().path else { return }
         DispatchQueue.global(qos: .utility).async { try? FileManager.default.removeItem(at: directory) }
     }
 }
@@ -739,7 +739,7 @@ private final class ReturnLabWeakScriptHandler: NSObject, WKScriptMessageHandler
 }
 
 @MainActor
-private final class ReturnLabViewController: UIViewController, WKNavigationDelegate {
+private final class ReturnLabViewController: UIViewController, WKNavigationDelegate, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
     let model: ReturnLabModel
     var closeAction: (() -> Void)?
     private let stack = UIStackView()
@@ -769,6 +769,8 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
     private var automaticWebCheck = false
     private var finalSaving = false
     private var exporting = false
+    private var pickerExportURL: URL?
+    private let saveToFilesButton = UIButton(type: .system)
     private var exportIsPrimary = false
     private var closing = false
     private var quickMode = true
@@ -854,7 +856,7 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
         liveSummary.textAlignment = .center; liveSummary.adjustsFontForContentSizeCategory = true
         liveSummary.font = UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: .monospacedDigitSystemFont(ofSize: 52, weight: .bold))
         liveSummary.accessibilityIdentifier = "returnLab.liveSummary"; quickPanel.addArrangedSubview(liveSummary)
-        let countCaption = label("公开输入回调 · 非物理按键计数", style: .caption1)
+        let countCaption = label("系统收到的输入回调", style: .caption1)
         countCaption.textColor = .secondaryLabel; countCaption.textAlignment = .center
         quickPanel.addArrangedSubview(countCaption)
         quickPanel.addArrangedSubview(liveState)
@@ -865,7 +867,7 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
         liveNext.numberOfLines = 0; liveNext.font = .preferredFont(forTextStyle: .body)
         liveNext.adjustsFontForContentSizeCategory = true; liveNext.textColor = .label
         liveNext.accessibilityIdentifier = "returnLab.liveNext"; quickPanel.addArrangedSubview(liveNext)
-        let markerCaption = label("对照测试 · 可跳过，直接按车把", style: .caption1); markerCaption.textColor = .secondaryLabel
+        let markerCaption = label("选择要测试的实体键", style: .caption1); markerCaption.textColor = .secondaryLabel
         liveMarkerControls.axis = .vertical; liveMarkerControls.spacing = 6
         liveMarkerControls.addArrangedSubview(markerCaption)
         let known = makeButton("测确认键", id: "returnLab.liveKnown", action: #selector(quickKnownPressed))
@@ -907,7 +909,7 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
                 self.model.markLiveDashboardReaction(entry.rawValue); self.focusQuickSurface()
             }
         }); if let index = quickPanel.arrangedSubviews.firstIndex(of: liveStage) { quickPanel.insertArrangedSubview(liveReactionButton, at: index + 1) } else { quickPanel.addArrangedSubview(liveReactionButton) }
-        configure(quickMedia, "媒体对照", id: "returnLab.liveMedia", action: #selector(mediaPressed)); quickDetails.addArrangedSubview(quickMedia)
+        configure(quickMedia, "播放测试音", id: "returnLab.liveMedia", action: #selector(mediaPressed)); quickPanel.insertArrangedSubview(quickMedia, at: 0)
         liveOptionsButton.configuration = .tinted(); liveOptionsButton.configuration?.title = "观察与反馈设置"
         liveOptionsButton.showsMenuAsPrimaryAction = true; liveOptionsButton.accessibilityIdentifier = "returnLab.liveOptions"
         liveOptionsButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
@@ -994,7 +996,8 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
         resultLabel.numberOfLines = 0; resultLabel.font = .preferredFont(forTextStyle: .subheadline); resultLabel.adjustsFontForContentSizeCategory = true
         resultLabel.accessibilityIdentifier = "returnLab.result"; stack.addArrangedSubview(resultLabel)
         stack.addArrangedSubview(quickFinish)
-        configure(exportButton, "导出本轮全部记录", id: "returnLab.export", action: #selector(exportPressed)); stack.addArrangedSubview(exportButton)
+        configure(exportButton, "分享本轮记录", id: "returnLab.export", action: #selector(exportPressed)); stack.addArrangedSubview(exportButton)
+        configure(saveToFilesButton, "存储到文件", id: "returnLab.saveFile", action: #selector(saveFilePressed)); stack.addArrangedSubview(saveToFilesButton)
         configure(advancedButton, "手动诊断（可选）", id: "returnLab.advanced", action: #selector(advancedPressed))
         var advancedStyle = UIButton.Configuration.plain(); advancedStyle.title = "手动诊断（可选）"; advancedStyle.titleLineBreakMode = .byWordWrapping; advancedButton.configuration = advancedStyle
         stack.addArrangedSubview(advancedButton)
@@ -1210,7 +1213,9 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
         }
         render()
     }
-    @objc private func exportPressed() {
+    @objc private func exportPressed() { beginExport(saveToFiles: false) }
+    @objc private func saveFilePressed() { beginExport(saveToFiles: true) }
+    private func beginExport(saveToFiles: Bool) {
         guard !model.busy, !pendingStart, !finalSaving, !exporting, !closing, !quickClosing, !model.finalWritePending else { return }
         exporting = true; model.noteExport("正在准备分享文件…"); render()
         model.export { [weak self] url in
@@ -1223,6 +1228,14 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
                   UIApplication.shared.applicationState == .active else {
                 ReturnLabStore.removeExport(url); self.exporting = false
                 self.model.noteExport("分享窗口未打开。请返回本页后重试，已保存记录仍在本机。"); self.render(); return
+            }
+            if saveToFiles {
+                let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+                self.pickerExportURL = url
+                picker.delegate = self
+                picker.presentationController?.delegate = self
+                self.present(picker, animated: true) { [weak self, weak picker] in picker?.presentationController?.delegate = self }
+                return
             }
             let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
             activity.popoverPresentationController?.sourceView = self.exportButton
@@ -1239,6 +1252,21 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
             }
             self.present(activity, animated: true)
         }
+    }
+    private func finishPickerExport(_ message: String) {
+        guard let url = pickerExportURL else { return }
+        pickerExportURL = nil; ReturnLabStore.removeExport(url)
+        exporting = false; model.noteExport(message); render()
+    }
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        let valid = urls.count == 1 && urls.first?.pathExtension.lowercased() == "json"
+        finishPickerExport(valid ? "系统已返回存储结果，请在文件 App 核对。原记录仍保留。" : "系统未返回预期文件，可再次存储；原记录仍保留。")
+    }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        finishPickerExport("已取消存储，原记录仍保留。")
+    }
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        if presentationController.presentedViewController is UIDocumentPickerViewController { finishPickerExport("已关闭存储窗口，原记录仍保留。") }
     }
     @objc private func closePressed() {
         guard !closing, !quickClosing, !finalSaving, !model.finalWritePending, !exporting else { return }
@@ -1417,7 +1445,7 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
             else if stageCode == "knownKey" { prompt = stageHits > 0 ? "收到回调候选。点「测返回键」，再实际按车把返回键。" : stageSeconds >= 5 ? "尚无直接回调。检查连接与焦点；仍无回调可继续测返回键并保存。" : "现在按车把确认键，重复三次，每次松开。" }
             else if stageCode == "physicalBack" { prompt = stageHits > 0 ? "收到回调候选。记录仪表实际反应，再停止保存。" : stageSeconds >= 5 ? "未收到直接回调。记录仪表是否返回，再停止保存；零回调也有对照价值。" : "现在按实体返回键，重复三次，每次松开。" }
             else if stageCode == "baseline" { prompt = "保持不操作，完成后测确认键。" }
-            else { prompt = "先点「测确认键」，再实际按车把确认键三次。也可自由操作车把。" }
+            else { prompt = "先暂停其他音乐，播放测试音；点「测确认键」后按实体确认键三次。" }
             liveNext.text = prompt
             let waitingTooLong = stageSeconds >= 5 && stageHits == 0 && ["knownKey", "physicalBack"].contains(stageCode)
             let needsAttention = recording && (!observing || !model.ready || waitingTooLong)
@@ -1431,7 +1459,7 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
             liveChannels.text = "\(deviceState)\n绑定 \(availability["boundButtons"] ?? "?") · 占用 \(availability["blockedButtons"] ?? "?")\n间接变化 \(indirect.count) · 导航候选 \(nav.count)\n媒体：\(mediaStatus) · 震动：\(model.hapticsEnabled ? "开" : "关")\n观察：\(model.surface == .webkit ? "网页" : "UIKit") · 优先命令 \(model.priority ? "开" : "关")\n回调来源未确认；经典 HID 原件需 Mac / 系统日志。" + loss
             liveMarkerControls.isHidden = !recording
             quickDetails.isHidden = !quickDetailsExpanded
-            quickDetailsButton.configuration?.title = quickDetailsExpanded ? "收起详情" : recording && stageCode == "knownKey" && stageSeconds >= 5 && stageHits == 0 ? "检查通道 / 媒体对照" : "采集详情"
+            quickDetailsButton.configuration?.title = quickDetailsExpanded ? "收起详情" : "采集详情"
             quickDetailsButton.configuration?.image = UIImage(systemName: quickDetailsExpanded ? "chevron.up" : "chevron.down")
             // Critical save/coverage status is never hidden in the details panel.
             status.text = model.saveFailed ? "保存失败 · 请重试" : model.finalWritePending ? "正在保存…" : recording && !observing ? "前台采集已暂停" : model.report.droppedEvents > 0 ? "有事件丢失 · 查看详情" : model.notice
@@ -1454,7 +1482,7 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
             focusLabel.textColor = model.ready ? .secondaryLabel : .systemOrange
             advancedButton.isHidden = !recording || !quickDetailsExpanded; advancedButton.isEnabled = liveEnabled
             advancedButton.configuration?.title = "高级定时实验（可选）"
-            exportButton.isHidden = recording && !model.saveFailed && !quickDetailsExpanded; exportButton.isEnabled = !blocked
+            exportButton.isHidden = recording && !model.saveFailed; exportButton.isEnabled = !blocked
             let liveExportTitle = exporting ? "正在准备分享…" : recording ? "导出当前记录" : "分享记录"
             if exportButton.configuration?.title != liveExportTitle { exportButton.configuration = prominent(liveExportTitle) }
             quickFinish.isHidden = !recording && !model.saveFailed
@@ -1467,8 +1495,11 @@ private final class ReturnLabViewController: UIViewController, WKNavigationDeleg
             liveModeButton.configuration?.title = "仪表画面：\(modeName)"
             liveReactionButton.configuration?.title = "仪表反应（人工）：\(reactionName)"
             liveReactionButton.isEnabled = liveEnabled && (model.currentLiveMarker.map { ["knownKey", "physicalBack"].contains($0.code) } ?? false)
-            quickMedia.configuration?.title = model.mediaActive ? "停止媒体对照（\(Int(model.mediaRemaining)) 秒）" : "开启媒体对照（可选）"
+            quickMedia.isHidden = !recording
+            quickMedia.configuration?.title = model.mediaActive ? "停止测试音（\(Int(model.mediaRemaining)) 秒）" : "播放测试音（先暂停其他音乐）"
         } else { liveWasObserving = false; quickFinish.isHidden = true; stepTitle.isHidden = false }
+        saveToFilesButton.isHidden = exportButton.isHidden
+        saveToFilesButton.isEnabled = exportButton.isEnabled
     }
     private func prepareWeb() {
         guard !model.busy else { return }

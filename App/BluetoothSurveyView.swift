@@ -23,7 +23,7 @@ struct BluetoothSurveyView: View {
                     TraceUXGuide(title: "蓝牙直连正在使用", detail: "先结束直连并等待保存，再查找或记录广播。", symbol: "pause.circle", tint: .orange)
                 }
                 Text(model.status)
-                    .font(.subheadline).foregroundStyle(model.saveFailed ? .red : .primary)
+                    .font(.subheadline).foregroundStyle(model.saveFailed ? Color.red : Color.primary)
                     .accessibilityIdentifier("survey.bluetooth.status")
                 if model.permissionDenied {
                     Button("打开本 App 设置") {

@@ -10,7 +10,7 @@ for token in ("MPRemoteCommandCenter", ".setActive(", ".setCategory("):
 assert "isOtherAudioPlaying" in media and "numberOfLoops = 0" in media and "time()+B67MediaRenewalPlan.windowSeconds" in media and "timestamp < expires" in media and "removeTarget(handler)" in media
 assert "static let windowSeconds: Double = 60" in (root/"Core/MediaDiagnostics.swift").read_text()
 gatt=(root/"App/GATTObservationProbe.swift").read_text(encoding="utf-8")
-nongatt="\n".join(p.read_text(encoding="utf-8") for folder in ("App","Core","LiveActivity") for p in (root/folder).glob("*.swift") if p != root/"App/GATTObservationProbe.swift")
+nongatt="\n".join(p.read_text(encoding="utf-8") for folder in ("App","Core","LiveActivity") for p in (root/folder).glob("*.swift") if p not in {root/"App/GATTObservationProbe.swift", root/"App/SpeedVehicleConnection.swift", root/"App/SpeedBLETransport.swift", root/"App/SpeedReferenceCollector.swift"})
 for token in (".connect(", ".setNotifyValue(", ".discoverServices(", ".cancelPeripheralConnection("):
     assert token not in nongatt, "GATT API outside isolated probe: "+token
 radio=(root/"App/BluetoothSurveyProbe.swift").read_text(encoding="utf-8")
@@ -24,7 +24,21 @@ appear=radio.split("func appear()",1)[1].split("func leave()",1)[0]
 assert "CBCentralManager(" not in appear and "beginScan(" not in appear
 assert "model.startDiscovery()" in radio_view and '"survey.bluetooth.start"' in radio_view
 assert "model.startCapture(duration:" in radio_view and '"survey.bluetooth.record"' in radio_view
-for token in (".writeValue(", ".readValue(", "NEHotspotConfigurationManager", "NETunnelProvider", "startUpdatingLocation", "requestAlwaysAuthorization", "startWirelessControllerDiscovery"):
+speed=(root/"App/SpeedVehicleConnection.swift").read_text(encoding="utf-8")
+transport=(root/"App/SpeedBLETransport.swift").read_text(encoding="utf-8")
+reference=(root/"App/SpeedReferenceCollector.swift").read_text(encoding="utf-8")
+other="\n".join(p.read_text(encoding="utf-8") for folder in ("App","Core","LiveActivity") for p in (root/folder).glob("*.swift") if p != root/"App/SpeedBLETransport.swift")
+assert ".writeValue(" not in other and transport.count(".writeValue(")==1
+assert ".writeValue(" not in reference and 'CBUUID(string: "1816")' in reference and 'CBUUID(string: "2A5B")' in reference
+assert "guard peripheral.identifier == target" in reference and "SpeedPacketPrivacyPolicy" in transport
+assert 'DispatchQueue(label: "NineBotTrace.speed.ble.transport"' in transport
+assert "guard allowed else" in speed and "profile.permitsRead(index)" in speed
+assert "payload == currentKey" in speed and "phase == .needsPairing" in speed and "handshake == .verified" in speed
+assert "central.cancelPeripheralConnection(item)" in speed and "nextAfterDisconnect" in speed
+assert "SpeedVehicleConnection.radioInUse" in radio
+nonsensor="\n".join(p.read_text(encoding="utf-8") for folder in ("App","Core","LiveActivity") for p in (root/folder).glob("*.swift") if p not in {root/"App/SpeedSensorCollector.swift",root/"App/UnifiedCaptureEngine.swift"})
+assert "startUpdatingLocation" not in nonsensor
+for token in (".readValue(", "NEHotspotConfigurationManager", "NETunnelProvider", "requestAlwaysAuthorization", "startWirelessControllerDiscovery"):
     if token in s: raise SystemExit("Forbidden active operation: "+token)
 p=plistlib.loads((root/"App/Info.plist").read_bytes())
 assert p.get("UIBackgroundModes") == ["bluetooth-central"]
@@ -82,4 +96,4 @@ for name in ("ATTRIBUTION.md", "CITATION.cff"):
     notice = (root/name).read_text(encoding="utf-8")
     assert maintainer in notice and repository in notice, "Missing original project attribution: " + name
 print("PASS: source attribution guard (not a signature or runtime license check)")
-print("PASS: B77 source scope guard (isolated GATT/media ownership, explicit radio survey, gated single TCP endpoint, user-directed transfer)")
+print("PASS: B88 source scope guard (isolated GATT/media ownership, explicit radio survey, gated single TCP endpoint, user-directed transfer)")

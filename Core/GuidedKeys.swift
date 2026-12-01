@@ -3,11 +3,11 @@ import Foundation
 // B53: prompted windows are human annotations, never synthesized hardware input.
 // All times use the session's continuous clock. A window is half-open [start,end).
 enum WizardGuidedPhase: String, Codable, Sendable {
-    case preparing, pressing, gap, awaitingConfirmation, confirmed, cancelled, interrupted
+    case preparing, pressing, gap, awaitingConfirmation, confirmed, prompted, cancelled, interrupted
     var active: Bool { self == .preparing || self == .pressing || self == .gap || self == .awaitingConfirmation }
     var timed: Bool { self == .preparing || self == .pressing || self == .gap }
 }
-enum WizardGuidedInterrupt: String, Codable, Sendable { case timerDelayed, background, sessionEnded, checkpoint, timeLimit, storageError }
+enum WizardGuidedInterrupt: String, Codable, Sendable { case timerDelayed, background, sessionEnded, checkpoint, timeLimit, storageError, mediaUnavailable }
 struct WizardGuidedAttempt: Codable, Equatable, Sendable {
     let number: Int
     let startSeconds: Double
@@ -24,12 +24,14 @@ struct WizardGuidedGroup: Codable, Equatable, Sendable {
     let expected: WizardInputKind
     let startedSeconds: Double
     var mediaTestAtStart = false
+    var doublePress: Bool? = nil
     var interruption: WizardGuidedInterrupt? = nil
     var phase: WizardGuidedPhase = .preparing
     var deadline: Double? = nil
     var endedSeconds: Double? = nil
     var attempts: [WizardGuidedAttempt] = []
     var consistent: Bool {
+        guard doublePress != true || expected == .enter else { return false }
         guard (1...24).contains(id), startedSeconds.isFinite, (0..<900).contains(startedSeconds), attempts.count <= 3,
               attempts.enumerated().allSatisfy({ $0.element.consistent && $0.element.number == $0.offset+1 && $0.element.startSeconds >= startedSeconds }),
               zip(attempts,attempts.dropFirst()).allSatisfy({ $0.endSeconds <= $1.startSeconds }) else { return false }
@@ -42,12 +44,25 @@ struct WizardGuidedGroup: Codable, Equatable, Sendable {
         case .preparing: return attempts.isEmpty
         case .pressing: return !attempts.isEmpty && deadline == attempts.last?.endSeconds
         case .gap: return (1...2).contains(attempts.count) && (deadline ?? 0) >= (attempts.last?.endSeconds ?? 900)
-        case .awaitingConfirmation,.confirmed: return attempts.count == 3 && attempts.allSatisfy { abs(($0.endSeconds-$0.startSeconds)-2.5) < 0.000001 }
+        case .awaitingConfirmation,.confirmed,.prompted: return attempts.count == 3 && attempts.allSatisfy { abs(($0.endSeconds-$0.startSeconds)-2.5) < 0.000001 }
         case .cancelled,.interrupted: return true
         }
     }
 }
 struct WizardGuidedKeys: Codable, Equatable, Sendable {
+    static let requiredKeys: [WizardInputKind] = [.up, .down, .left, .right, .enter, .escape]
+    var completedRequiredCount: Int { Self.requiredKeys.filter { key in groups.contains { $0.expected == key && $0.phase == .confirmed } }.count }
+    var nextRequiredKey: WizardInputKind? { Self.requiredKeys.first { key in !groups.contains { $0.expected == key && $0.phase == .confirmed } } }
+    // Automatic prompts are not claims that a person pressed a key.
+    static let automaticPlan: [WizardInputKind] = [.up, .down, .left, .right, .enter, .enter, .escape]
+    var automaticCompleted: Int {
+        var count = 0
+        for group in groups where group.phase == .prompted || group.phase == .confirmed {
+            guard count < Self.automaticPlan.count else { break }
+            if group.expected == Self.automaticPlan[count] && (group.doublePress == true) == (count == 5) { count += 1 }
+        }
+        return count
+    }
     static let groupLimit=24
     static let pressSeconds=2.5
     static let maxLate=0.8
@@ -58,9 +73,10 @@ struct WizardGuidedKeys: Codable, Equatable, Sendable {
         groups.count <= Self.groupLimit && groups.enumerated().allSatisfy { $0.element.id == $0.offset+1 && $0.element.consistent && (!$0.element.phase.active || $0.offset == groups.count-1) }
         && zip(groups,groups.dropFirst()).allSatisfy { ($0.endedSeconds ?? 901) <= $1.startedSeconds }
     }
-    mutating func start(_ key: WizardInputKind, at time: Double, mediaTest: Bool = false) -> Bool {
+    mutating func start(_ key: WizardInputKind, at time: Double, mediaTest: Bool = false, doublePress: Bool = false) -> Bool {
+        guard !doublePress || key == .enter else { return false }
         guard !active, groups.count < Self.groupLimit, time.isFinite, time >= (groups.last?.endedSeconds ?? 0), time+14 < 900 else { return false }
-        groups.append(.init(id:groups.count+1,expected:key,startedSeconds:time,mediaTestAtStart:mediaTest,deadline:time+1.5));return true
+        groups.append(.init(id:groups.count+1,expected:key,startedSeconds:time,mediaTestAtStart:mediaTest,doublePress:doublePress ? true : nil,deadline:time+1.5));return true
     }
     func fits(inputTotal:Int, mediaTotal:Int, volumeTotal:Int) -> Bool {
         let attempts=groups.flatMap(\.attempts)
@@ -87,7 +103,7 @@ struct WizardGuidedKeys: Codable, Equatable, Sendable {
     }
     @discardableResult mutating func finish(at time: Double, as status: WizardGuidedPhase, reason: WizardGuidedInterrupt? = nil) -> Bool {
         guard let i=groups.indices.last, groups[i].phase.active, time.isFinite, time >= groups[i].startedSeconds,
-              (status == .interrupted) == (reason != nil), [.confirmed,.cancelled,.interrupted].contains(status), status != .confirmed || groups[i].phase == .awaitingConfirmation else { return false }
+              (status == .interrupted) == (reason != nil), [.confirmed,.prompted,.cancelled,.interrupted].contains(status), (status != .confirmed && status != .prompted) || groups[i].phase == .awaitingConfirmation else { return false }
         let end=min(900,time)
         guard end >= (groups[i].attempts.last?.startSeconds ?? groups[i].startedSeconds) else { return false }
         if groups[i].phase == .pressing, let j=groups[i].attempts.indices.last {
@@ -111,4 +127,70 @@ struct WizardGuidedKeys: Codable, Equatable, Sendable {
         switch phase { case .down:record(at:time,\.down);case .up:record(at:time,\.up);case .repeated:record(at:time,\.repeated);case .move:break }
     }
     mutating func recordMedia(at time: Double, volume: Bool) { record(at:time,volume ? \.volume : \.media) }
+}
+
+// B82: raw phone speed/motion evidence, never represented as vehicle speed.
+// Wall and boot-clock receipts are both retained; sample clocks are independent.
+struct B82RideEvidence: Codable, Equatable, Sendable {
+    struct Location: Codable, Equatable, Sendable {
+        let sampleEpoch: Double
+        let receivedEpoch: Double
+        let receivedUptime: Double
+        let speedMPS: Double
+        let speedAccuracyMPS: Double
+        let horizontalAccuracyM: Double
+        let courseDegrees: Double
+        let courseAccuracyDegrees: Double
+        var simulatedBySoftware: Bool? = nil
+        var producedByAccessory: Bool? = nil
+        var preciseAuthorization: Bool? = nil
+        var valid: Bool { [sampleEpoch, receivedEpoch, receivedUptime, speedMPS, speedAccuracyMPS, horizontalAccuracyM, courseDegrees, courseAccuracyDegrees].allSatisfy(\.isFinite) && receivedUptime >= 0 && sampleEpoch >= 0 && receivedEpoch >= 0 }
+    }
+    struct Motion: Codable, Equatable, Sendable {
+        let sampleUptime: Double
+        let receivedUptime: Double
+        let receivedEpoch: Double
+        let accelerationG: [Double]
+        let gravityG: [Double]
+        let rotationRadPerSecond: [Double]
+        let attitudeQuaternion: [Double]
+        var valid: Bool {
+            [sampleUptime,receivedUptime,receivedEpoch].allSatisfy { $0.isFinite && $0 >= 0 } &&
+                accelerationG.count == 3 && gravityG.count == 3 && rotationRadPerSecond.count == 3 && attitudeQuaternion.count == 4 &&
+                (accelerationG + gravityG + rotationRadPerSecond + attitudeQuaternion).allSatisfy(\.isFinite)
+        }
+    }
+    var schema = "RideTelemetry-v1"
+    let id: UUID // exact wizard ID, one immutable final report per round
+    let createdEpoch: Double
+    let startUptime: Double
+    var requestedMotionHz = 50
+    var status = "recording"
+    var stopReason: String? = nil
+    var endEpoch: Double? = nil
+    var endUptime: Double? = nil
+    var locationAuthorization = "unknown"
+    var motionAvailable = false
+    var locationErrorCount = 0
+    var motionErrorCount = 0
+    var omittedLocations = 0
+    var omittedMotion = 0
+    var locations: [Location] = []
+    var motion: [Motion] = []
+    static let maxLocations = 600, maxMotion = 6500
+    mutating func add(_ value: Location) {
+        if value.valid && locations.count < Self.maxLocations { locations.append(value) } else { omittedLocations += 1 }
+    }
+    mutating func add(_ value: Motion) {
+        if value.valid && motion.count < Self.maxMotion { motion.append(value) } else { omittedMotion += 1 }
+    }
+    var validClosed: Bool {
+        guard schema == "RideTelemetry-v1", requestedMotionHz == 50, status == "closed", let endEpoch, let endUptime, stopReason != nil,
+              createdEpoch.isFinite, startUptime.isFinite, endEpoch.isFinite, endUptime.isFinite,
+              createdEpoch >= 0, startUptime >= 0, endUptime >= startUptime,
+              locations.count <= Self.maxLocations, motion.count <= Self.maxMotion,
+              locations.allSatisfy(\.valid), motion.allSatisfy(\.valid),
+              [locationErrorCount,motionErrorCount,omittedLocations,omittedMotion].allSatisfy({ (0...1_000_000).contains($0) }) else { return false }
+        return true
+    }
 }
