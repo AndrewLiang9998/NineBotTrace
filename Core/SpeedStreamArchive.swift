@@ -621,23 +621,26 @@ enum SpeedStreamArchive {
                 observe([row.receivedUptime ?? row.uptime ?? row.sampleUptime].compactMap { $0 },epochs:[row.receivedEpoch].compactMap { $0 })
             }
         }
-        var observedProfile: String?, inconsistentProfile = false
+        // Aggregate the actual set across all raw segments. A single known profile is
+        // usable; mixed or unknown profile IDs never get promoted into the recovered summary.
+        var observedProfiles = Set<String>()
         func observeRead(_ r: SpeedReadObservation) {
-            if let name = r.profileID {
-                if observedProfile == nil { observedProfile = name }
-                if name != observedProfile || ![SpeedVehicleProfile.mmax2.id,SpeedVehicleProfile.legacyUART.id].contains(name) { inconsistentProfile = true }
-            }
+            if let name = r.profileID { observedProfiles.insert(name) }
             observe([r.queuedUptime,r.firstSubmittedUptime,r.submittedUptime,r.receivedUptime,r.handledUptime,r.writeAcknowledgedUptime].compactMap { $0 })
         }
         let vehicle = try decodeLines(SpeedReadObservation.self,"VehicleSpeed",limit:24000,visit:observeRead)
         let auxiliary = try decodeLines(SpeedReadObservation.self,"VehicleAuxiliary",limit:24000,visit:observeRead)
+        let observedProfile = observedProfiles.count == 1 ? observedProfiles.first : nil
+        let consistentProfile = observedProfiles.isEmpty || (observedProfile.map {
+            [SpeedVehicleProfile.mmax2.id, SpeedVehicleProfile.legacyUART.id].contains($0)
+        } ?? false)
         let rawReads = (vehicle+auxiliary).sorted { $0.id < $1.id }
         // An interrupted last request/unknown envelope may create a gap. Reindex
         // only this derived summary; streamed original request IDs stay unchanged.
         let profile = observedProfile == SpeedVehicleProfile.mmax2.id ? SpeedVehicleProfile.mmax2 : .legacyUART
         var reads: [SpeedReadObservation] = []
         for read in rawReads.prefix(24000) {
-            guard !inconsistentProfile, read.profileID == observedProfile,
+            guard consistentProfile, read.profileID == observedProfile,
                   read.queuedUptime.isFinite, read.queuedUptime >= 0, profile.permitsRead(read.register),
                   read.value?.isFinite ?? true else { continue }
             var r = SpeedReadObservation(id:reads.count+1,stage:read.stage,targetHz:read.targetHz,register:read.register,queuedUptime:read.queuedUptime)
@@ -657,7 +660,7 @@ enum SpeedStreamArchive {
         let epochs = motion.map(\.receivedEpoch) + gps.map(\.receivedEpoch)
         let created = metadata?.createdEpoch ?? fullEpochStart ?? epochs.min() ?? Date().timeIntervalSince1970
         var report = SpeedBenchmarkEvidence(id:id,createdEpoch:created,startUptime:start)
-        report.vehicleProfileID = inconsistentProfile ? nil : observedProfile
+        report.vehicleProfileID = consistentProfile ? observedProfile : nil
         report.captureBuild=metadata?.captureBuild; report.captureMode=mode; report.endEpoch=max(created,fullEpochEnd ?? epochs.max() ?? (created + end-start)); report.endUptime=max(start,end)
         report.stopReason="recoveredStreamBeforeSummaryCheckpoint"; report.recoverySnapshot=true
         report.streams=manifest; report.reads=reads; report.motion=motion; report.locations=gps

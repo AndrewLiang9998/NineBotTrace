@@ -35,7 +35,7 @@ class B87SpeedWiringTests(unittest.TestCase):
     def test_build_identity(self):
         import plistlib
         info=plistlib.loads((ROOT/'App/Info.plist').read_bytes())
-        self.assertEqual(info['CFBundleShortVersionString'],'0.9.69')
-        self.assertEqual(info['CFBundleVersion'],'97')
-        self.assertIn('0.9.69-B97',self.model)
+        self.assertEqual(info['CFBundleShortVersionString'],'0.9.80')
+        self.assertEqual(info['CFBundleVersion'],'108')
+        self.assertIn('0.9.80-B108',self.model)
 if __name__=='__main__': unittest.main()

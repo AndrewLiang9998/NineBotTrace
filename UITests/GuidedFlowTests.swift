@@ -5,8 +5,9 @@ final class GuidedFlowTests:XCTestCase {
     private func returnLab(_ app: XCUIApplication) {
         if !app.buttons["returnLab.open"].exists {
             studioTab("studio.tab.capture", label: "采集", in: app)
-            let entry = app.buttons["studio.home.returnLab"]
-            if !entry.exists { app.descendants(matching: .any)["studio.home.specialist"].firstMatch.tap() }
+            openTools(app)
+            expandTools("tools.capture", revealing: "studio.returnLab", in: app)
+            let entry = app.buttons["studio.returnLab"]
             visible(entry, in: app); enabled(entry); entry.tap()
         }
         let open = app.buttons["returnLab.open"]
@@ -86,9 +87,12 @@ final class GuidedFlowTests:XCTestCase {
         let close = app.buttons["returnLab.close"]
         visible(close, in: app); enabled(close); close.tap()
         app.navigationBars.buttons.firstMatch.tap()
+        app.navigationBars.buttons["工具与设置"].tap()
+        app.buttons["advanced.close"].tap()
         studioTab("studio.tab.records", label: "记录", in: app)
         let select = app.buttons["studio.records.selectAll"]
         visible(select, in: app); enabled(select); select.tap()
+        app.buttons["选中全部可导出记录"].tap()
         let export = app.buttons["studio.records.export"]
         visible(export, in: app); enabled(export); export.tap()
         let ready = app.buttons["studio.records.primarySave"]
@@ -196,6 +200,14 @@ final class GuidedFlowTests:XCTestCase {
     private func openTools(_ app: XCUIApplication) {
         let tools=app.buttons["home.tools"];XCTAssertTrue(tools.waitForExistence(timeout:8));visible(tools,in:app);enabled(tools);tools.tap()
     }
+    private func expandTools(_ group: String, revealing id: String, in app: XCUIApplication) {
+        if !app.buttons[id].exists {
+            let disclosure = app.descendants(matching: .any)[group].firstMatch
+            visible(disclosure, in: app); disclosure.tap()
+        }
+        if !app.buttons[id].exists && app.buttons["tools.manualExperiments"].exists { app.buttons["tools.manualExperiments"].tap() }
+        XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 8), app.debugDescription)
+    }
     @discardableResult private func studioTab(_ identifier: String, label: String, in app: XCUIApplication) -> XCUIElement {
         let identified = app.tabBars.buttons[identifier].firstMatch
         let tab = identified.exists ? identified : app.tabBars.buttons[label].firstMatch
@@ -206,6 +218,7 @@ final class GuidedFlowTests:XCTestCase {
     private func openStudioCard(_ identifier: String, in app: XCUIApplication) {
         studioTab("studio.tab.capture", label: "采集", in: app)
         openTools(app)
+        expandTools("tools.capture", revealing: identifier, in: app)
         let card = app.buttons[identifier].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 8), app.debugDescription)
         visible(card, in: app); enabled(card); card.tap()
@@ -218,6 +231,7 @@ final class GuidedFlowTests:XCTestCase {
     }
     private func openLegacyTools(_ app: XCUIApplication) {
         openTools(app)
+        expandTools("tools.history", revealing: "home.legacyTools", in: app)
         let legacy=app.descendants(matching:.any)["home.legacyTools"].firstMatch
         visible(legacy,in:app); legacy.tap()
     }
@@ -245,10 +259,13 @@ final class GuidedFlowTests:XCTestCase {
         XCTAssertLessThan(speed.frame.minY, keys.frame.minY)
         XCTAssertFalse(app.buttons["speed.next"].exists)
         XCTAssertFalse(app.switches["studio.home.autoConnectSpeed"].exists)
-        let settings = app.descendants(matching: .any)["studio.home.connectionSettings"].firstMatch
+        XCTAssertTrue(app.buttons["studio.home.vehicleBLE"].exists)
+        openTools(app)
+        let settings = app.descendants(matching: .any)["tools.settings"].firstMatch
         visible(settings, in: app); settings.tap()
         XCTAssertTrue(app.switches["studio.home.autoConnectSpeed"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["studio.home.vehicleBLE"].exists)
+        app.navigationBars.buttons["工具与设置"].tap()
+        app.buttons["advanced.close"].tap()
         let help = app.buttons["studio.home.help"]
         visible(help, in: app); help.tap()
         XCTAssertTrue(app.navigationBars["操作指南"].waitForExistence(timeout: 5))
@@ -280,7 +297,7 @@ final class GuidedFlowTests:XCTestCase {
         XCTAssertFalse(app.buttons["wizard.end"].exists)
         let topic = app.descendants(matching: .any)["guide.handlebar"].firstMatch
         visible(topic, in: app); topic.tap()
-        XCTAssertTrue(app.staticTexts["建立对照"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["开始车把采集"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["returnLab.status"].exists)
     }
     func testR11RecordsExplainNextActionBeforeAnyEvidence() {
@@ -306,12 +323,15 @@ final class GuidedFlowTests:XCTestCase {
         XCTAssertFalse(app.buttons["wizard.begin"].exists)
         XCTAssertFalse(app.staticTexts["returnLab.status"].exists)
         openTools(app)
-        XCTAssertTrue(app.navigationBars["高级工具"].waitForExistence(timeout:5))
-        for id in ["studio.fullCapture", "studio.buttons", "studio.bluetooth", "studio.projection"] {
-            visible(app.buttons[id], in: app)
-        }
+        XCTAssertTrue(app.navigationBars["工具与设置"].waitForExistence(timeout:5))
+        expandTools("tools.capture", revealing: "studio.fullCapture", in: app)
+        for id in ["studio.fullCapture", "studio.buttons", "studio.bluetooth"] { visible(app.buttons[id], in: app) }
+        app.navigationBars.buttons["专项采集"].tap()
+        visible(app.buttons["studio.projection"], in: app)
         XCTAssertFalse(app.descendants(matching:.any)["home.capture"].firstMatch.exists)
         XCTAssertFalse(app.descendants(matching:.any)["home.buttons"].firstMatch.exists)
+        app.navigationBars.buttons["工具与设置"].tap()
+        expandTools("tools.history", revealing: "home.legacyTools", in: app)
         let legacy=app.descendants(matching:.any)["home.legacyTools"].firstMatch
         visible(legacy,in:app); legacy.tap()
         XCTAssertTrue(app.descendants(matching:.any)["home.capture"].firstMatch.waitForExistence(timeout:5))
@@ -349,7 +369,7 @@ final class GuidedFlowTests:XCTestCase {
         openTools(app)
         let help = app.buttons["guide.directory"]; visible(help, in: app); help.tap()
         XCTAssertTrue(app.navigationBars["操作指南"].waitForExistence(timeout:5))
-        app.navigationBars.buttons["高级工具"].tap()
+        app.navigationBars.buttons["工具与设置"].tap()
         app.buttons["advanced.close"].tap()
         studioTab("studio.tab.records", label:"记录", in:app)
         XCTAssertTrue(empty.waitForExistence(timeout:5))
@@ -357,17 +377,19 @@ final class GuidedFlowTests:XCTestCase {
     func testAdvancedDiagnosticsVisibleAndInactiveByDefault() {
         let app=XCUIApplication();app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString];app.launch()
         openTools(app)
+        expandTools("tools.analysis", revealing: "home.pklgFilter", in: app)
         let filter=app.descendants(matching:.any)["home.pklgFilter"].firstMatch
         visible(filter,in:app);filter.tap()
         let choose=app.buttons["pklg.choose"]
         XCTAssertTrue(choose.waitForExistence(timeout:5));XCTAssertTrue(choose.isEnabled)
-        let back=app.navigationBars.buttons["高级工具"].firstMatch
+        let back=app.navigationBars.buttons["日志与网络"].firstMatch
         if back.exists { back.tap() } else { app.navigationBars.buttons.firstMatch.tap() }
+        expandTools("tools.analysis", revealing: "home.lanProbe", in: app)
         let lan=app.descendants(matching:.any)["home.lanProbe"].firstMatch
         visible(lan,in:app);lan.tap()
         XCTAssertTrue(app.staticTexts["lan.status"].waitForExistence(timeout:5))
         XCTAssertFalse(app.buttons["lan.before"].isEnabled)
-        XCTAssertFalse(app.buttons["lan.after"].isEnabled)
+        XCTAssertFalse(app.buttons["lan.after"].exists)
     }
     func testWizardResumeAndNoLogReport() {
         let app=XCUIApplication();app.launchArguments=["--ui-testing", "--wizard-test-id=" + UUID().uuidString];app.launch()
@@ -480,26 +502,16 @@ final class GuidedFlowTests:XCTestCase {
         XCTAssertEqual(more.value as? String,"expanded")
         let raw=app.buttons["capture.rawUpload"];visible(raw,in:app);XCTAssertTrue(raw.isEnabled,"A timeline-only session can be exported")
         XCTAssertTrue(raw.label.contains("时间线")); XCTAssertFalse(app.buttons["capture.export"].exists)
-        let upload=app.buttons["capture.upload"];visible(upload,in:app);upload.tap()
-        let send=app.buttons["upload.send"];visible(send,in:app)
-        XCTAssertFalse(send.isEnabled,"Missing token/consent must prevent an actual network upload")
-        let consent=app.buttons["upload.consent"];visible(consent,in:app);consent.tap()
-        visible(send,in:app);XCTAssertFalse(send.isEnabled,"No token means no upload")
+        XCTAssertFalse(app.buttons["capture.upload"].exists, "Public build never offers maintainer upload")
+        let summary=app.buttons["capture.publicSummary"];visible(summary,in:app);XCTAssertTrue(summary.isEnabled)
     }
     func testProjectionFlow() {
         let app=begin("home.projection")
         let launch=app.buttons["projection.start"];visible(launch,in:app);enabled(launch);launch.tap()
         let visibleButton=app.buttons["projection.visible"];visible(visibleButton,in:app);enabled(visibleButton);visibleButton.tap()
         let done=app.buttons["guided.finish"];visible(done,in:app);done.tap()
-        let send=app.buttons["guided.send"];visible(send,in:app);XCTAssertTrue(send.isEnabled)
-        send.tap()
-        let consent=app.buttons["upload.consent"];visible(consent,in:app)
-        let submit=app.buttons["upload.send"];visible(submit,in:app)
-        XCTAssertFalse(submit.isEnabled,"No token and no consent must prevent transmission")
-        visible(consent,in:app);consent.tap()
-        XCTAssertEqual(consent.value as? String,"confirmed")
-        XCTAssertFalse(submit.isEnabled,"Consent alone must not allow upload")
-        // No external app, hardware connection, system log import or real upload.
+        XCTAssertFalse(app.buttons["guided.send"].exists, "Public build defaults to local export")
+        XCTAssertFalse(app.buttons["upload.send"].exists)
     }
     func testButtonRetryConfirmAndInterrupt() {
         let app=begin("home.buttons")

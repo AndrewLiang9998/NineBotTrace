@@ -1266,8 +1266,9 @@ final class OneButtonWizardEngine: ObservableObject {
     }
     func renewMediaTest() { if step == .switchToNinebot, !testMode, !saveError { operationMonitor?.renewMediaTest() } }
     func toggleKeyboardRoute() { if step == .switchToNinebot { operationMonitor?.toggleKeyboardRoute() } }
+    var guideElapsed: Double { wizardContinuousSeconds() - draft.startedUptime }
     var guideActive: Bool { guidedPreview?.active == true }
-    var guideAvailable: Bool { draft.captureBuild == "0.9.69-B97" && step == .switchToNinebot && operationMonitor?.isRunning == true && !saveError && !cancelling }
+    var guideAvailable: Bool { draft.captureBuild == "0.9.80-B108" && step == .switchToNinebot && operationMonitor?.isRunning == true && !saveError && !cancelling }
     func markExpectedInput(_ kind: WizardInputKind) { if guideAvailable { operationMonitor?.markExpectedInput(kind) } }
     func finishGuided(confirmed: Bool) { if step == .switchToNinebot { operationMonitor?.finishGuided(confirmed:confirmed) } }
     func cancelActive(resume: Bool = true) {
@@ -1339,7 +1340,7 @@ final class OneButtonWizardEngine: ObservableObject {
     func startStep1(buttonOnly: Bool = false, automaticGuide: Bool = false) {
         guard step == .readyBefore, !saveError, !importing, !cancelling, !gattIsBusy else { return }
         if draft.timeline.isEmpty { let selectedProfile = draft.vehicleProfile; pendingBLEStats = nil; lastBLEStatsPublish = 0; draft = WizardDraft(startedUptime: wizardContinuousSeconds()); draft.vehicleProfile = selectedProfile }
-        if draft.timeline.isEmpty { draft.captureBuild = "0.9.69-B97"; draft.buttonOnly=buttonOnly; draft.automaticGuidance=automaticGuide ? true : nil }
+        if draft.timeline.isEmpty { draft.captureBuild = "0.9.80-B108"; draft.buttonOnly=buttonOnly; draft.automaticGuidance=automaticGuide ? true : nil }
         // If an older interrupted session is resumed, preserve its unknown
         // capture provenance and its original observation policy.
         liveStatus = ""; mark(.baselineStart); step = .scanningBefore; pauseInputCapture(.baseline); persist()

@@ -49,6 +49,8 @@ struct PKLGQuickFilterView: View {
     @State private var retentionMessage = ""
     @State private var cancelling = false
     @State private var discard = false
+    @State private var statsExpanded = false
+    @State private var framesExpanded = false
 
     var body: some View {
         List {
@@ -84,14 +86,21 @@ struct PKLGQuickFilterView: View {
                 if let errorMsg {
                     Text(errorMsg).font(.caption).foregroundStyle(.red)
                 }
-                if !reading { TraceTaskHelp(task: .pklg) }
+                if !reading && pendingReport == nil && summary == nil { TraceTaskHelp(task: .pklg) }
             }
 
             if let s = summary {
-                Section("完整性与流式统计（已脱敏）") {
+                Section("分析结果") {
                     row("文件完整性", s.integrityStatus)
-                    row("文件大小", "\(s.fileBytes / 1024) KB")
                     row("HCI 总记录", "\(s.totalRecords)")
+                    ForEach(s.anomalies, id: \.self) { a in
+                        Text(a).font(.caption).foregroundStyle(.orange)
+                    }
+                    Text(s.coverageNote).font(.caption).foregroundStyle(.secondary)
+                }
+                Section {
+                    DisclosureGroup("详细统计", isExpanded: $statsExpanded) {
+                    row("文件大小", "\(s.fileBytes / 1024) KB")
                     row("实际检查字节", "\(s.bytesInspected)")
                     row("保留的预览元数据", "\(s.previewRecordCount) 条（另省略 \(s.omittedPreviewRecords) 条）")
                     row("ATT 固定通道包", "\(s.attPackets)")
@@ -101,14 +110,13 @@ struct PKLGQuickFilterView: View {
                     }
                     row("匹配帧前缀（非身份确认）", "\(s.ninebotFrames)")
                     row("其他已分类记录", "\(s.ancsOrOtherFiltered)")
-                    ForEach(s.anomalies, id: \.self) { a in
-                        Text("⚠️ \(a)").font(.caption).foregroundStyle(.orange)
                     }
-                    Text(s.coverageNote).font(.caption2).foregroundStyle(.secondary)
-                    Toggle("仅显示九号 5A A5 帧", isOn: $onlyNinebot)
                 }
 
-                Section("帧元数据预览（最多 60 条，统计与预览范围不同）") {
+                Section {
+                    DisclosureGroup("帧元数据预览（最多 60 条）", isExpanded: $framesExpanded) {
+                    Toggle("仅显示九号 5A A5 帧", isOn: $onlyNinebot)
+                    Text("统计与预览范围不同。") .font(.caption).foregroundStyle(.secondary)
                     let items = onlyNinebot ? s.frames.filter { $0.isNinebot5AA5 } : s.frames
                     if items.isEmpty {
                         Text("当前预览中无匹配帧（不代表完整文件无匹配）").font(.caption).foregroundStyle(.secondary)
@@ -124,6 +132,7 @@ struct PKLGQuickFilterView: View {
                                 Text("\(item.byteCount) B").font(.caption.monospaced()).foregroundStyle(.secondary)
                             }
                         }
+                    }
                     }
                 }
 
@@ -172,8 +181,9 @@ struct PKLGQuickFilterView: View {
     }
     private func startAnalysis(external: URL?, existing: EvidenceCatalog.Record?) {
         guard !reading, pendingReport == nil, external != nil || existing != nil else { return }
+        copied = false; summary = nil; statsExpanded = false; framesExpanded = false; retentionMessage = ""
         if let external, external.pathExtension.lowercased() != "pklg" { errorMsg = "请选择 .pklg 文件；完整 sysdiagnose 归档请先在系统日志页保留。"; return }
-        copied = false; errorMsg = nil; reading = true; cancelling = false; retentionMessage = ""
+        errorMsg = nil; reading = true; cancelling = false
         let root = StudioStorage.applicationSupport
         parseTask = Task {
             let worker = Task.detached(priority: .userInitiated) { () -> PKLGAnalysisJob in
@@ -270,28 +280,12 @@ struct DashboardLANProbeView: View {
     private var targetValid: Bool { ExperimentalEndpoint.permits(localIP: WiFiObservation.currentWiFiIPv4(), targetIP: host) && validPort != nil }
     var body: some View {
         List {
-            Section("实验性主动网络探测 · 默认不运行") {
-                Text("仅用于本人已授权的诊断端点。保持停车，确认网络归属与服务用途；只尝试一次 TCP 连接，不发送应用数据。不扫描端口范围或其他设备。")
-                    .font(.caption)
-                TextField("目标 IPv4（手动填写）", text: $host).keyboardType(.numbersAndPunctuation).autocorrectionDisabled().textInputAutocapitalization(.never).disabled(blocked)
-                TextField("已知服务端口", text: $port).keyboardType(.numberPad).disabled(blocked)
-                if !running && (!host.isEmpty || !port.isEmpty) && !targetValid {
-                    Label(WiFiObservation.currentWiFiIPv4() == nil ? "尚未连接可用 Wi-Fi，请先恢复网络" : "检查本人局域网 IPv4 地址及 1–65535 端口", systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.orange)
-                }
-                Toggle("已确认本人目标、车辆静止", isOn: $confirmed).disabled(blocked).accessibilityIdentifier("lan.consent")
-                Button("记录投屏前连通性") { run(after: false) }.disabled(!confirmed || !targetValid || blocked).accessibilityIdentifier("lan.before")
-                Button("记录投屏后连通性") { run(after: true) }.disabled(!confirmed || !targetValid || blocked || firstEndpoint == nil).accessibilityIdentifier("lan.after")
-                if running { Button("取消") { cancel() } }
-                TraceUXGuide(title: saving ? "正在保存本机结果" : pendingReport != nil ? "请重试保存" : running ? "正在测试" : !targetValid ? "填写有效的目标" : !confirmed ? "确认本人端点与停车状态" : firstEndpoint == nil ? "先测试投屏前" : "准备投屏后对照",
-                             detail: saving ? "写入实际端点对照结果，完成后继续。" : pendingReport != nil ? "本次结果仍在内存；可重试或明确放弃。" : running ? "等待连接结果或取消。" : !targetValid ? "需要同一 Wi-Fi 下的有效 IPv4 和服务端口。" : !confirmed ? "每次测试前均需确认，不会自动连接。" : firstEndpoint == nil ? "点击投屏前测试。" : "保持相同端点，操作投屏后再测试。")
-                if !blocked { TraceTaskHelp(task: .network) }
+            Section {
+                TraceUXGuide(title: saving ? "正在保存本机结果" : pendingReport != nil ? "请重试保存" : running ? "正在测试" : firstEndpoint == nil ? "1 · 投屏前测试" : "2 · 投屏后对照",
+                             detail: saving ? "完成后继续。" : pendingReport != nil ? "结果仍在内存，可重试或明确放弃。" : running ? "等待结果或取消。" : firstEndpoint == nil ? "填写已知端点，停车并确认后测试。" : "保持相同端点，操作投屏后再测试。")
                 Text(status).accessibilityIdentifier("lan.status")
                     .foregroundStyle(running ? Color.secondary : status.hasPrefix("TCP 连接已建立") ? Color.green : status == "未运行" ? Color.secondary : Color.orange)
-            }
-            Section("本机对比结果") {
-                Text("前：\(beforeResult ?? "未测试")")
-                Text("后：\(afterResult ?? "未测试")")
-                Text("连接建立只表示 TCP 可达。前后比较要求地址与端口一致，但不能证明网络身份相同、目标属于车辆或投屏认证成功。") .font(.caption)
+                if running { Button("取消测试") { cancel() } }
                 if saving { ProgressView("正在保存结果…") }
                 if !saveFeedback.isEmpty {
                     HStack { if !running && !saving && pendingReport == nil && saveFeedback.hasPrefix("本次对照结果已保存") { TraceStateIcon(symbol: "checkmark.circle.fill", tint: .green, token: 1) }; Text(saveFeedback).font(.subheadline) }.accessibilityIdentifier("lan.localStatus")
@@ -300,8 +294,37 @@ struct DashboardLANProbeView: View {
                     Button("重试保存结果") { savePending() }.buttonStyle(.borderedProminent)
                     Button("放弃未保存结果", role: .destructive) { discardResult = true }
                 }
-                Text("检查结果含你填写的端点，仅保存到本机；导出前请核对。无需逐次分享。") .font(.caption).foregroundStyle(.secondary)
-                Button("清除屏幕对比（保留本机记录）") { invalidateComparison() }.disabled(blocked)
+            }
+            if !blocked {
+                Section {
+                    TextField("目标 IPv4（手动填写）", text: $host).keyboardType(.numbersAndPunctuation).autocorrectionDisabled().textInputAutocapitalization(.never)
+                    TextField("已知服务端口", text: $port).keyboardType(.numberPad)
+                    if (!host.isEmpty || !port.isEmpty) && !targetValid {
+                        Label(WiFiObservation.currentWiFiIPv4() == nil ? "尚未连接可用 Wi-Fi，请先恢复网络" : "检查本人局域网 IPv4 地址及 1–65535 端口", systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.orange)
+                    }
+                    Toggle("已确认本人目标、车辆静止", isOn: $confirmed).accessibilityIdentifier("lan.consent")
+                    if firstEndpoint == nil {
+                        Button("记录投屏前连通性") { run(after: false) }.buttonStyle(.borderedProminent).disabled(!confirmed || !targetValid).accessibilityIdentifier("lan.before")
+                    } else {
+                        Button("记录投屏后连通性") { run(after: true) }.buttonStyle(.borderedProminent).disabled(!confirmed || !targetValid).accessibilityIdentifier("lan.after")
+                        Button("重新开始对照（保留本机记录）") { invalidateComparison() }
+                    }
+                } header: { Text("目标端点") } footer: { Text("仅尝试一次 TCP 连接，不发送业务数据，不扫描其他端点。") }
+            }
+            if beforeResult != nil || afterResult != nil {
+                Section("本机对照结果") {
+                    if let beforeResult { Text("前：\(beforeResult)") }
+                    if let afterResult { Text("后：\(afterResult)") }
+                    Text("TCP 可达不代表投屏认证成功。前后比较要求地址与端口一致，但不能证明网络身份相同。") .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if !blocked {
+                Section {
+                    TraceTaskHelp(task: .network)
+                    DisclosureGroup("测试范围与隐私") {
+                        Text("仅用于本人已授权端点。结果含你填写的端点，导出前请核对。不会自动联网探测。") .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
             }
         }.scrollContentBackground(.hidden).background(TraceAppearance.canvas).navigationTitle("网络诊断")
          .navigationBarBackButtonHidden(blocked).interactiveDismissDisabled(blocked)

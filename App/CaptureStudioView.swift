@@ -79,7 +79,7 @@ enum StudioRoute: String, CaseIterable, Identifiable {
     @MainActor @ViewBuilder var destination: some View {
         switch self {
         case .automatic: OneButtonWizardView(launchMode: .automatic, studioMode: true)
-        case .vehicleSpeed: SpeedCaptureView(connectionOnly: false)
+        case .vehicleSpeed: SpeedCaptureView(connectionOnly: false, autoPrepare: true)
         case .vehicleLink: SpeedCaptureView(connectionOnly: true)
         case .fullCapture: OneButtonWizardView(launchMode: .full, studioMode: true)
         case .buttons: OneButtonWizardView(launchMode: .buttons, studioMode: true)
@@ -367,6 +367,8 @@ struct CaptureStudioView: View {
     @State private var preferredSessionID: UUID?
     @StateObject private var batch = StudioBatchModel()
     @State private var didCheckAutomaticSpeed = false
+    @State private var tools = false
+    @State private var homeVisible = true
     @Environment(\.scenePhase) private var autoConnectScenePhase
     @State private var automaticRetryCount = 0
     @State private var protectedDataGeneration = 0
@@ -374,7 +376,7 @@ struct CaptureStudioView: View {
     var body: some View {
         TabView(selection: $tab) {
             NavigationStack(path: $capturePath) {
-                StudioHomeView(path: $capturePath, batch: batch, openRecords: { preferredSessionID = nil; capturePath = []; tab = 1 })
+                StudioHomeView(path: $capturePath, batch: batch, tools: $tools, homeVisible: $homeVisible, openRecords: { preferredSessionID = nil; capturePath = []; tab = 1 })
                     .navigationDestination(for: StudioRoute.self) { route in
                         if route == .buttons || route == .fullCapture || route == .automatic {
                             OneButtonWizardView(launchMode: route == .automatic ? .automatic : route == .buttons ? .buttons : .full, studioMode: true, onOpenRecords: { sessionID in
@@ -392,19 +394,25 @@ struct CaptureStudioView: View {
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
             protectedDataGeneration += 1
         }
+        // Automatic entry is a launch convenience, not an interruption of a user-selected task.
+        .onChange(of: tab) { _, value in if value != 0 { didCheckAutomaticSpeed = true } }
+        .onChange(of: tools) { _, value in if value { didCheckAutomaticSpeed = true } }
+        .onChange(of: homeVisible) { _, value in if !value { didCheckAutomaticSpeed = true } }
+        .onChange(of: capturePath) { _, value in if !value.isEmpty { didCheckAutomaticSpeed = true } }
         .task(id:"\(autoConnectScenePhase)-\(protectedDataGeneration)") { await checkAutomaticSpeed() }
     }
     @MainActor private func checkAutomaticSpeed() async {
-        guard !ProcessInfo.processInfo.arguments.contains("--ui-testing"), autoConnectScenePhase == .active,!didCheckAutomaticSpeed,autoConnectSpeed,tab==0,capturePath.isEmpty else {return}
+        guard !ProcessInfo.processInfo.arguments.contains("--ui-testing"), autoConnectScenePhase == .active,!didCheckAutomaticSpeed,autoConnectSpeed,tab==0,capturePath.isEmpty,homeVisible,!tools else {return}
         // Temporary Keychain failure gets bounded retries, plus another active
         // scene opportunity. No automatic enrollment or replacement of keys.
         automaticRetryCount=0
-        while !Task.isCancelled && automaticRetryCount<4 && capturePath.isEmpty && tab==0 && autoConnectSpeed {
-            switch SpeedVehicleConnection.savedIdentityStatus {
+        while !Task.isCancelled && automaticRetryCount<4 && capturePath.isEmpty && tab==0 && autoConnectSpeed && homeVisible && !tools && !didCheckAutomaticSpeed {
+            if SpeedVehicleConnection.hasPendingAuthorization { didCheckAutomaticSpeed=true; return }
+            switch SpeedVehicleConnection.automaticEntryStatus {
             case .missing,.corrupt: didCheckAutomaticSpeed=true;return
             case .available:
                 guard !GATTObservationController.shared.blocksOtherCapture,!BluetoothSurveyController.radioInUse else {break}
-                didCheckAutomaticSpeed=true;capturePath.append(.vehicleSpeed);return
+                didCheckAutomaticSpeed=true;capturePath.append(.vehicleLink);return
             case .unavailable: break
             }
             automaticRetryCount += 1
@@ -419,27 +427,31 @@ private struct StudioHomeView: View {
     @ObservedObject var batch: StudioBatchModel
     var openRecords: () -> Void
     @ObservedObject private var gatt = GATTObservationController.shared
-    @State private var tools = false
-    @State private var homeVisible = true
-    @AppStorage("trace.speed.autoConnectOnLaunch") private var autoConnectSpeed = true
+    @Binding var tools: Bool
+    @Binding var homeVisible: Bool
+    @State private var pendingAuthorization = false
+    @State private var speedBusy = SpeedVehicleConnection.radioInUse
+    @Environment(\.scenePhase) private var homeScenePhase
     private var gattBusy: Bool { gatt.blocksOtherCapture }
-    init(path: Binding<[StudioRoute]>, batch: StudioBatchModel, openRecords: @escaping () -> Void) {
+    init(path: Binding<[StudioRoute]>, batch: StudioBatchModel, tools: Binding<Bool>, homeVisible: Binding<Bool>, openRecords: @escaping () -> Void) {
         self._path = path
         self._batch = ObservedObject(wrappedValue: batch)
+        self._tools = tools
+        self._homeVisible = homeVisible
         self.openRecords = openRecords
     }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 14) {
                 homeHeading
+                busyNotice
+                connectionEntry
                 speedEntry
                 handlebarEntry
-                busyNotice
-                helpEntry
-                connectionSettings
-                specialistTools
-                homeFooter
+                secondaryEntries
+                Text("原始数据仅保留在本机，按需导出。")
+                    .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             }.padding(20).frame(maxWidth: 720).frame(maxWidth: .infinity)
         }
         .background(TraceAppearance.canvas)
@@ -447,19 +459,32 @@ private struct StudioHomeView: View {
         .toolbar {
             if path.isEmpty && homeVisible {
                 ToolbarItem(placement: .primaryAction) {
-                    Button { tools = true } label: { Image(systemName: "slider.horizontal.3") }
-                        .accessibilityLabel("高级工具").accessibilityIdentifier("home.tools")
+                    Button { tools = true } label: { Label("工具", systemImage: "slider.horizontal.3") }
+                        .accessibilityLabel("工具与设置").accessibilityIdentifier("home.tools")
                 }
             }
         }
-        .onAppear { homeVisible = true }.onDisappear { homeVisible = false }
-        .sheet(isPresented: $tools) { UnifiedAdvancedTools() }
+        .onReceive(SpeedVehicleConnection.shared.$claimed.removeDuplicates()) { _ in refreshSpeedBusy() }
+        .onReceive(SpeedVehicleConnection.shared.$phase.removeDuplicates()) { _ in refreshSpeedBusy() }
+        .onReceive(SpeedVehicleConnection.shared.$clearingCredentials.removeDuplicates()) { _ in refreshSpeedBusy() }
+        .onAppear { homeVisible = true; pendingAuthorization = SpeedVehicleConnection.hasPendingAuthorization; speedBusy = SpeedVehicleConnection.radioInUse }
+        .onChange(of: homeScenePhase) { _, phase in if phase == .active { pendingAuthorization = SpeedVehicleConnection.hasPendingAuthorization } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+            pendingAuthorization = SpeedVehicleConnection.hasPendingAuthorization
+        }
+        .onDisappear { homeVisible = false }
+        .sheet(isPresented: $tools, onDismiss: { pendingAuthorization = SpeedVehicleConnection.hasPendingAuthorization }) { UnifiedAdvancedTools() }
+    }
+
+    private func refreshSpeedBusy() {
+        // @Published emits before its value is stored; read the combined state on the next main-actor turn.
+        DispatchQueue.main.async { speedBusy = SpeedVehicleConnection.radioInUse }
     }
 
     private var homeHeading: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("车辆采集").font(.system(.largeTitle, design: .rounded).weight(.bold)).accessibilityAddTraits(.isHeader)
-            Text("停车通电后选择任务。原始记录自动保留本机。")
+            Text("停车通电，选择需要的任务。")
                 .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -474,23 +499,26 @@ private struct StudioHomeView: View {
                 }
                 Text("开始车速采集").font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
                 Text("原厂车速 · GPS · 运动传感器").font(.subheadline).foregroundStyle(Color.white.opacity(0.90)).fixedSize(horizontal: false, vertical: true)
-                Text("自动连接 → 停车测试 → 骑行 → 导出").font(.footnote.weight(.medium)).foregroundStyle(Color.white.opacity(0.90)).fixedSize(horizontal: false, vertical: true)
-            }.foregroundStyle(Color.white).padding(20).frame(maxWidth: .infinity, minHeight: 148, alignment: .leading)
-                .background(TraceAppearance.primaryBlue, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        }.buttonStyle(.plain).disabled(gattBusy || BluetoothSurveyController.radioInUse)
+                Text("连接 · 停车测试 · 骑行 · 保存").font(.caption.weight(.medium)).foregroundStyle(Color.white.opacity(0.90)).fixedSize(horizontal: false, vertical: true)
+            }.foregroundStyle(Color.white).padding(16).frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
+                .background(LinearGradient(colors: [TraceAppearance.primaryBlue, Color(red: 0.045, green: 0.21, blue: 0.55)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(.white.opacity(0.14), lineWidth: 1).allowsHitTesting(false) }
+        }.buttonStyle(TracePressStyle()).disabled(gattBusy || BluetoothSurveyController.radioInUse)
             .accessibilityIdentifier("studio.home.speedBenchmark")
     }
 
     private var handlebarEntry: some View {
         NavigationLink(value: StudioRoute.automatic) {
-            StudioDestinationCard(title: "开始车把采集", detail: "停车后确认系统蓝牙连接，按提示逐键测试。", symbol: "gamecontroller.fill", tint: TraceAppearance.accent)
-        }.buttonStyle(.plain).disabled(gattBusy || BluetoothSurveyController.radioInUse)
+            StudioDestinationCard(title: "开始车把采集", detail: "跟着动效按实体键，自动保存。", symbol: "gamecontroller.fill", tint: TraceAppearance.accent)
+        }.buttonStyle(TracePressStyle()).disabled(gattBusy || BluetoothSurveyController.radioInUse)
             .accessibilityIdentifier("studio.home.keys")
     }
 
     @ViewBuilder
     private var busyNotice: some View {
-        if gattBusy || BluetoothSurveyController.radioInUse {
+        if speedBusy || SpeedVehicleConnection.radioInUse {
+            TraceUXGuide(title: "车速连接或保存尚未结束", detail: "等待本轮结束，再开始新任务。", symbol: "clock", tint: .orange)
+        } else if gattBusy || BluetoothSurveyController.radioInUse {
             TraceUXGuide(title: "蓝牙实验正在运行", detail: "先结束并保存当前实验，再开始其他采集。", symbol: "pause.circle", tint: .orange)
             NavigationLink(value: StudioRoute.bluetooth) {
                 Label("查看蓝牙实验", systemImage: "antenna.radiowaves.left.and.right").frame(minHeight: 44)
@@ -498,52 +526,33 @@ private struct StudioHomeView: View {
         }
     }
 
-    private var helpEntry: some View {
-        NavigationLink { StudioGuideView().toolbar(.hidden, for: .tabBar) } label: {
-            Label("第一次使用？", systemImage: "questionmark.circle").frame(maxWidth: .infinity, minHeight: 44)
-        }.accessibilityIdentifier("studio.home.help")
+    @ViewBuilder private var connectionEntry: some View {
+        if pendingAuthorization {
+            NavigationLink { SpeedCaptureView(connectionOnly: true, preferDraft: true).toolbar(.hidden, for: .tabBar) } label: {
+                StudioDestinationCard(title: "继续未完成授权", detail: "保留原授权候选，停车后确认。", symbol: "lock.shield", tint: .orange)
+            }.buttonStyle(TracePressStyle()).disabled(gattBusy || BluetoothSurveyController.radioInUse)
+                .accessibilityIdentifier("studio.home.resumeDraft")
+        } else {
+            NavigationLink(value: StudioRoute.vehicleLink) {
+                StudioDestinationCard(title: "连接车辆", detail: "仅验证连接、授权与车速。", symbol: "antenna.radiowaves.left.and.right", tint: TraceAppearance.accent)
+            }.buttonStyle(TracePressStyle()).disabled(gattBusy || BluetoothSurveyController.radioInUse)
+                .accessibilityIdentifier("studio.home.vehicleBLE")
+        }
     }
 
-    private var connectionSettings: some View {
-        DisclosureGroup("连接设置") {
-            VStack(alignment: .leading, spacing: 12) {
-                Toggle("打开 App 自动连接测速", isOn: $autoConnectSpeed)
-                    .font(.subheadline).accessibilityIdentifier("studio.home.autoConnectSpeed")
-                Text("已授权车辆默认自动进入测速连接；不会自动开始骑行。关闭后可从首页手动进入。")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                NavigationLink(value: StudioRoute.vehicleLink) {
-                    StudioDestinationCard(title: "车辆 BLE 连接", detail: "首次授权 · 自动验证 · 后续直接连接", symbol: "antenna.radiowaves.left.and.right", tint: .teal)
-                }.buttonStyle(.plain).disabled(gattBusy || BluetoothSurveyController.radioInUse).accessibilityIdentifier("studio.home.vehicleBLE")
-            }.padding(.top, 10)
-        }.studioCard().accessibilityIdentifier("studio.home.connectionSettings")
-    }
-
-    private var specialistTools: some View {
-        DisclosureGroup("专项工具（需要时使用）") {
-            VStack(spacing: 12) {
-                NavigationLink(value: StudioRoute.buttons) { StudioDestinationCard(title: "仅测试车把", detail: "逐键复测", symbol: "gamecontroller", tint: .indigo) }.buttonStyle(.plain).accessibilityIdentifier("studio.home.manualKeys")
-                NavigationLink(value: StudioRoute.returnLab) {
-                    StudioDestinationCard(title: "返回键专项", detail: "对照确认键和原厂返回键，记录仪表是否退出", symbol: "arrow.uturn.backward", tint: .purple)
-                }.buttonStyle(.plain).accessibilityIdentifier("studio.home.returnLab")
-                NavigationLink { StudioBatchView(model: batch, openRecords: openRecords).toolbar(.hidden, for: .tabBar) } label: {
-                    StudioDestinationCard(title: batch.plan == nil ? "按步骤完成一轮" : "继续本轮采集",
-                        detail: batch.plan.map { "\($0.goal.title) · \($0.handled)/\($0.goal.steps.count) 项已处理" } ?? "选择目标 · 逐项采集 · 最后统一导出",
-                        symbol: "checklist", tint: TraceAppearance.accent)
-                }.buttonStyle(.plain).accessibilityIdentifier("studio.home.batch")
-            }
-        }.font(.subheadline).accessibilityIdentifier("studio.home.specialist")
-    }
-
-    @ViewBuilder
-    private var homeFooter: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "lock.shield").accessibilityHidden(true)
-            Text("仅本机保存 · 不用逐项导出")
-        }.font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity)
-        NavigationLink { TraceProjectAboutView().toolbar(.hidden, for: .tabBar) } label: {
-            Text("原项目 · " + TraceProjectIdentity.current.maintainer + "  ·  " + TraceProjectIdentity.current.displayVersion)
-                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 44)
-        }.accessibilityIdentifier("studio.home.source")
+    private var secondaryEntries: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            NavigationLink { StudioBatchView(model: batch, openRecords: openRecords).toolbar(.hidden, for: .tabBar) } label: {
+                Label(batch.plan == nil ? "按步骤完成一轮" : "继续本轮任务", systemImage: "checklist")
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }.accessibilityIdentifier("studio.home.batch")
+                .disabled(gattBusy || BluetoothSurveyController.radioInUse)
+            Divider()
+            NavigationLink { StudioGuideView().toolbar(.hidden, for: .tabBar) } label: {
+                Label("使用指南", systemImage: "questionmark.circle")
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }.accessibilityIdentifier("studio.home.help")
+        }.font(.subheadline.weight(.medium)).studioCard()
     }
 }
 
@@ -551,11 +560,10 @@ private struct StudioReturnEntryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Text("返回键专项").font(.largeTitle.bold())
                 Text("停车通电，保持车机连接。先测确认键，再测返回键，最后保存。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 ReturnLabLaunchButton().frame(minHeight: 62)
-                DisclosureGroup("测试说明") { TraceTaskHelp(task: .returnLab) }.studioCard()
+                TraceTaskHelp(task: .returnLab).studioCard()
                 NavigationLink { ReturnKeyLabEntryView(historyOnly: true) } label: {
                     Label("查看返回键历史记录", systemImage: "clock.arrow.circlepath")
                 }
@@ -571,7 +579,6 @@ private struct StudioBluetoothEntryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                StudioPathIllustration(kind: .radio)
                 Text("选择蓝牙数据来源").font(.title2.bold())
                 Text("不确定选哪个？先用广播确认自己的设备；需要看连接后的通知再用 GATT。两者分轮运行。")
                     .font(.subheadline).foregroundStyle(.secondary)
@@ -596,7 +603,8 @@ private struct StudioDestinationCard: View {
     let tint: Color
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            Image(systemName: symbol).font(.title2).foregroundStyle(tint).frame(width: 42).accessibilityHidden(true)
+            Image(systemName: symbol).font(.title2.weight(.semibold)).foregroundStyle(tint).frame(width: 44, height: 44)
+                .background(tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 13)).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 7) {
                 Text(title).font(.headline).foregroundStyle(.primary)
                 Text(detail).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -651,6 +659,88 @@ private final class StudioEvidenceModel: ObservableObject {
                 guard !Task.isCancelled, let self, self.scanID == token else { return }
                 self.loading = false; self.scanTask = nil; self.errorMessage = error.localizedDescription
             }
+        }
+    }
+    // Manage a separately scanned inventory; export selection and ZIP delivery are untouched.
+    @Published private(set) var deletionGroups: [EvidenceCatalog.DeletionGroup] = []
+    @Published private(set) var managementReady = false
+    @Published private(set) var deleting = false
+    @Published private(set) var deletionNotice = ""
+    func loadManagement(keepNotice: Bool = false) {
+        guard !working, !checkingArchive else { return }
+        managementReady = false
+        if !keepNotice { deletionNotice = "" }
+        scanTask?.cancel(); scanID = UUID(); loading = true; inventoryFresh = false
+        let root = StudioStorage.applicationSupport, token = scanID
+        let pending = Set(SpeedVehicleConnection.pendingExportIDs)
+        let protectedCopy = SpeedVehicleConnection.shared.exportURL.map { "PreparedExports-v1/" + $0.lastPathComponent }
+        scanTask = Task { [weak self] in
+            let job = Task.detached(priority: .utility) {
+                let inventory = try EvidenceCatalog.managementInventory(applicationSupport: root)
+                return EvidenceCatalog.deletionGroups(inventory, root: root, pendingSpeedIDs: pending, protectedCopy: protectedCopy)
+            }
+            do {
+                let groups = try await withTaskCancellationHandler(operation: { try await job.value }, onCancel: { job.cancel() })
+                guard let self, !Task.isCancelled, self.scanID == token else { return }
+                self.deletionGroups = groups; self.managementReady = true
+                self.loading = false; self.scanTask = nil
+            } catch {
+                guard let self, !Task.isCancelled, self.scanID == token else { return }
+                self.deletionGroups = []; self.loading = false; self.scanTask = nil
+                self.deletionNotice = "记录读取失败：" + error.localizedDescription
+            }
+        }
+    }
+    func deleteRecords(_ groups: [EvidenceCatalog.DeletionGroup]) {
+        guard managementReady, !loading, !working, !checkingArchive, !groups.isEmpty,
+              UIApplication.shared.isProtectedDataAvailable, UIApplication.shared.applicationState == .active,
+              !GATTObservationController.shared.blocksOtherCapture, !BluetoothSurveyController.radioInUse else {
+            deletionNotice = "请先结束采集、解锁手机并刷新记录。"; return
+        }
+        guard groups.allSatisfy({ $0.protectedReason == nil }) else { deletionNotice = "所选包含受保护记录，请刷新。"; return }
+        managementReady = false; deleting = true; working = true; inventoryFresh = false
+        deletionNotice = "正在删除本机原件…"
+        let root = StudioStorage.applicationSupport, pending = Set(SpeedVehicleConnection.pendingExportIDs)
+        let protectedCopy = SpeedVehicleConnection.shared.exportURL.map { "PreparedExports-v1/" + $0.lastPathComponent }
+        operation = Task { [weak self] in
+            do {
+                let result = try await Task.detached(priority: .utility) {
+                    // Persist staleness before deleting originals; the prepared ZIP is a
+                    // separate snapshot, which the user can clear in the existing export center.
+                    try StudioExportArchive.withDeletionLock {
+                        let archive = try StudioExportArchive.destination(root: root)
+                        let hasArchive = FileManager.default.fileExists(atPath: archive.path)
+                        let deletesFixedCopy = groups.contains { $0.id == "PreparedExports-v1/NineBotTrace-Evidence.zip" }
+                        let deletesOriginals = groups.contains { !$0.id.hasPrefix("PreparedExports-v1/") }
+                        if hasArchive && deletesOriginals && !deletesFixedCopy { try StudioExportArchive.markNeedsRebuild(root: root) }
+                        let result = try EvidenceCatalog.deleteConfirmed(groups, applicationSupport: root, pendingSpeedIDs: pending, protectedCopy: protectedCopy)
+                        let stillExists = FileManager.default.fileExists(atPath: archive.path)
+                        // If a selected fixed-copy deletion fails, the core stops before deleting originals.
+                        // An unselected fixed ZIP was already persistently marked stale.
+                        return (result, stillExists && deletesOriginals && !deletesFixedCopy, stillExists)
+                    }
+                }.value
+                guard let self else { return }
+                self.archiveNeedsRebuild = self.archiveNeedsRebuild || result.1
+                if !result.2 { self.archiveURL = nil; self.validatedArchiveToken = nil; self.preparedProblem = false; self.archiveNeedsRebuild = false }
+                self.selection = []
+                let removed = result.0
+                let size = ByteCountFormatter.string(fromByteCount: removed.deletedBytes, countStyle: .file)
+                self.deletionNotice = "已删除 \(removed.deletedGroups) 组完整记录，共 \(removed.deletedFiles) 份文件（\(size)）。"
+                if !removed.failures.isEmpty { self.deletionNotice += " 部分所选未完整删除；剩余文件会在刷新后显示，可重试。" + removed.failures.prefix(2).joined(separator: "；") }
+                if result.1 { self.deletionNotice += " 未选中的上次 ZIP 仍保留，可继续在管理记录中删除。" }
+                self.message = self.deletionNotice
+                if removed.failures.isEmpty { TraceUXFeedback.saved() } else { TraceUXFeedback.issue() }
+            } catch {
+                guard let self else { return }
+                // The archive marker can already have been written even if validation failed.
+                self.archiveNeedsRebuild = self.archiveNeedsRebuild || ((try? StudioExportArchive.needsRebuild(root: root)) == true)
+                self.deletionNotice = "未开始删除或未能核验：" + error.localizedDescription + " 请重新选择。"
+                TraceUXFeedback.issue()
+            }
+            guard let self else { return }
+            self.working = false; self.deleting = false; self.operation = nil
+            self.loadManagement(keepNotice: true)
         }
     }
     func selectAll() { selection = Set(EvidenceCatalog.visibleRecords(records).filter(StudioEvidenceLabels.selectable).map(\.id)) }
@@ -884,6 +974,7 @@ private struct StudioDataCenterView: View {
     @State private var importer = false
     private enum Destination {
         case detail(EvidenceCatalog.Record)
+        case manage
         case save(URL)
         case share(URL)
     }
@@ -908,6 +999,15 @@ private struct StudioDataCenterView: View {
         }
     }
     private var hiddenSelectionCount: Int { model.selection.subtracting(Set(filtered.map(\.id))).count }
+    private var attachedFileIDs: Set<String> {
+        guard query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        let visible = filtered
+        let parents = Set(visible.filter { $0.category == "speedBenchmark" && StudioEvidenceLabels.selectable($0) }.map(\.id))
+        return Set(visible.filter { record in
+            record.category == "speedStream" && !record.incomplete && StudioEvidenceLabels.selectable(record)
+                && record.relatedOriginalPath.map { parents.contains($0) } == true
+        }.map(\.id))
+    }
     private var selectedSize: String {
         let bytes = model.records.filter { model.selection.contains($0.id) }.reduce(Int64(0)) { $0 + max(0, $1.bytes) }
         return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
@@ -964,7 +1064,7 @@ private struct StudioDataCenterView: View {
         let request = Presentation(destination: destination)
         let delivery: Bool
         switch destination {
-        case .detail: delivery = false
+        case .detail, .manage: delivery = false
         case .save(let url), .share(let url):
             guard model.validateDelivery(url) else { return }
             delivery = true
@@ -981,6 +1081,7 @@ private struct StudioDataCenterView: View {
     private func presentationDismissed() {
         if modalGate.dismiss() { model.noteDelivery("已关闭系统窗口。证据包仍保留，可再次存储或分享。") }
         presentation = nil
+        requestRefresh(checkArchive: true)
     }
     private var nextRecordGuide: String {
         if captureBusy && model.archiveURL == nil && !model.working { return "蓝牙实验尚未结束。先回采集页结束并保存，再生成本轮 ZIP。" }
@@ -1001,47 +1102,41 @@ private struct StudioDataCenterView: View {
     }
     @ViewBuilder private var overviewSection: some View {
         Section {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("采集记录").font(.system(.largeTitle, design: .rounded).weight(.bold)).accessibilityAddTraits(.isHeader)
-                HStack(spacing: 16) {
-                    StudioMetric(value: model.inventory == nil ? "—" : String(model.records.count), title: "本机文件")
-                    Spacer(minLength: 4)
-                    StudioMetric(value: String(model.selection.count), title: "已选 · \(selectedSize)")
-                }
-                Text(nextRecordGuide).font(.subheadline).foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("guide.records.next")
-                ForEach(SpeedVehicleConnection.pendingExportIDs,id:\.self) { id in
-                    Button("恢复并导出测速记录 · " + String(id.uuidString.prefix(8))) {
-                        model.exportSelection(rebuildingSpeed:id)
-                    }.disabled(selectionLocked || model.loading || captureBusy)
-                }
-                if batch.plan != nil {
-                    VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(model.inventory == nil ? "本机记录" : "本机 · \(model.records.count) 份文件")
+                    .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text(nextRecordGuide).font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("guide.records.next")
+            }.padding(.vertical, 4)
+            Button { modalGate.discardDismissedDelivery(); importer = true } label: {
+                Label("导入文件", systemImage: "square.and.arrow.down").frame(minHeight: 44)
+            }.disabled(locked || model.loading).accessibilityIdentifier("studio.records.import")
+            if !locked && !model.loading {
+                NavigationLink { StudioLogImportView().toolbar(.hidden, for: .tabBar) } label: {
+                    Label("系统日志帮助", systemImage: "questionmark.circle").font(.subheadline).frame(minHeight: 44)
+                }.accessibilityIdentifier("studio.records.logHelp")
+            }
+        }
+        if batch.plan != nil || !SpeedVehicleConnection.pendingExportIDs.isEmpty {
+            Section {
+                DisclosureGroup("本轮任务与恢复") {
+                    ForEach(SpeedVehicleConnection.pendingExportIDs,id:\.self) { id in
+                        Button("恢复并导出测速记录 · " + String(id.uuidString.prefix(8))) {
+                            model.exportSelection(rebuildingSpeed:id)
+                        }.disabled(selectionLocked || model.loading || captureBusy).frame(minHeight: 44)
+                    }
+                    if batch.plan != nil {
                         Text("本轮候选 · \(model.inventoryFresh ? String(batchCandidates.count) : "—") 份").font(.headline)
-                        Text("选取本轮新增或变化的文件及本轮 PKLG 分析明确引用的原件；仍须核对文件归属。") .font(.caption).foregroundStyle(.secondary)
-                        if batchCandidates.count > batchEligible.count { Text("其中 \(batchCandidates.count - batchEligible.count) 份暂不可导出，原件保留，请检查详情。") .font(.caption).foregroundStyle(.orange) }
+                        if batchCandidates.count > batchEligible.count { Text("部分文件暂不可导出，原件保留。") .font(.caption).foregroundStyle(.orange) }
                         Button { selectBatch() } label: {
-                            Label("一键选择本轮 \(batchEligible.count) 份", systemImage: "checklist").frame(maxWidth: .infinity, minHeight: 44)
-                        }.buttonStyle(.borderedProminent).disabled(selectionLocked || model.loading || batchEligible.isEmpty).accessibilityIdentifier("studio.records.selectBatch")
+                            Label("选择本轮 \(batchEligible.count) 份", systemImage: "checklist").frame(minHeight: 44)
+                        }.disabled(selectionLocked || model.loading || batchEligible.isEmpty).accessibilityIdentifier("studio.records.selectBatch")
                         if model.archiveURL != nil || model.preparedProblem {
                             Button("清除旧副本，准备本轮导出") { selectBatchAfterClear = true; confirmClear = true }.disabled(locked || !model.inventoryFresh || batchEligible.isEmpty).frame(minHeight: 44)
                         }
                     }
-                }
-                Button { query = ""; filter = "all"; model.selectAll(); TraceUXFeedback.step() } label: {
-                    Label("选择全部可导出文件（含历史）", systemImage: "checkmark.circle").frame(maxWidth: .infinity, minHeight: 44)
-                }.buttonStyle(.bordered).disabled(selectionLocked || model.loading || model.records.filter(StudioEvidenceLabels.selectable).isEmpty).accessibilityIdentifier("studio.records.allFiles")
-                Button { modalGate.discardDismissedDelivery(); importer = true } label: {
-                    Label("导入文件", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity, minHeight: 44)
-                }.buttonStyle(.bordered).disabled(locked || model.loading).accessibilityIdentifier("studio.records.import")
-                DisclosureGroup("导出与系统日志帮助") { TraceTaskHelp(task: .records) }
-                if !locked && !model.loading {
-                    NavigationLink { StudioLogImportView().toolbar(.hidden, for: .tabBar) } label: {
-                        Label("还没取得系统日志？", systemImage: "doc.text.magnifyingglass").font(.subheadline).frame(minHeight: 44)
-                    }.accessibilityIdentifier("studio.records.logHelp")
-                }
-            }.padding(.vertical, 8)
+                }.accessibilityIdentifier("studio.records.recovery")
+            }
         }
     }
     @ViewBuilder private var exportSection: some View {
@@ -1053,14 +1148,14 @@ private struct StudioDataCenterView: View {
                         Text(model.checkingArchive ? "正在核对证据包" : model.archiveNeedsRebuild ? "上次证据包仍保留" : "证据包已准备好")
                     }.font(.headline).foregroundStyle(model.archiveNeedsRebuild || model.checkingArchive ? Color.orange : Color.green)
                     Text("ZIP · \(readySize) · 含生成时选中的原件与校验清单").font(.subheadline).foregroundStyle(.secondary)
-                    Text("涉及隐私的原件随包导出。测速记录可能含采集时间、相对 GPS 轨迹和车型标识；外部蓝牙日志可能含同一时段其他设备的通信。请核对选中的文件与接收方。").font(.caption).foregroundStyle(.secondary)
-                    Text("后续采集不会自动加入此 ZIP；新一轮请重新选择并生成。") .font(.caption).foregroundStyle(.secondary)
+                    Text("原始 ZIP 可能含位置、车辆身份或其他设备通信，仅发给可信接收方。").font(.caption).foregroundStyle(.secondary)
                     if archiveOutdated {
                         TraceUXGuide(title: "有新记录尚未加入此包", detail: "旧 ZIP 保留生成时的内容。点击下方新建导出，再选择最新记录。", symbol: "exclamationmark.circle", tint: .orange)
                             .accessibilityIdentifier("studio.records.archiveNeedsRebuild")
                     }
-                    Text("底部可存储到文件或分享；取消不会删除证据包。")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Button { if let url = model.archiveURL { present(.share(url)) } } label: {
+                        Label(archiveOutdated ? "分享上次证据包" : "分享 ZIP", systemImage: "square.and.arrow.up").frame(minHeight: 44)
+                    }.disabled(locked).accessibilityIdentifier("studio.records.shareReady")
                     Button("新建导出（原件保留）", role: .destructive) { selectBatchAfterClear = false; confirmClear = true }
                         .disabled(locked).accessibilityIdentifier("studio.records.clearExport")
                 }.padding(.vertical, 6)
@@ -1108,7 +1203,7 @@ private struct StudioDataCenterView: View {
                     .accessibilityHint("重新读取本机文件列表；导入或导出需要再次选择对应操作")
             }
         }
-        if !model.message.isEmpty && !model.working {
+        if !model.message.isEmpty && !model.working && model.archiveURL == nil {
             Section { Text(model.message).font(.subheadline).accessibilityIdentifier("studio.records.status") }
         }
         if let inventory = model.inventory, inventory.omittedRecords > 0 || inventory.unreadableFiles > 0 || !inventory.warnings.isEmpty {
@@ -1119,6 +1214,33 @@ private struct StudioDataCenterView: View {
                 } label: { Label("部分记录需要检查", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }.font(.caption)
             }
         }
+    }
+    private func recordRow(_ record: EvidenceCatalog.Record) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            Button {
+                if model.selection.contains(record.id) { model.selection.remove(record.id) } else { model.selection.insert(record.id) }
+                TraceUXFeedback.step()
+            } label: {
+                TraceStateIcon(symbol: model.selection.contains(record.id) ? "checkmark.circle.fill" : "circle",
+                    tint: TraceAppearance.accent, token: model.selection.contains(record.id) ? 1 : 0)
+                    .font(.title2).frame(width: 44, height: 44)
+            }.buttonStyle(TracePressStyle()).disabled(selectionLocked || model.loading || !StudioEvidenceLabels.selectable(record))
+                .accessibilityLabel((model.selection.contains(record.id) ? "取消选择 " : "选择 ") + record.name)
+                .accessibilityValue(model.selection.contains(record.id) ? "已选择" : "未选择")
+                .accessibilityAddTraits(model.selection.contains(record.id) ? .isSelected : [])
+                .accessibilityHint(!StudioEvidenceLabels.selectable(record) ? "此文件暂不可导出，请查看记录详情" : model.archiveURL != nil || model.preparedProblem ? "先清除导出副本，再调整选择" : "添加或移出本次导出")
+            Button { present(.detail(record)) } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(StudioEvidenceLabels.title(record)).font(.headline).foregroundStyle(.primary)
+                    if !query.isEmpty || record.category == "speedStream" || record.source == "EvidenceImports-v1" { Text(record.name).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    Text(StudioEvidenceLabels.date(record) + " · " + StudioEvidenceLabels.summary(record)).font(.caption).foregroundStyle(.secondary)
+                    if !StudioEvidenceLabels.selectable(record) { Text("暂不可导出：请刷新或检查文件；单文件超限请在电脑处理").font(.caption).foregroundStyle(.orange) }
+                    if record.incomplete { Label("记录可能不完整", systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.orange) }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.buttonStyle(.plain).disabled(locked)
+                .accessibilityHint("查看记录详情与完整文件名")
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary).accessibilityHidden(true)
+        }.padding(.vertical, 5)
     }
     @ViewBuilder private var recordsSection: some View {
         Section {
@@ -1133,31 +1255,12 @@ private struct StudioDataCenterView: View {
                         .font(.subheadline).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity).padding(.vertical, 28).accessibilityIdentifier("studio.records.empty")
             }
-            ForEach(filtered) { record in
-                HStack(alignment: .center, spacing: 12) {
-                    Button {
-                        if model.selection.contains(record.id) { model.selection.remove(record.id) } else { model.selection.insert(record.id) }
-                        TraceUXFeedback.step()
-                    } label: {
-                        Image(systemName: model.selection.contains(record.id) ? "checkmark.circle.fill" : "circle")
-                            .font(.title2).frame(width: 44, height: 44)
-                    }.buttonStyle(.plain).disabled(selectionLocked || model.loading || !StudioEvidenceLabels.selectable(record))
-                        .accessibilityLabel((model.selection.contains(record.id) ? "取消选择 " : "选择 ") + record.name)
-                        .accessibilityValue(model.selection.contains(record.id) ? "已选择" : "未选择")
-                        .accessibilityAddTraits(model.selection.contains(record.id) ? .isSelected : [])
-                        .accessibilityHint(!StudioEvidenceLabels.selectable(record) ? "此文件暂不可导出，请查看记录详情" : model.archiveURL != nil || model.preparedProblem ? "先清除导出副本，再调整选择" : "添加或移出本次导出")
-                    Button { present(.detail(record)) } label: {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(StudioEvidenceLabels.title(record)).font(.headline).foregroundStyle(.primary)
-                            Text(record.name).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                            Text(StudioEvidenceLabels.date(record) + " · " + StudioEvidenceLabels.summary(record)).font(.caption).foregroundStyle(.secondary)
-                            if !StudioEvidenceLabels.selectable(record) { Text("暂不可导出：请刷新或检查文件；单文件超限请在电脑处理").font(.caption).foregroundStyle(.orange) }
-                            if record.incomplete { Label("记录可能不完整", systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.orange) }
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                    }.buttonStyle(.plain).disabled(locked)
-                        .accessibilityHint("查看记录详情与完整文件名")
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary).accessibilityHidden(true)
-                }.padding(.vertical, 5)
+            let attachments = attachedFileIDs
+            ForEach(filtered.filter { !attachments.contains($0.id) }) { record in recordRow(record) }
+            if !attachments.isEmpty {
+                DisclosureGroup("关联原始流 · \(attachments.count) 份（已选 \(model.selection.intersection(attachments).count)）") {
+                    ForEach(filtered.filter { attachments.contains($0.id) }) { record in recordRow(record) }
+                }.accessibilityIdentifier("studio.records.rawFiles")
             }
             if !model.records.isEmpty && filtered.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -1169,21 +1272,21 @@ private struct StudioDataCenterView: View {
             HStack {
                 Text("本机记录"); Spacer()
                 Menu {
-                    Button("选中当前结果") { model.selection.formUnion(filtered.filter(StudioEvidenceLabels.selectable).map(\.id)) }
+                    Button("选中当前结果（含关联原始流）") { model.selection.formUnion(filtered.filter(StudioEvidenceLabels.selectable).map(\.id)) }
                     Button("选中全部可导出记录") { model.selectAll() }
                     Button("清空选择") { model.selection = [] }
                 } label: { Label("选择", systemImage: "checklist").frame(minHeight: 44) }
                 .disabled(selectionLocked || model.loading).accessibilityIdentifier("studio.records.selectAll")
             }
         } footer: {
-            Text(hiddenSelectionCount > 0 ? "另有 \(hiddenSelectionCount) 份已选文件不在当前筛选结果中。" : "选择同一轮数据。文件变化时先结束采集并刷新。")
+            Text(hiddenSelectionCount > 0 ? "另有 \(hiddenSelectionCount) 份已选文件不在当前筛选结果中。" : "选择同一轮数据；测速关联文件会自动加入 ZIP。")
         }
     }
     var body: some View {
         List {
+            progressSections
             overviewSection
             exportSection
-            progressSections
             recordsSection
         }
         .listStyle(.insetGrouped).scrollContentBackground(.hidden).background(TraceAppearance.canvas)
@@ -1194,19 +1297,12 @@ private struct StudioDataCenterView: View {
                 HStack {
                     Text(model.archiveURL != nil ? (archiveOutdated ? "上次证据包" : "证据包已就绪") : "已选 \(model.selection.count) 份").font(.subheadline.weight(.semibold))
                     Spacer()
-                    Text(model.archiveURL != nil ? readySize : selectedSize).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Text(model.archiveURL != nil ? readySize : "已选大小 " + selectedSize).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 if model.archiveURL != nil {
-                    if archiveOutdated {
-                        Button("生成新记录的 ZIP") { selectBatchAfterClear = false; confirmClear = true }
-                            .buttonStyle(.borderedProminent).disabled(locked).frame(minHeight: 44)
-                    }
                     Button { if let url = model.archiveURL { present(.save(url)) } } label: {
                         Label(archiveOutdated ? "存储上次证据包" : "存储到文件", systemImage: "folder").frame(maxWidth: .infinity, minHeight: 44)
-                    }.buttonStyle(.borderedProminent).disabled(locked).accessibilityIdentifier("studio.records.primarySave")
-                    Button { if let url = model.archiveURL { present(.share(url)) } } label: {
-                        Label(archiveOutdated ? "分享上次证据包" : "分享 ZIP", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity, minHeight: 44)
-                    }.buttonStyle(.bordered).disabled(locked).accessibilityIdentifier("studio.records.shareReady")
+                    }.buttonStyle(TracePressStyle(primary: true)).disabled(locked).accessibilityIdentifier("studio.records.primarySave")
                     if !model.message.isEmpty { Text(model.message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("studio.records.deliveryStatus") }
                 } else {
                     Button {
@@ -1221,12 +1317,17 @@ private struct StudioDataCenterView: View {
                     } label: {
                         Label(model.checkingArchive ? "正在校验上次证据包…" : model.preparedProblem ? "先校验或清除副本" : model.working ? "正在处理…" : model.selection.isEmpty ? (preferredSessionID != nil || batch.plan != nil ? "导出本轮 ZIP" : "导出已列出最新 ZIP") : "生成 ZIP 证据包", systemImage: "archivebox")
                             .frame(maxWidth: .infinity, minHeight: 44)
-                    }.buttonStyle(.borderedProminent).disabled(!(model.canExport || (model.selection.isEmpty && canQuickExport)) || locked || captureBusy).accessibilityIdentifier("studio.records.export")
+                    }.buttonStyle(TracePressStyle(primary: true)).disabled(!(model.canExport || (model.selection.isEmpty && canQuickExport)) || locked || captureBusy).accessibilityIdentifier("studio.records.export")
                 }
             }.padding(.horizontal, 20).padding(.vertical, 10).background(.regularMaterial)
         }
         .toolbar(locked ? .hidden : .visible, for: .tabBar)
-        .toolbar { ToolbarItem(placement: .primaryAction) { Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("刷新记录").disabled(locked || model.loading) } }
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button("管理") { present(.manage) }.disabled(locked || model.loading || captureBusy).accessibilityIdentifier("studio.records.manageToolbar")
+                Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("刷新记录").disabled(locked || model.loading)
+            }
+        }
         .onAppear {
             applyPreferredSession()
             requestRefresh(checkArchive: true)
@@ -1251,6 +1352,7 @@ private struct StudioDataCenterView: View {
         .sheet(item: $presentation, onDismiss: presentationDismissed) { request in
             switch request.destination {
             case .detail(let record): StudioRecordDetail(record: record)
+            case .manage: StudioManageRecords(model: model)
             case .share(let url):
                 StudioArchiveShareSheet(url: url) { result in deliveryFinished(request.id, result: result) }
             case .save(let url):
@@ -1271,12 +1373,120 @@ private struct StudioDataCenterView: View {
     }
 }
 
+// Separate destructive selection prevents an export selection from being reused as deletion consent.
+private struct StudioManageRecords: View {
+    @ObservedObject var model: StudioEvidenceModel
+    @ObservedObject private var gatt = GATTObservationController.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected = Set<String>()
+    @State private var confirmed: [EvidenceCatalog.DeletionGroup] = []
+    @State private var confirmDelete = false
+    @State private var search = ""
+    @State private var kind = "all"
+    private var busy: Bool { model.working || model.loading || !model.managementReady || gatt.blocksOtherCapture || BluetoothSurveyController.radioInUse }
+    private var displayed: [EvidenceCatalog.DeletionGroup] {
+        let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return model.deletionGroups.filter { group in
+            let isCopy = group.representative.category == "preparedCopy"
+            let kindMatches = kind == "all" || (kind == "copies" ? isCopy : !isCopy)
+            return kindMatches && (term.isEmpty || StudioEvidenceLabels.title(group.representative).localizedCaseInsensitiveContains(term) || group.records.contains { $0.name.localizedCaseInsensitiveContains(term) })
+        }
+    }
+    private var eligible: [EvidenceCatalog.DeletionGroup] { displayed.filter { $0.protectedReason == nil } }
+    private var chosen: [EvidenceCatalog.DeletionGroup] { displayed.filter { selected.contains($0.id) && $0.protectedReason == nil } }
+    private var allSelected: Bool { !eligible.isEmpty && eligible.allSatisfy { selected.contains($0.id) } }
+    private var chosenFiles: Int { chosen.reduce(0) { $0 + $1.records.count } }
+    private var chosenSize: String { ByteCountFormatter.string(fromByteCount: chosen.reduce(0) { $0 + $1.bytes }, countStyle: .file) }
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Picker("文件类型", selection: $kind) {
+                        Text("全部").tag("all"); Text("采集原件").tag("originals"); Text("ZIP 副本").tag("copies")
+                    }.pickerStyle(.segmented).disabled(model.working || model.loading || confirmDelete)
+                    HStack {
+                        Button(allSelected ? "取消全选" : "全选") {
+                            selected = allSelected ? [] : Set(eligible.map(\.id))
+                            TraceUXFeedback.step()
+                        }.buttonStyle(.borderless).disabled(busy || eligible.isEmpty).accessibilityIdentifier("studio.manage.selectAll")
+                        if !selected.isEmpty && !allSelected {
+                            Button("取消选择") { selected = [] }.buttonStyle(.borderless).disabled(busy).accessibilityIdentifier("studio.manage.clear")
+                        }
+                        Spacer()
+                        Text("可删除 \(eligible.count) 组 · 已选 \(chosen.count) 组").font(.caption).foregroundStyle(.secondary)
+                    }.frame(minHeight: 44)
+                    Text("同一轮报告、原始流及校验文件合并为一组；生成的 ZIP 副本单独列出。全选仅选中当前结果中的可删除记录。").font(.caption).foregroundStyle(.secondary)
+                }
+                if model.loading { Section { ProgressView("正在读取记录…") } }
+                if model.deleting { Section { ProgressView("正在删除本机原件…") } }
+                if !model.deletionNotice.isEmpty { Section { Text(model.deletionNotice).font(.footnote).accessibilityIdentifier("studio.manage.status") } }
+                if !model.loading && model.managementReady && displayed.isEmpty {
+                    Section { Text(search.isEmpty && kind == "all" ? "暂无本机采集记录" : "没有匹配记录").foregroundStyle(.secondary) }
+                }
+                Section("本机记录 · 最新在前") {
+                    ForEach(displayed) { group in
+                        Button {
+                            if selected.contains(group.id) { selected.remove(group.id) } else { selected.insert(group.id) }
+                            TraceUXFeedback.step()
+                        } label: {
+                            HStack(spacing: 12) {
+                                TraceStateIcon(symbol: group.protectedReason != nil ? "lock.circle" : selected.contains(group.id) ? "checkmark.circle.fill" : "circle",
+                                    tint: group.protectedReason == nil ? TraceAppearance.accent : .secondary, token: selected.contains(group.id) && group.protectedReason == nil ? 1 : 0)
+                                    .font(.title2).frame(width: 30)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(StudioEvidenceLabels.title(group.representative)).font(.headline).foregroundStyle(.primary)
+                                    Text(group.representative.name).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                    Text(StudioEvidenceLabels.date(group.representative) + " · \(group.records.count) 份 · " + ByteCountFormatter.string(fromByteCount: group.bytes, countStyle: .file))
+                                        .font(.caption).foregroundStyle(.secondary)
+                                    if let reason = group.protectedReason { Text(reason).font(.caption).foregroundStyle(.orange) }
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                            }.frame(minHeight: 44).contentShape(Rectangle())
+                        }.buttonStyle(TracePressStyle()).disabled(busy || group.protectedReason != nil)
+                            .accessibilityLabel(group.representative.name)
+                            .accessibilityValue(group.protectedReason ?? (selected.contains(group.id) ? "已选择" : "未选择"))
+                            .accessibilityAddTraits(selected.contains(group.id) ? .isSelected : [])
+                            .accessibilityIdentifier("studio.manage.row." + group.id)
+                    }
+                }
+            }
+            .navigationTitle("管理记录").navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $search, prompt: "搜索文件或采集类型")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() }.disabled(model.working || model.loading) }
+                ToolbarItem(placement: .primaryAction) { Button { selected = []; model.loadManagement() } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("刷新记录").disabled(model.working || model.loading) }
+            }
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 8) {
+                    HStack { Text("已选 \(chosenFiles) 份文件"); Spacer(); Text(chosenSize).monospacedDigit() }.font(.subheadline).foregroundStyle(.secondary)
+                    Button(role: .destructive) {
+                        confirmed = chosen; confirmDelete = !confirmed.isEmpty
+                    } label: {
+                        Label("删除所选", systemImage: "trash").frame(maxWidth: .infinity, minHeight: 44)
+                    }.buttonStyle(.borderedProminent).tint(.red).disabled(busy || chosen.isEmpty).accessibilityIdentifier("studio.manage.delete")
+                }.padding(.horizontal, 20).padding(.vertical, 10).background(.regularMaterial)
+            }
+            .confirmationDialog("永久删除 \(confirmed.reduce(0) { $0 + $1.records.count }) 份本机文件？", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("确认删除", role: .destructive) {
+                    model.deleteRecords(confirmed); selected = []; confirmed = []
+                }.accessibilityIdentifier("studio.manage.confirmDelete")
+                Button("取消", role: .cancel) { confirmed = [] }
+            } message: { Text("永久删除所选原件或 ZIP 副本；未选中的记录、系统「文件」中另存的文件和车辆授权不受影响。") }
+            .onAppear { selected = []; model.loadManagement() }
+            .onChange(of: search) { _, _ in selected = [] }
+            .onChange(of: kind) { _, _ in selected = [] }
+            .onChange(of: model.managementReady) { _, ready in if !ready { selected = [] } }
+            .interactiveDismissDisabled(model.working || model.loading)
+        }
+    }
+}
+
 private enum StudioEvidenceLabels {
     static func selectable(_ record: EvidenceCatalog.Record) -> Bool {
         EvidenceCatalog.isExportable(record)
     }
     static func title(_ record: EvidenceCatalog.Record) -> String {
         switch record.category {
+        case "preparedCopy": return "本机 ZIP 导出副本"
         case "wizard": return "综合采集"
         case "returnLab": return "车把采集"
         case "gatt": return "GATT 原始通知"
@@ -1352,33 +1562,33 @@ private struct StudioLogImportView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                StudioPathIllustration(kind: .files)
-                Text("把系统层证据补进来").font(.title2.bold())
-                Text("选择已经获取的 PacketLogger、sysdiagnose、网络抓包或查询文件。保留原件后，可在数据中心与本轮采集一起导出。")
-                    .font(.subheadline).foregroundStyle(.secondary)
                 StudioStepStrip(titles: ["取得日志", "选择并保留", "记录页导出"],
                                 current: model.working ? 1 : model.lastImportRetainedCount > 0 ? 2 : 0)
                 TraceUXGuide(title: model.working ? "正在保留原件" : model.lastImportRetainedCount > 0 ? "本轮已保留 \(model.lastImportRetainedCount) 份" : "先取得同轮日志",
                              detail: model.working ? "可等待完成或取消；已成功写入的原件保留。" : model.lastImportRetainedCount > 0 ? "继续其他测试即可；最后到记录选择本轮文件并统一导出。若有错误请先查看原因。" : "已有文件就点下方选择；还没有请打开 Apple 日志获取说明。", symbol: !model.working && model.lastImportRetainedCount > 0 && model.errorMessage == nil ? "checkmark.circle.fill" : "arrow.right.circle.fill", tint: !model.working && model.lastImportRetainedCount > 0 && model.errorMessage == nil ? .green : TraceAppearance.accent)
-                TraceTaskHelp(task: .logs).studioCard()
                 Button { importer = true } label: { Label("选择并保留原件", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity, minHeight: 44) }
                     .buttonStyle(.borderedProminent).disabled(model.working).accessibilityIdentifier("studio.logs.import")
                 if model.working { ProgressView(model.message); Button("取消导入") { model.cancel() } }
                 if !model.message.isEmpty { Text(model.message).font(.subheadline) }
                 if let error = model.errorMessage { Label(error, systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(.orange) }
+                if !model.working {
+                TraceTaskHelp(task: .logs).studioCard()
+                DisclosureGroup("支持的文件与获取方式") {
                 VStack(alignment: .leading, spacing: 12) {
                     Label("系统蓝牙：PKLG / sysdiagnose", systemImage: "antenna.radiowaves.left.and.right")
                     Label("网络原件：PCAP / PCAPNG", systemImage: "network")
                     Label("诊断与查询：JSON / JSONL / NBTSDK", systemImage: "doc.text")
                     Text("网络抓包在本版保留原件，交给电脑工具分析；不会显示为本 App 实时抓取。")
                         .font(.caption).foregroundStyle(.secondary)
-                }.font(.subheadline).studioCard()
+                }.font(.subheadline) 
                 NavigationLink { PKLGQuickFilterView() } label: { Label("快速检查系统蓝牙日志", systemImage: "doc.text.magnifyingglass") }
                     .disabled(model.working)
                 Link("Apple 系统日志获取说明", destination: URL(string: "https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios")!)
                 Link("Mac 采集 iPhone 网络包", destination: URL(string: "https://developer.apple.com/documentation/network/recording-a-packet-trace")!)
                 Text("最多一次选择 16 份，每份原件不超过 2 GiB。支持范围内的压缩包保留整体原件，导入失败不会改动来源文件。")
                     .font(.footnote).foregroundStyle(.secondary)
+                }.studioCard()
+                }
             }.padding(20).frame(maxWidth: 600).frame(maxWidth: .infinity)
         }.background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("系统日志").navigationBarTitleDisplayMode(.inline)
@@ -1397,15 +1607,17 @@ private struct StudioLogImportView: View {
 }
 
 struct StudioGuideView: View {
+    @State private var showSpecialist = false
+    @State private var showData = false
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 Text("选择你的采集目标").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                Text("车速与车把分开采集，按页面提示完成即可。无需先看完所有指南。")
+                Text("连接、采集、保存。其他工具按需查看。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 guideStep("1", "连接车辆", "停车通电，打开蓝牙。首次授权按提示确认；以后自动复用。", icon: "antenna.radiowaves.left.and.right")
-                guideStep("2", "选择采集", "车速：停车测试后固定手机，等出发提示；车把：停车后逐键操作。", icon: "speedometer")
-                guideStep("3", "保存导出", "结束后等待本机保存，选择存储到文件或分享；历史记录可在记录页导出。", icon: "archivebox")
+                guideStep("2", "选择采集", "车速：停车测频后固定手机，等出发提示，正常加减速和稳速；车把：停车后逐键操作。", icon: "speedometer")
+                guideStep("3", "保存导出", "结束后等待本机保存并导出完整 ZIP；速度精度需复核原始证据，保存不等于校准。", icon: "archivebox")
                 DisclosureGroup("怎样判断结果") {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("收到事件：公开接口或原始日志中实际存在的记录。")
@@ -1415,10 +1627,16 @@ struct StudioGuideView: View {
                         Text("非 Root 范围：公开接口实时观察本 App 可见的数据，系统级蓝牙与其他 App 网络流量通过导入日志补充。")
                     }.font(.subheadline).foregroundStyle(.secondary).padding(.top, 12)
                 }.studioCard()
-                Text("按功能查看指引").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                ForEach([TraceTaskGuide.speed, .vehicleLink] + TraceTaskGuide.allCases.filter { $0 != .speed && $0 != .vehicleLink }) { task in
+                Text("常用操作").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                ForEach([TraceTaskGuide.vehicleLink, .speed, .handlebar, .records]) { task in
                     TraceTaskHelp(task: task).studioCard()
                 }
+                DisclosureGroup("专项采集指南", isExpanded: $showSpecialist) {
+                    ForEach([TraceTaskGuide.full, .buttons, .returnLab, .radio, .gatt, .projection]) { task in TraceTaskHelp(task: task) }
+                }.studioCard()
+                DisclosureGroup("分析、设置与旧版工具指南", isExpanded: $showData) {
+                    ForEach(TraceTaskGuide.allCases.filter { ![.vehicleLink, .speed, .handlebar, .records, .full, .buttons, .returnLab, .radio, .gatt, .projection].contains($0) }) { task in TraceTaskHelp(task: task) }
+                }.studioCard()
                 Text("版本 \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") · B\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")")
                     .font(.footnote).foregroundStyle(.secondary)
             }.padding(20).frame(maxWidth: 600).frame(maxWidth: .infinity)
@@ -1482,7 +1700,10 @@ struct StudioArchiveShareSheet: UIViewControllerRepresentable {
 struct StudioMetric: View {
     let value: String
     let title: String
-    var body: some View { VStack(alignment: .leading, spacing: 5) { Text(value).font(.system(.title, design: .rounded).weight(.bold)).monospacedDigit(); Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary) } }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View { VStack(alignment: .leading, spacing: 5) { Text(value).font(.system(.title, design: .rounded).weight(.bold)).monospacedDigit()
+        .contentTransition(.numericText()).animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: value)
+        Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary) } }
 }
 
 struct StudioStepStrip: View {
@@ -1511,6 +1732,7 @@ struct StudioStepStrip: View {
             }
         }.accessibilityElement(children: .combine)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: completed)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: current)
     }
 }
 
@@ -1903,6 +2125,11 @@ struct StudioExportProgress: Sendable, Equatable {
 }
 enum StudioExportArchive {
     private static let preparationLock = NSLock()
+    static func withDeletionLock<T>(_ work: () throws -> T) throws -> T {
+        guard preparationLock.try() else { throw Failure.busy }
+        defer { preparationLock.unlock() }
+        return try work()
+    }
     private enum Failure: LocalizedError {
         case busy
         var errorDescription: String? { "另一项导出正在处理，请稍后重试。" }
@@ -2060,16 +2287,19 @@ struct StudioAutomaticExportView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let url, failure == nil {
-                Label("本轮 ZIP 已准备好", systemImage: "checkmark.circle.fill").font(.headline).foregroundStyle(.green)
-                Button("存储到文件") { if validDelivery() { delivery = .save } }.buttonStyle(.borderedProminent).frame(minHeight:44).accessibilityIdentifier("wizard.auto.save")
+                HStack(spacing: 10) { TraceStateIcon(symbol: "checkmark.circle.fill", tint: .green, token: 1); Text("本轮 ZIP 已准备好").font(.headline) }
+                    .foregroundStyle(.green).accessibilityElement(children: .combine)
+                Button { if validDelivery() { delivery = .save } } label: { Text("存储到文件").font(.headline).frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(TracePressStyle(primary: true)).accessibilityIdentifier("wizard.auto.save")
                 Button("分享 ZIP") { if validDelivery() { delivery = .share } }.buttonStyle(.bordered).frame(minHeight:44).accessibilityIdentifier("wizard.auto.share")
                 Text(status).font(.caption).foregroundStyle(.secondary)
+                DisclosureGroup("ZIP 副本管理") {
                 Button("清除本轮 ZIP 副本") {
                     // Only the UUID-named derived copy this view owns.
                     guard validDelivery() else { return }
                     do { try FileManager.default.removeItem(at: url); self.url = nil; identity = nil; failure = "已清除副本，采集原件保留。" }
                     catch { failure = error.localizedDescription }
                 }.font(.caption)
+                }
             } else if let failure {
                 Text(failure).font(.subheadline).foregroundStyle(.orange)
                 Button("重新生成本轮 ZIP") { self.failure = nil; url = nil; identity = nil; jobID = UUID() }.buttonStyle(.borderedProminent)

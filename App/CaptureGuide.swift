@@ -34,17 +34,18 @@ struct CaptureGuide:View {
     private var transferBusy: Bool { transferTask != nil || isRawTransferActive }
     @State private var exportFeedback = "" 
     @State private var showMore=false
+    @State private var showHistory=false
     @State private var stopConfirm=false
     var body:some View {
         List {
             Section {
-                Text("系统日志专项").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Text("仅用于认证、启动、保活的时间线和日志；车速采集请使用首页「开始车速采集」。").font(.subheadline).foregroundStyle(.secondary)
                 TraceUXGuide(title: capture.failed ? "需要恢复记录" : capture.running ? "跟随当前步骤" : capture.session == nil ? "选择目标并准备系统日志" : "补充本轮系统日志",
                              detail: capture.failed ? "重试保存或读取，旧文件保留。" : capture.running ? "操作后按屏幕提示记录实际结果。" : capture.session == nil ? "按 Apple 指引开启诊断；停车后开始。" : "按需补充系统日志；已保存的时间线可最后统一导出。")
+                if UploadPolicy.maintainerUploadEnabled {
                 Button("可选：设置脱敏摘要上传"){activeSheet = .uploadSettings}.disabled(capture.running || capture.copying || transferBusy)
                     .accessibilityIdentifier("capture.settings")
-                Link("第一次：打开 Apple 蓝牙日志设置说明",destination:URL(string:"https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios")!)
+                }
+                if !capture.running && capture.session == nil { Link("Apple 蓝牙日志设置说明",destination:URL(string:"https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios")!) }
                 Text(capture.status).accessibilityIdentifier("capture.status")
                 if capture.unreadableHistoryCount > 0 {
                     Text("有 \(capture.unreadableHistoryCount) 轮历史暂不可读，文件已保留；可继续使用有效记录。")
@@ -60,18 +61,22 @@ struct CaptureGuide:View {
                 if let session=capture.session {finished(session)}
                 preparation
                 if !capture.history.isEmpty {
-                    Section("本机历史（不会自动覆盖）") {
+                    Section {
+                        DisclosureGroup("本机历史（\(capture.history.count) 轮）", isExpanded: $showHistory) {
                         ForEach(capture.history){item in
                             Button {capture.select(item)} label:{
                                 VStack(alignment:.leading){Text(item.kind.title);Text(Date(timeIntervalSince1970:item.startedUnix),style:.date);Text("原件 \(item.rawFiles.count) 份 · \(item.id.uuidString.prefix(8))").font(.caption)}
                             }.disabled(capture.copying || capture.failed || transferBusy)
                         }
+                        }
                     }
                 }
             }
-            Section {
-                if !capture.running && !capture.copying { TraceTaskHelp(task: .legacyCapture) }
-                DisclosureGroup("系统日志获取与保存说明") { help }
+            if !capture.running && !capture.copying {
+                Section {
+                    TraceTaskHelp(task: .legacyCapture)
+                    DisclosureGroup("系统日志获取与保存说明") { help }
+                }
             }
         }
         .scrollContentBackground(.hidden).background(TraceAppearance.canvas)
@@ -201,9 +206,15 @@ struct CaptureGuide:View {
             if s.rawFiles.isEmpty{Text("目前只有操作时间线；没有原始通信。可保留时间线，最后与本轮系统日志统一导出。").font(.caption)}
             Text("登记文件转存是可选的本机备份；摘要上传只发送摘要。原始文件可能含其他设备通信与敏感信息。")
                 .font(.caption)
+            if let report = s.uploadReport(), let data = try? report.json() {
+                ShareLink(item: String(decoding: data, as: UTF8.self)) { Label("分享脱敏摘要", systemImage: "doc.text") }
+                    .accessibilityIdentifier("capture.publicSummary")
+            }
+            if UploadPolicy.maintainerUploadEnabled {
             Button("用手机网络上传采集摘要"){if let report=capture.session?.uploadReport(){activeSheet = .uploading(report)}}
                 .disabled(capture.copying || capture.failed || transferBusy).accessibilityIdentifier("capture.upload")
             if let report=s.uploadReport(),s.uploadReceipt?.matches(report)==true {Text("这份摘要已上传成功").foregroundStyle(.green)}
+            }
             Text("脱敏摘要可使用蜂窝数据或普通 Wi-Fi。原件需另外确认并选择存储位置。")
                 .font(.caption)
             }

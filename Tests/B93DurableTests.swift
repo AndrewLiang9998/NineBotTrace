@@ -51,6 +51,28 @@ final class B93DurableTests: XCTestCase {
         XCTAssertFalse(SpeedStreamArchive.hasUncommitted(root:r));XCTAssertEqual(SpeedStreamArchive.quarantineCount(root:r),2)
         XCTAssertEqual(try Data(contentsOf:badManifest),Data("{broken".utf8))
     }
+    func testB105MixedRecoveredProfilesNeverBecomeSpeedEvidence() throws {
+        for profiles in [[SpeedVehicleProfile.mmax2.id, SpeedVehicleProfile.legacyUART.id], [SpeedVehicleProfile.mmax2.id, "unknown-profile"]] {
+            let r = root(); defer { try? FileManager.default.removeItem(at:r) }
+            let id = UUID()
+            do {
+                let recorder = try SpeedStreamRecorder(root:r,sessionID:id,metadata:metadata(id))
+                for (index, profile) in profiles.enumerated() {
+                    var read = SpeedReadObservation(id:index+1,stage:"ride",targetHz:5,register:38,queuedUptime:101+Double(index))
+                    read.profileID = profile
+                    XCTAssertTrue(recorder.append("VehicleSpeed",read))
+                }
+                try recorder.flush()
+            }
+            try SpeedStreamArchive.prepareOrphanRecovery(root:r)
+            let report = try XCTUnwrap(SpeedRecoveryJournal.recover(root:r))
+            XCTAssertNil(report.vehicleProfileID)
+            XCTAssertTrue(report.reads.isEmpty)
+            XCTAssertEqual(report.omittedReads,2)
+            XCTAssertEqual(report.recoveredRawCounts?["VehicleSpeed"],2)
+            XCTAssertTrue(report.incomplete)
+        }
+    }
     func testPressure1ContinuousDurableRecords() throws {
         let r=root();defer{try? FileManager.default.removeItem(at:r)};let id=UUID()
         let recorder=try SpeedStreamRecorder(root:r,sessionID:id,metadata:metadata(id));let link=UUID()

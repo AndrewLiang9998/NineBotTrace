@@ -8,7 +8,7 @@ enum PersonalUploadCredential {
          kSecAttrAccount as String:UploadPolicy.repo,kSecAttrSynchronizable as String:false]
     }
     static var value:String {
-        if CommandLine.arguments.contains("--ui-testing"){return ""}
+        if !UploadPolicy.maintainerUploadEnabled || CommandLine.arguments.contains("--ui-testing"){return ""}
         var search=query;search[kSecReturnData as String]=true;search[kSecMatchLimit as String]=kSecMatchLimitOne
         var result:CFTypeRef?
         guard SecItemCopyMatching(search as CFDictionary,&result)==errSecSuccess,
@@ -16,7 +16,7 @@ enum PersonalUploadCredential {
         return token
     }
     static func save(_ token:String)throws {
-        guard UploadPolicy.validToken(token) else{throw UploadTransaction.Failure.token}
+        guard UploadPolicy.maintainerUploadEnabled, UploadPolicy.validToken(token) else{throw UploadTransaction.Failure.token}
         let attributes:[String:Any]=[kSecValueData as String:Data(token.utf8),
             kSecAttrAccessible as String:kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
         var status=SecItemUpdate(query as CFDictionary,attributes as CFDictionary)
@@ -26,6 +26,7 @@ enum PersonalUploadCredential {
         guard status==errSecSuccess else{throw NSError(domain:"Keychain",code:Int(status))}
     }
     static func importFile(_ url:URL)throws->String {
+        guard UploadPolicy.maintainerUploadEnabled else { throw UploadTransaction.Failure.identity }
         let access=url.startAccessingSecurityScopedResource();defer{if access{url.stopAccessingSecurityScopedResource()}}
         var coordinationError:NSError?,outcome:Result<String,Error>?
         NSFileCoordinator().coordinate(readingItemAt:url,options:[],error:&coordinationError){source in
@@ -62,6 +63,7 @@ enum GitHubUploader {
         return c
     }
     static func upload(_ report:Report, token:String) async throws {
+        guard UploadPolicy.maintainerUploadEnabled else { throw Failure.identity }
         let session=URLSession(configuration:configuration(),delegate:NoRedirect(),delegateQueue:nil)
         defer {session.finishTasksAndInvalidate()}
         try await UploadTransaction.run(report,token:token) {request in

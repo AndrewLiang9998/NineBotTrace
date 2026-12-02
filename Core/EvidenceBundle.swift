@@ -347,12 +347,12 @@ enum EvidenceFileIO {
         return root
     }
 
-    static func components(_ relative: String) throws -> [String] {
+    static func components(_ relative: String, allowPreparedCopy: Bool = false) throws -> [String] {
         guard !relative.isEmpty, relative.utf8.count <= 4096, !relative.hasPrefix("/"),
               !relative.contains("\\"), !relative.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else { throw EvidenceCatalog.Failure.unsafePath }
         let parts = relative.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard parts.count <= 32, parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
-              EvidenceCatalog.sourceDirectories.contains(parts[0]) else { throw EvidenceCatalog.Failure.unsafePath }
+              (EvidenceCatalog.sourceDirectories.contains(parts[0]) || (allowPreparedCopy && EvidenceCatalog.isPreparedCopyPath(relative))) else { throw EvidenceCatalog.Failure.unsafePath }
         return parts
     }
 
@@ -370,6 +370,53 @@ enum EvidenceFileIO {
         guard descriptor >= 0 else { throw EvidenceCatalog.Failure.unsafePath }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         do { _ = try snapshot(handle); return handle } catch { try? handle.close(); throw error }
+    }
+
+    // Descriptor-relative deletion: no symlink traversal and no recursive removal.
+    private static func withRelativeParent<T>(_ relative: String, root: URL, allowPreparedCopy: Bool = false, _ body: (Int32, String) throws -> T) throws -> T {
+        let parts = try components(relative, allowPreparedCopy: allowPreparedCopy)
+        guard parts.count >= 2 else { throw EvidenceCatalog.Failure.unsafePath }
+        var parent = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard parent >= 0 else { throw EvidenceCatalog.Failure.unsafePath }
+        defer { _ = close(parent) }
+        for part in parts.dropLast() {
+            let next = openat(parent, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard next >= 0 else { throw EvidenceCatalog.Failure.unsafePath }
+            _ = close(parent); parent = next
+        }
+        return try body(parent, parts.last!)
+    }
+    static func managementSnapshot(_ relative: String, root: URL) throws -> Snapshot {
+        try withRelativeParent(relative, root: root, allowPreparedCopy: true) { parent, name in
+            let fd = openat(parent, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+            guard fd >= 0 else { throw EvidenceCatalog.Failure.unsafePath }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            defer { try? handle.close() }
+            return try snapshot(handle)
+        }
+    }
+    static func unlinkConfirmed(_ relative: String, root: URL, expected: String) throws {
+        try withRelativeParent(relative, root: root, allowPreparedCopy: true) { parent, name in
+            let fd = openat(parent, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+            guard fd >= 0 else { throw EvidenceCatalog.Failure.sourceChanged }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            defer { try? handle.close() }
+            guard try snapshot(handle).token == expected else { throw EvidenceCatalog.Failure.sourceChanged }
+            var opened = stat(), named = stat()
+            guard fstat(fd, &opened) == 0, fstatat(parent, name, &named, AT_SYMLINK_NOFOLLOW) == 0,
+                  named.st_dev == opened.st_dev, named.st_ino == opened.st_ino,
+                  named.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { throw EvidenceCatalog.Failure.sourceChanged }
+            guard unlinkat(parent, name, 0) == 0 else { throw EvidenceCatalog.Failure.ioFailure }
+        }
+    }
+    static func removeEmptyRelativeDirectory(_ relative: String, root: URL) throws {
+        try withRelativeParent(relative, root: root) { parent, name in
+            var named = stat()
+            guard fstatat(parent, name, &named, AT_SYMLINK_NOFOLLOW) == 0,
+                  named.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR) else { throw EvidenceCatalog.Failure.unsafePath }
+            // AT_REMOVEDIR only succeeds when empty; unlisted files are never removed.
+            guard unlinkat(parent, name, AT_REMOVEDIR) == 0 else { throw EvidenceCatalog.Failure.ioFailure }
+        }
     }
 
     static func openExternal(_ url: URL) throws -> FileHandle {

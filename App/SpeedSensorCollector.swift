@@ -124,18 +124,20 @@ import CoreMotion
             let verticalValid = sample.verticalAccuracy.isFinite && sample.verticalAccuracy > 0
             let displacement = relativePositionEnabled && item.preciseAuthorization == true && SpeedSensorReadiness.gpsFresh(item) ?
                 projector.project(latitude: sample.coordinate.latitude,longitude: sample.coordinate.longitude,accuracy: sample.horizontalAccuracy) : nil
-            buffer.appendGPS(.init(location: item,batchID: batch,batchIndex: index,batchCount: updates.count,
+            let streamed = buffer.appendGPS(.init(location: item,batchID: batch,batchIndex: index,batchCount: updates.count,
                 altitudeM: verticalValid && sample.altitude.isFinite ? sample.altitude : nil,
                 verticalAccuracyM: verticalValid ? sample.verticalAccuracy : nil,
                 ellipsoidalAltitudeM: verticalValid && sample.ellipsoidalAltitude.isFinite ? sample.ellipsoidalAltitude : nil,
                 relativeDisplacement: displacement),ticket: ticket)
             if item.valid {
-                recentLocations.append(item)
-                if recentLocations.count > 64 { recentLocations.removeFirst(16) }
+                if streamed {
+                    recentLocations.append(item)
+                    if recentLocations.count > 64 { recentLocations.removeFirst(16) }
+                }
                 let retained = locations.count < locationLimit
                 if retained { locations.append(item) } else { omittedLocations += 1 }
                 liveGPS.record(sample: SpeedSensorReadiness.gpsSampleUptime(item),received: now,
-                               usable: SpeedSensorReadiness.gpsCalibrationCandidate(item),retained: retained,value: item.speedMPS*3.6,identity: item.sampleEpoch)
+                               usable: SpeedSensorReadiness.gpsStrictReferenceCandidate(item),retained: streamed,value: item.speedMPS*3.6,identity: item.sampleEpoch)
             } else { omittedLocations += 1; liveGPS.noteOmitted() }
         }
     }

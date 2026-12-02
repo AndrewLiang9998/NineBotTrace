@@ -7,7 +7,7 @@ class B96Contract(unittest.TestCase):
     def test_home_priorities_and_existing_routes(self):
         t=read('App/CaptureStudioView.swift')
         self.assertLess(t.index('Text("开始车速采集")'),t.index('title: "开始车把采集"'))
-        for v in ['StudioRoute.vehicleSpeed','StudioRoute.automatic','StudioRoute.vehicleLink','StudioRoute.returnLab','StudioRoute.buttons','studio.home.batch','DisclosureGroup("连接设置")','DisclosureGroup("专项工具（需要时使用）")']:
+        for v in ['StudioRoute.vehicleSpeed','StudioRoute.automatic','StudioRoute.vehicleLink','studio.home.batch','studio.home.vehicleBLE','studio.home.resumeDraft','secondaryEntries']:
             self.assertIn(v,t)
     def test_safe_actions_and_diagnostics(self):
         t=read('App/SpeedCaptureView.swift')
@@ -19,13 +19,13 @@ class B96Contract(unittest.TestCase):
             self.assertIn(v,t)
     def test_version_and_document_links(self):
         p=plistlib.loads((R/'App/Info.plist').read_bytes())
-        self.assertEqual(p['CFBundleShortVersionString'],'0.9.69');self.assertEqual(p['CFBundleVersion'],'97')
+        self.assertEqual(p['CFBundleShortVersionString'],'0.9.80');self.assertEqual(p['CFBundleVersion'],'108')
         for f in [R/'README.md', R/'README.en.md', *[x for x in (R/'Documentation').glob('*.md') if x.name not in ['早期版本功能对照.md','B94_ExternalResearch.md']], R/'本轮实车操作卡.md', R/'MMAX2_手机采集与Mac分析.md']:
             for link in re.findall(r'\]\(([^)]+)\)',f.read_text()):
                 if '://' not in link and not link.startswith('#'):
                     self.assertTrue((f.parent/link.split('#')[0]).exists(),(f,link))
         for f in ['README.md','README.en.md','Documentation/图文使用指南.md','Documentation/UserGuide.en.md','Documentation/功能全览.md','Documentation/Features.en.md','本轮实车操作卡.md','MMAX2_手机采集与Mac分析.md']:
-            self.assertIn('B97',read(f),f)
+            self.assertIn('B108',read(f),f)
     def test_browser_artifact_is_labeled(self):
         t=read('Documentation/preview/index.html')
         self.assertIn('所有数据为模拟',t);self.assertIn('不连接车机',t)

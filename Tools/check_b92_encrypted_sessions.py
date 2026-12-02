@@ -39,7 +39,8 @@ for i in range(3):
         add('tx',frame(0x3e,4,0x5c,0,KEY),counter,'pair');counter+=1
         add('rx',frame(4,0x3e,0x5c,0),counter,'pair');counter+=1
         add('rx',frame(4,0x3e,0x5c,1),counter,'pair');counter+=1
-    add('tx',frame(0x3e,4,0x5d,0,SN),counter,'auth');counter+=1
+    for _ in range(3 if i==2 else 1):
+        add('tx',frame(0x3e,4,0x5d,0,SN),counter,'auth');counter+=1
     add('rx',frame(4,0x3e,0x5d,1),counter,'auth');counter+=1
     for speed in (0,268,0):
         add('tx',frame(0x3e,1,1,0x26,b'\2'),counter,'auth');counter+=1

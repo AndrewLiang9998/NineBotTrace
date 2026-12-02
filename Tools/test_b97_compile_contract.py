@@ -12,8 +12,8 @@ class B97CompileContract(unittest.TestCase):
         self.assertIn('if: always()',native)
         self.assertIn('build/native-compile-*/*.log',native)
     def test_explicit_initializers_and_state(self):
-        self.assertIn('init(connectionOnly: Bool)',read('App/SpeedCaptureView.swift'))
-        self.assertIn('init(path: Binding<[StudioRoute]>, batch: StudioBatchModel, openRecords: @escaping () -> Void)',read('App/CaptureStudioView.swift'))
+        self.assertIn('init(connectionOnly: Bool, preferDraft: Bool = false, autoPrepare: Bool = false)',read('App/SpeedCaptureView.swift'))
+        self.assertIn('init(path: Binding<[StudioRoute]>, batch: StudioBatchModel, tools: Binding<Bool>, homeVisible: Binding<Bool>, openRecords: @escaping () -> Void)',read('App/CaptureStudioView.swift'))
         self.assertIn('init(task: TraceTaskGuide)',read('App/NineBotTraceApp.swift'))
         wizard=read('App/UnifiedCaptureView.swift')
         self.assertIn('@State private var mediaFocused: Bool',wizard)
@@ -21,8 +21,8 @@ class B97CompileContract(unittest.TestCase):
         self.assertNotIn('_mediaFocused = State(',wizard)
     def test_version_compatibility(self):
         app=plistlib.loads((ROOT/'App/Info.plist').read_bytes()); project=read('NineBotTrace.xcodeproj/project.pbxproj')
-        self.assertEqual((app['CFBundleShortVersionString'],app['CFBundleVersion']),('0.9.69','97'))
-        self.assertEqual(project.count('MARKETING_VERSION = 0.9.69; CURRENT_PROJECT_VERSION = 97;'),4)
+        self.assertEqual((app['CFBundleShortVersionString'],app['CFBundleVersion']),('0.9.80','108'))
+        self.assertEqual(project.count('MARKETING_VERSION = 0.9.80; CURRENT_PROJECT_VERSION = 108;'),4)
         for f in ('Core/WizardEvidence.swift','Tools/desktop_diagnostics_companion.py'):
             self.assertIn('"0.9.67-B95","0.9.68-B96","0.9.69-B97"',read(f))
     def test_critical_speed_view_sections(self):
@@ -31,6 +31,8 @@ class B97CompileContract(unittest.TestCase):
             self.assertRegex(t,r'private (?:var|func) '+part+r'\b')
         for action in ('model.beginBenchmark()','model.beginRide()','model.verifyBeforeExport','model.continueToSpeed()','endRideConfirm = true','model.retryPairing()'):
             self.assertIn(action,t)
-        self.assertIn('.symbolEffect(.pulse',t)
+        self.assertIn('TraceMotionOrb(symbol: symbol',t)
+        self.assertIn('active: isLinking && !reduceMotion',t)
+        self.assertIn('active && !reduceMotion && scenePhase == .active',read('App/NineBotTraceApp.swift'))
         self.assertIn('!reduceMotion',t)
 if __name__=='__main__': unittest.main()

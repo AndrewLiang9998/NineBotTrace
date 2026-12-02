@@ -151,7 +151,7 @@ final class SpeedBLETransport: NSObject, @unchecked Sendable {
                 let next = DispatchWorkItem { [weak self] in
                     guard let self, self.ticket == ownedTicket else { return }; self.work = nil; self.pump()
                 }
-                work = next; queue.asyncAfter(deadline:.now()+VehicleBLEWritePolicy.fragmentDelay,execute:next)
+                work = next; queue.asyncAfter(deadline:.now()+(conservative ? VehicleBLEWritePolicy.fragmentDelay : 0),execute:next)
             }
         }
     }

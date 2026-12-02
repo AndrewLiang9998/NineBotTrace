@@ -3,9 +3,9 @@ import XCTest
 @testable import TraceCore
 
 final class SDKB49Tests: XCTestCase {
-    private let hash = String(repeating: "a", count: 64)
+    private let fixtureDigest = String(repeating: "a", count: 64)
     private func parse(_ text: String) -> WizardSDKEvidence? {
-        WizardSDKEvidence.parse(data: Data(text.utf8), filename: "query.nbtsdk", sha256: hash, now: 2000)
+        WizardSDKEvidence.parse(data: Data(text.utf8), filename: "query.nbtsdk", sha256: fixtureDigest, now: 2000)
     }
     private func folder() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -23,7 +23,7 @@ final class SDKB49Tests: XCTestCase {
         }
         XCTAssertNil(parse("{\"speedMode\":\"" + String(repeating: "a", count: 65) + "\"}"))
         XCTAssertNil(WizardSDKEvidence.parse(data: Data(#"{"powerPercent":50}"#.utf8), filename: "query.json", sha256: "deadbeef"))
-        XCTAssertNil(WizardSDKEvidence.parse(data: Data(#"{"powerPercent":50}"#.utf8), filename: "query.json", sha256: hash, now: .nan))
+        XCTAssertNil(WizardSDKEvidence.parse(data: Data(#"{"powerPercent":50}"#.utf8), filename: "query.json", sha256: fixtureDigest, now: .nan))
     }
     func testCanonicalFieldsKeepUnitsAndUnverifiedProvenance() throws {
         let value = try XCTUnwrap(parse(#"{"vehicleInfo":{"powerPercent":"87","battery":87,"speedMode":" Sport ","currentSpeed":3.5,"totalRange":1234.5,"remainingRange":25,"firmwareVersion":"v1","units":"provider-specific"}}"#))
@@ -71,7 +71,7 @@ final class SDKB49Tests: XCTestCase {
         for source in [large, empty, link] { XCTAssertThrowsError(try store.retainSDKEvidence(source, for: id)) }
     }
     func testLegacyMetadataIsRetainedWithoutInventedOriginal() throws {
-        let legacy = WizardSDKEvidence(filename: "old.json", importedAtUnix: 1000, sha256: hash, bytes: 20, rawKeyCount: 1)
+        let legacy = WizardSDKEvidence(filename: "old.json", importedAtUnix: 1000, sha256: fixtureDigest, bytes: 20, rawKeyCount: 1)
         let restored = try JSONDecoder().decode(WizardSDKEvidence.self, from: JSONEncoder().encode(legacy))
         XCTAssertTrue(restored.isConsistent(requiringOriginal: true))
         XCTAssertNil(restored.sourceValidation)
@@ -87,7 +87,7 @@ final class SDKB49Tests: XCTestCase {
         var legacy = retained
         legacy.parserSchemaVersion = nil; legacy.sourceValidation = nil; legacy.recognizedFieldCount = nil
         legacy.unrecognizedFieldCount = nil; legacy.originalReceipt = nil
-        var full = (0..<8).map { _ in WizardSDKEvidence(filename: "old.json", importedAtUnix: 1000, sha256: hash, bytes: 20, rawKeyCount: 1) }
+        var full = (0..<8).map { _ in WizardSDKEvidence(filename: "old.json", importedAtUnix: 1000, sha256: fixtureDigest, bytes: 20, rawKeyCount: 1) }
         full[3] = legacy
         XCTAssertEqual(WizardSDKImportPolicy.capacity(evidence: full, originals: 0), 8)
         XCTAssertEqual(WizardSDKImportPolicy.replacementIndex(for: retained.sha256, in: full), 3)
@@ -95,7 +95,7 @@ final class SDKB49Tests: XCTestCase {
         full[3] = upgraded
         XCTAssertEqual(full.count, 8)
         XCTAssertEqual(WizardSDKImportPolicy.capacity(evidence: full, originals: 1), 7)
-        XCTAssertThrowsError(try store.retainSDKEvidence(file, for: UUID(), allowedHashes: [hash]))
+        XCTAssertThrowsError(try store.retainSDKEvidence(file, for: UUID(), allowedHashes: [fixtureDigest]))
         XCTAssertEqual(WizardSDKImportPolicy.capacity(evidence: full, originals: 16), 0)
     }
 }

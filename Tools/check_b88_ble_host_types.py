@@ -414,12 +414,12 @@ HOST_CONTROLLER_CHECKS = r'''
         defer { HostCredentialState.shared.setIdentity(old) }
         do {
             // Exact B89 timeout age: 10.49 s; must remain eligible for recovery.
-            let start=100.0;var policy=SpeedPairingWaitPolicy(started:start);policy.noteSend()
+            let start=100.0;var policy=SpeedPairingWaitPolicy(started:start);policy.noteSend();policy.noteCompletion()
             precondition(policy.action(at:110.49,busy:false) == .resend)
             precondition(policy.action(at:110.49,busy:true) == .wait)
-            precondition(policy.action(at:124,busy:false) == .noReply)
-            precondition(policy.notePrompt(at:120));precondition(!policy.notePrompt(at:130))
-            precondition(policy.remaining(at:130)==50 && policy.action(at:180,busy:false) == .confirmationTimeout)
+            precondition(policy.action(at:116,busy:false) == .noReply)
+            precondition(policy.notePrompt(at:112));precondition(!policy.notePrompt(at:130))
+            precondition(policy.remaining(at:130)==42 && policy.action(at:172,busy:false) == .confirmationTimeout)
             print("PASS B90 pairing policy: real incident time, busy write, fixed P window and bounded timeout")
         }
         do {
@@ -433,7 +433,7 @@ HOST_CONTROLLER_CHECKS = r'''
             c.hostPairReply(0);let originalPrompt=c.pairingWait?.promptAt
             precondition(c.phase == .pressP && originalPrompt != nil)
             c.hostPairReply(0);precondition(c.pairingWait?.promptAt==originalPrompt)
-            let attempts=c.pairingAttemptCount; c.pairingRetryTick();await c.hostDrainWrite();precondition(c.pairingAttemptCount==attempts)
+            let attempts=c.pairingAttemptCount; c.pairingRetryTick();await c.hostDrainWrite();precondition(c.pairingAttemptCount==attempts+1 && c.currentKey==candidate)
             c.hostPairReply(1);await c.hostDrainWrite()
             precondition(c.handshake == .auth && c.pairingWait == nil && c.phase == .connecting)
             c.receive(.init(src:4,dst:0x3e,command:0x5d,index:1,payload:Data()),received:Self.now,first:Self.now,wireSerial:3)
@@ -450,11 +450,12 @@ HOST_CONTROLLER_CHECKS = r'''
         do {
             let c=SpeedVehicleConnection(),_=c.hostPairFixture()
             c.authorize();await c.hostDrainWrite()
-            c.pairingWait=SpeedPairingWaitPolicy(started:Self.now-25)
+            c.pairingWait=SpeedPairingWaitPolicy(started:Self.now-25); c.pairingWait?.noteSend(); c.pairingWait?.noteCompletion()
             c.pairingRetryTick()
             for _ in 0..<100 where c.saving { try? await Task.sleep(nanoseconds:5_000_000) }
             precondition(c.finishedReport?.stopReason=="pairTimeout" && c.phase == .finished && c.preRideFailure && c.guidanceStep==1)
             precondition(!c.claimed && c.reportIncomplete && !c.connectionFailureHint.isEmpty && c.finishedReport?.authVerified==false)
+            precondition(c.offersResumeDraft && c.prefersRepair && !c.pairingRecovery.ownerRequestedSetup)
             print("PASS B90 real controller: no pairing reply becomes explicit connection failure with saved diagnosis, not completed ride")
         }
     }
@@ -561,23 +562,24 @@ HOST_CONTROLLER_CHECKS = r'''
             c.central=c.transport.makeCentral(owner:c);c.peer=item;c.phase = .connecting;c.handshake = .auth
             item.state = .disconnected;c.authSubmitted=true;c.currentKey=key;c.candidatesKeys=[key];c.authRetries=1;c.supportedAcknowledgements=[false]
             c.recoverAuth(rejected:false)
-            precondition(c.authRetries==2 && c.conservative != previousMode && !c.forcePairPrompt)
+            precondition(c.authRetries==2 && c.conservative && !c.forcePairPrompt)
             c.phase = .scanning;c.peripherals[item.identifier]=item;c.select(c.selected!)
-            precondition(c.conservative != previousMode,"directed recovery must not reapply the persisted previous mode")
+            precondition(!c.conservative,"fresh PRE starts negotiated; compatibility is applied only when this key enters AUTH")
+            precondition(c.authenticationAttempts.requiresConservativeWrite(for:key))
             c.hostAbandon()
         }
         HostCredentialState.shared.setIdentity(try! JSONEncoder().encode(savedRecord))
-        print("PASS B93 adaptive transport: saved whole and compat modes both switch and survive directed recovery")
+        print("PASS B93 adaptive transport: both legacy persisted modes converge to B146 negotiated PRE / per-key conservative AUTH")
         do {
             let c=SpeedVehicleConnection();c.claimed=true;c.stopRequested=false;c.connectionOnly=true;c.target=c.saved
             c.selected = .init(id:item.identifier,name:"Host vehicle",signal:0,model:nil,version:2,serialHint:sn)
             c.central=c.transport.makeCentral(owner:c);c.peer=item;c.phase = .connecting;c.handshake = .auth
             item.state = .disconnected;c.authSubmitted=true;c.currentKey=key;c.candidatesKeys=[key];c.authRetries=2;c.supportedAcknowledgements=[false]
-            _=c.recoveryPlanner.record(key:key,mode:.init(conservative:!c.conservative,acknowledged:false))
+            c.authenticationAttempts.markUnconfirmed(key);c.authenticationAttempts.reopenUnconfirmedRoundIfNeeded(from:[key])
             c.recoverAuth(rejected:false)
-            precondition(c.authRetries==3 && !c.renewalOffered && !c.forcePairPrompt && !c.pairedThisRun && !c.retryNeedsPair)
+            precondition(c.authRetries==3 && !c.renewalOffered && !c.forcePairPrompt && !c.pairedThisRun && c.retryNeedsPair)
             precondition(HostCredentialState.shared.load(item.identifier).confirmedKey==key)
-            c.hostAbandon();print("PASS B91 round 5: third submitted AUTH timeout preserves original key without forced repair")
+            c.hostAbandon();print("PASS B91 round 5: third submitted AUTH timeout preserves original key; explicit repair is available")
         }
     }
     // Runs real controller branches; substitutes radio, OS store and UI only.
@@ -590,7 +592,7 @@ HOST_CONTROLLER_CHECKS = r'''
             c.lastValidatedTarget=Remembered(id:item.identifier,name:"Host vehicle",serial:Data("Host vehicle".utf8),model:nil,version:2)
             c.authorize(); await c.hostDrainWrite()
             let candidate=c.currentKey!
-            c.pairingWait=SpeedPairingWaitPolicy(started:Self.now-25)
+            c.pairingWait=SpeedPairingWaitPolicy(started:Self.now-25); c.pairingWait?.noteSend(); c.pairingWait?.noteCompletion()
             c.pairingRetryTick()
             precondition(c.uncertainPairRecoveryUsed && c.recoveringUncertainPair && c.nextAfterDisconnect != nil)
             precondition(HostCredentialState.shared.load(item.identifier).pendingKey==candidate)
@@ -633,13 +635,13 @@ HOST_CONTROLLER_CHECKS = r'''
         }
         do {
             let c=SpeedVehicleConnection(),item=c.hostPairFixture();c.central=c.transport.makeCentral(owner:c)
-            c.phase = .connecting;c.handshake = .discover;c.preferAcknowledgedWrite=true
+            c.phase = .connecting;c.handshake = .discover
             let writer=CBCharacteristic(),reader=CBCharacteristic(),service=CBService()
             writer.uuid=c.txUUID;writer.properties=[.writeWithoutResponse,.write]
             reader.uuid=c.rxUUID;reader.properties=[.notify];service.uuid=c.service;service.characteristics=[writer,reader]
             c.peripheral(item,didDiscoverCharacteristicsFor:service,error:nil)
-            precondition(c.writeWithResponse)
-            c.hostAbandon();print("PASS B92 supported dual-mode characteristic switches to acknowledged write on recovery")
+            precondition(!c.writeWithResponse)
+            c.hostAbandon();print("PASS B99 dual-mode characteristic follows B146 write-without-response preference")
         }
         do {
             let c=SpeedVehicleConnection();_=c.hostPairFixture();c.central=c.transport.makeCentral(owner:c)
@@ -664,6 +666,558 @@ HOST_CONTROLLER_CHECKS = r'''
             c.hostAbandon();print("PASS B92 preflight bounded recovery and fresh speed proof before benchmark")
         }
     }
+    static func runHostB98Checks() async {
+        do {
+            let c = SpeedVehicleConnection(), item = c.hostPairFixture(), key = Data(repeating:51,count:32)
+            HostCredentialState.shared.save(.init(confirmedKey:key),id:item.identifier)
+            c.target=c.lastValidatedTarget;c.candidatesKeys=[key];c.previouslyConfirmedKey=key
+            try! c.authenticate(key); await c.hostDrainWrite()
+            let epoch=c.epoch
+            for expected in 2...3 {
+                c.handshakeRetryTick(at:c.handshakeRetry!.completedAt!+3.001)
+                await c.hostDrainWrite()
+                precondition(c.epoch==epoch && c.handshakeRetry?.attempts==expected && c.handshake == .auth)
+            }
+            precondition(item.hostWriteLengths.count==3)
+            c.receive(.init(src:4,dst:0x3e,command:0x5d,index:1,payload:Data()),received:Self.now,first:Self.now,wireSerial:3)
+            await c.hostDrainWrite()
+            precondition(c.handshake == .verified && c.handshakeRetry == nil && c.pending?.register==0x26)
+            c.hostAbandon();print("PASS B98 two silent AUTH requests, third succeeds without reconnect; telemetry begins")
+        }
+        do {
+            let c=SpeedVehicleConnection(),item=c.hostPairFixture()
+            c.phase = .connecting;c.handshake = .pre;c.preAttempts=0
+            try! c.sendPreAttempt();await c.hostDrainWrite()
+            let ticket=c.epoch
+            for expected in 2...3 {
+                c.handshakeRetryTick(at:c.handshakeRetry!.completedAt!+3.001);await c.hostDrainWrite()
+                precondition(c.handshakeRetry?.attempts==expected && c.epoch==ticket)
+            }
+            precondition(item.hostWriteLengths.count==3)
+            c.hostAbandon();print("PASS B98 PRE same-link three attempts")
+        }
+        do {
+            let c=SpeedVehicleConnection(),item=c.hostPairFixture(),key=Data(repeating:52,count:32)
+            HostCredentialState.shared.save(.init(confirmedKey:key),id:item.identifier)
+            c.candidatesKeys=[key];c.target=c.lastValidatedTarget
+            c.transport.withIO { item.canSendWriteWithoutResponse=false }
+            try! c.authenticate(key)
+            let retry=c.handshakeRetry!,ticket=c.epoch
+            c.handshakeRetryTick(at:retry.started+3)
+            precondition(c.handshakeRetry?.attempts==1 && c.wire != nil && !c.authSubmitted && item.hostWriteLengths.isEmpty)
+            // Release backpressure using the actual transport's ready callback bridge.
+            c.transport.withIO { item.canSendWriteWithoutResponse=true }
+            c.transport.withIO { c.transport.hostReady(item,ticket:ticket) }
+            await c.hostDrainWrite()
+            precondition(c.authSubmitted && c.handshakeRetry?.attempts==1 && item.hostWriteLengths.count==1)
+            c.hostAbandon();print("PASS B98 backpressure waits, ready resumes single AUTH")
+        }
+        do {
+            let c=SpeedVehicleConnection(),item=c.hostPairFixture(),key=Data(repeating:53,count:32)
+            HostCredentialState.shared.save(.init(confirmedKey:key),id:item.identifier)
+            c.candidatesKeys=[key];c.target=c.lastValidatedTarget
+            c.transport.withIO { item.canSendWriteWithoutResponse=false }
+            try! c.authenticate(key)
+            let before=c.handshakeRetry!.started
+            c.linkRecoveries=3;c.handshakeRetryTick(at:before+12)
+            precondition(!c.authenticationAttempts.requiresConservativeWrite(for:key) && !c.authSubmitted && !c.retryNeedsPair)
+            precondition(HostCredentialState.shared.load(item.identifier).confirmedKey==key)
+            await c.saveJob?.value;c.hostAbandon();print("PASS B98 prolonged blocked AUTH is not a rejected credential")
+        }
+        do {
+            let c=SpeedVehicleConnection(),_=c.hostPairFixture()
+            let original=c.authParameter
+            c.receive(.init(src:4,dst:0x3e,command:0x5b,index:1,payload:Data(repeating:9,count:16)+c.serial!),received:Self.now,first:Self.now,wireSerial:0)
+            precondition(c.phase == .needsPairing && c.authParameter == original && !c.authSubmitted)
+            c.hostAbandon();print("PASS B98 duplicated PRE during owner confirmation cannot restart handshake")
+        }
+        do {
+            let c=SpeedVehicleConnection(),item=c.hostPairFixture(),key=Data(repeating:54,count:32)
+            HostCredentialState.shared.save(.init(confirmedKey:key),id:item.identifier)
+            c.candidatesKeys=[key];c.target=c.lastValidatedTarget
+            try! c.authenticate(key);await c.hostDrainWrite()
+            let late=c.handshakeRetry!.started+12.01
+            c.receive(.init(src:4,dst:0x3e,command:0x5d,index:1,payload:Data()),received:late,first:late,wireSerial:3)
+            precondition(c.handshake == .auth && !c.sessionAuthenticated)
+            c.hostAbandon();print("PASS B98 reply arriving after absolute stage deadline cannot mark authenticated")
+        }
+        do {
+            let c=SpeedVehicleConnection(),_=c.hostPairFixture()
+            c.handshakeRetry = .init(started:Self.now);c.handshakeRetry?.noteSend(at:Self.now)
+            let old=c.epoch;c.resetProtocol();c.epoch=UUID()
+            c.transportWrite(.init(kind:.completed,uptime:Self.now,first:false,last:true,acknowledged:true),ticket:old)
+            precondition(c.handshakeRetry == nil && !c.authSubmitted)
+            c.hostAbandon();print("PASS B98 stale write callback cannot advance a fresh link")
+        }
+    }
+    static func runHostB99Checks() async {
+        let first=Data(repeating:31,count:32), second=Data(repeating:32,count:32)
+        var attempts=VehicleAuthenticationAttempts()
+        precondition(attempts.remaining(from:[first,second,first]) == [first,second])
+        attempts.markUnconfirmed(first); attempts.markUnconfirmed(first)
+        precondition(attempts.remaining(from:[first,second]) == [second])
+        attempts.markUnconfirmed(second); attempts.reopenUnconfirmedRoundIfNeeded(from:[first,second])
+        precondition(attempts.remaining(from:[first,second]) == [first,second])
+        precondition(attempts.requiresConservativeWrite(for:first) && attempts.requiresConservativeWrite(for:second))
+        attempts.reject(first); attempts.markUnconfirmed(second)
+        attempts.reopenUnconfirmedRoundIfNeeded(from:[first,second])
+        precondition(attempts.remaining(from:[first,second]).isEmpty && !attempts.allExplicitlyRejected(from:[first,second]))
+        print("PASS B99 exact Play B146 candidate ordering, duplicate interruption, conservative fallback, rejection distinct from silence")
+        do {
+            let c=SpeedVehicleConnection(),item=c.hostPairFixture()
+            c.target=c.lastValidatedTarget;c.candidatesKeys=[first,second];c.currentKey=first;c.handshake = .auth;c.authSubmitted=true;c.phase = .connecting
+            c.central=c.transport.makeCentral(owner:c);item.state = .disconnected
+            HostCredentialState.shared.save(.init(confirmedKey:second,pendingKey:first),id:item.identifier)
+            c.recoverAuth(rejected:false)
+            precondition(c.authenticationAttempts.remaining(from:[first,second]) == [second] && !c.forcePairPrompt)
+            precondition(HostCredentialState.shared.load(item.identifier).authenticationCandidates == [first,second])
+            c.hostAbandon();print("PASS B99 controller rotates to remaining saved candidate on silence, both records intact")
+        }
+        do {
+            let c=SpeedVehicleConnection(),item=c.hostPairFixture()
+            c.target=c.lastValidatedTarget;c.authCandidatesAtPre=[first,second];c.candidatesKeys=[second];c.currentKey=second;c.handshake = .auth;c.authSubmitted=true;c.phase = .connecting
+            c.central=c.transport.makeCentral(owner:c);item.state = .disconnected
+            HostCredentialState.shared.save(.init(confirmedKey:second,pendingKey:first),id:item.identifier)
+            c.authenticationAttempts.markUnconfirmed(first)
+            c.recoverAuth(rejected:true)
+            precondition(c.authenticationAttempts.remaining(from:[first,second]) == [first] && !c.forcePairPrompt && !c.renewalOffered)
+            c.hostAbandon();print("PASS B99 first key silence then second key rejection still tries first key once more, never premature re-pair")
+        }
+        do {
+            let c=SpeedVehicleConnection(),item=c.hostPairFixture()
+            c.target=c.lastValidatedTarget;c.candidatesKeys=[first];c.currentKey=first;c.handshake = .auth;c.authSubmitted=true;c.phase = .connecting
+            c.central=c.transport.makeCentral(owner:c);item.state = .disconnected
+            HostCredentialState.shared.save(.init(confirmedKey:first),id:item.identifier)
+            c.authenticationAttempts.markUnconfirmed(first);c.authenticationAttempts.reopenUnconfirmedRoundIfNeeded(from:[first])
+            c.recoverAuth(rejected:false)
+            precondition(c.retryNeedsPair && !c.forcePairPrompt && !c.renewalOffered)
+            precondition(HostCredentialState.shared.load(item.identifier).confirmedKey == first)
+            await c.saveJob?.value;c.hostAbandon();print("PASS B99 two silent physical AUTH links exhaust round without automatic new pairing")
+        }
+        do {
+            let c=SpeedVehicleConnection(),item=c.hostPairFixture()
+            c.phase = .connecting;c.handshake = .pre;c.selected = .init(id:item.identifier,name:"system name",signal:0,model:nil,version:0,serialHint:nil)
+            c.target=nil;c.receive(.init(src:4,dst:0x3e,command:0x5b,index:1,payload:Data(repeating:3,count:16)+Data("different SN".utf8)),received:Self.now,first:Self.now,wireSerial:0)
+            precondition(c.stopRequested && !c.pairedThisRun && c.currentKey == nil && item.hostWriteLengths.isEmpty)
+            await c.saveJob?.value;c.hostAbandon();print("PASS B99 system-only selection with mismatched PRE serial refuses AUTH and SET")
+        }
+        do {
+            let c=SpeedVehicleConnection(),item=c.hostPairFixture()
+            c.target=nil;c.peer=nil;c.confirmedProfilePeer=nil;c.selected = .init(id:item.identifier,name:"Host vehicle",signal:0,model:nil,version:0,serialHint:nil)
+            c.central=c.transport.makeCentral(owner:c);c.phase = .scanning
+            item.state = .disconnecting
+            c.connect(item);precondition(c.phase == .choose && c.profileConfirmationNeeded)
+            c.confirmMMAX2Profile();precondition(c.central!.hostConnects==0)
+            item.state = .disconnected;c.claimLocalConnection(item,expiresAt:Self.now+15)
+            precondition(c.central!.hostConnects==1)
+            c.hostAbandon();print("PASS B99 system-only candidate requires owner model confirmation and waits for previous disconnect")
+        }
+    }
+    static func runHostB101Checks() async {
+        let priorIdentity=HostCredentialState.shared.getIdentity()
+        defer { HostCredentialState.shared.setIdentity(priorIdentity) }
+        let key=Data(repeating:42,count:32), other=Data(repeating:43,count:32)
+        // B100 evidence: PRE index=1, pending-only unacknowledged, two silent AUTH links.
+        for inventory in [NinebotWakeCredentialRecord(pendingKey:key),
+                          NinebotWakeCredentialRecord(pendingKey:key,pendingWriteAcknowledged:true),
+                          NinebotWakeCredentialRecord(confirmedKey:key)] {
+            let c=SpeedVehicleConnection(),item=c.hostPairFixture()
+            c.target=c.lastValidatedTarget;c.phase = .connecting;c.central=c.transport.makeCentral(owner:c)
+            HostCredentialState.shared.save(inventory,id:item.identifier)
+            c.authenticationAttempts.markUnconfirmed(key)
+            c.startPre();await c.hostDrainWrite()
+            precondition(c.unacknowledgedDraftOnly == inventory.hasUnacknowledgedDraftOnly)
+            c.receive(.init(src:4,dst:0x3e,command:0x5b,index:1,payload:Data(repeating:3,count:16)+Data("Host vehicle".utf8)),received:Self.now,first:Self.now,wireSerial:1)
+            await c.hostDrainWrite()
+            precondition(c.handshake == .auth && c.authSubmitted && !c.pairedThisRun)
+            item.state = .disconnected;c.recoverAuth(rejected:false)
+            await c.saveJob?.value
+            precondition(c.retryNeedsPair && !c.forcePairPrompt && !c.pairedThisRun && c.phase == .finished)
+            precondition(c.prefersRepair == inventory.hasUnacknowledgedDraftOnly)
+            precondition(HostCredentialState.shared.load(item.identifier) == inventory)
+            precondition(c.finishedReport?.stopReason == "authenticationUnconfirmed")
+            precondition(c.finishedReport?.markers.contains(where:{$0.kind=="ownerAuthorizationRecommended"}) == inventory.hasUnacknowledgedDraftOnly)
+            c.hostAbandon()
+            print("PASS B101 recovery decision: pendingOnly=\(inventory.hasUnacknowledgedDraftOnly); original credential preserved; no implicit pairing")
+        }
+        do {
+            let c=SpeedVehicleConnection(), item=c.hostPairFixture()
+            try! c.persistRemembered(c.lastValidatedTarget!)
+            HostCredentialState.shared.save(.init(pendingKey:key),id:item.identifier)
+            precondition(c.saved != nil && !(try! c.automaticEntryEligibility()))
+            HostCredentialState.shared.save(.init(pendingKey:key,pendingWriteAcknowledged:true),id:item.identifier)
+            precondition(!(try! c.automaticEntryEligibility()))
+            HostCredentialState.shared.save(.init(confirmedKey:key),id:item.identifier)
+            precondition(try! c.automaticEntryEligibility())
+            c.hostAbandon();print("PASS B101 automatic home entry requires confirmed credential, pending drafts remain manually recoverable")
+        }
+        precondition(!NinebotWakeCredentialRecord(confirmedKey:other,pendingKey:key).hasUnacknowledgedDraftOnly)
+        precondition(!NinebotWakeCredentialRecord().hasUnacknowledgedDraftOnly)
+        do {
+            let c=SpeedVehicleConnection(),item=c.hostPairFixture()
+            c.target=c.lastValidatedTarget;c.phase = .connecting;c.forcePairPrompt=true;c.central=c.transport.makeCentral(owner:c)
+            let inventory=NinebotWakeCredentialRecord(pendingKey:key)
+            HostCredentialState.shared.save(inventory,id:item.identifier)
+            c.startPre();await c.hostDrainWrite()
+            c.receive(.init(src:4,dst:0x3e,command:0x5b,index:1,payload:Data(repeating:3,count:16)+Data("Host vehicle".utf8)),received:Self.now,first:Self.now,wireSerial:1)
+            precondition(c.phase == .needsPairing && !c.pairedThisRun && c.handshake == .pre)
+            precondition(HostCredentialState.shared.load(item.identifier) == inventory)
+            c.authorize();await c.hostDrainWrite()
+            precondition(c.phase == .pairing && c.pairedThisRun && c.currentKey != key)
+            c.hostPairReply(0);precondition(c.phase == .pressP)
+            c.hostPairReply(1);await c.hostDrainWrite()
+            precondition(c.handshake == .auth && !c.unacknowledgedDraftOnly)
+            precondition(HostCredentialState.shared.load(item.identifier).pendingWriteAcknowledged)
+            precondition(HostCredentialState.shared.load(item.identifier).confirmedKey == nil)
+            c.hostAbandon();print("PASS B101 explicit repair: fresh draft only after owner consent, P prompt and SET acknowledgment, not promoted before AUTH")
+        }
+    }
+    private func hostFullDiscover(_ item:CBPeripheral) async {
+        precondition(peer === item && handshake == .discover && linkStep==0)
+        item.state = .connected
+        centralManager(central!,didConnect:item)
+        precondition(linkStep==1)
+        let writer=CBCharacteristic(), reader=CBCharacteristic(), svc=CBService()
+        writer.uuid=txUUID; writer.properties=[.writeWithoutResponse]
+        reader.uuid=rxUUID; reader.properties=[.notify]; reader.isNotifying=false
+        svc.uuid=service;svc.characteristics=[writer,reader];item.services=[svc];item.hostNotifyRequests=[]
+        peripheral(item,didDiscoverServices:nil)
+        peripheral(item,didDiscoverCharacteristicsFor:svc,error:nil)
+        precondition(handshake == .subscribe && linkStep==2 && item.hostNotifyRequests==[true])
+        reader.isNotifying=true
+        peripheral(item,didUpdateNotificationStateFor:reader,error:nil)
+        await hostDrainWrite();precondition(handshake == .pre && linkStep==3)
+    }
+    private func hostFullReply(_ command:UInt8,index:UInt8,payload:Data=Data(),source:UInt8=4,serialNumber:UInt16=1) async {
+        let now=Self.now
+        transportReceived(.init(frame:.init(src:source,dst:0x3e,command:command,index:index,payload:payload),received:now,first:now,decoded:now,wireSerial:serialNumber),ticket:epoch)
+        await hostDrainWrite()
+    }
+    static func runHostFullEntryChecks() async {
+        HostCredentialState.shared.reset()
+        let c=SpeedVehicleConnection(), item=CBPeripheral(), name="Host vehicle", identity=Data("Host vehicle".utf8)
+        item.name=name;item.state = .disconnected;item.hostMaximum=512
+        c.begin(connectionOnly:true,useSaved:false)
+        await c.setupJob?.value
+        precondition(c.claimed && c.phase == .scanning && c.central != nil && c.streamRecorder != nil)
+        c.transportStateChanged(c.central!,state:.poweredOn)
+        let adv=Data([0x4e,0x42,0x33,0x02,0x04,0xc6])
+        c.transportDiscovered(c.central!,item:item,manufacturer:adv,name:name,connectable:true,signal:-34)
+        precondition(c.candidates.count==1 && c.candidates[0].id==item.identifier)
+        c.select(c.candidates[0]);precondition(c.profileConfirmationNeeded && c.central!.hostConnects==0)
+        c.confirmMMAX2Profile();precondition(c.central!.hostConnects==1)
+        await c.hostFullDiscover(item)
+        await c.hostFullReply(0x5b,index:0,payload:Data(repeating:3,count:16)+identity,serialNumber:0)
+        precondition(c.phase == .needsPairing && c.currentKey==nil && !c.pairingRecovery.ownerRequestedSetup)
+        c.authorize();await c.hostDrainWrite()
+        let key=c.currentKey!
+        precondition(c.handshake == .pair && c.pairingRecovery.candidatePrepared && HostCredentialState.shared.load(item.identifier).confirmedKey==nil)
+        await c.hostFullReply(0x5c,index:0,serialNumber:1)
+        precondition(c.phase == .pressP && c.pairingWait?.promptAt != nil)
+        await c.hostFullReply(0x5c,index:1,serialNumber:2)
+        precondition(c.handshake == .auth && HostCredentialState.shared.load(item.identifier).pendingWriteAcknowledged && HostCredentialState.shared.load(item.identifier).confirmedKey==nil)
+        await c.hostFullReply(0x5d,index:1,serialNumber:3)
+        precondition(c.handshake == .verified && c.pending?.register==0x26 && c.phase != .ready)
+        let oldCentral=c.central!, oldEpoch=c.epoch
+        await c.hostFullReply(4,index:0x26,payload:Data([100,0]),source:1,serialNumber:4)
+        await c.readinessJob?.value
+        precondition(c.reuseProofInProgress && c.phase != .ready && c.nextAfterDisconnect != nil && HostCredentialState.shared.load(item.identifier).confirmedKey==key)
+        item.state = .disconnected;c.centralManager(oldCentral,didDisconnectPeripheral:item,error:nil)
+        precondition(c.central !== oldCentral && c.phase == .scanning && c.epoch != oldEpoch)
+        c.central!.hostKnown=[item];c.transportStateChanged(c.central!,state:.poweredOn)
+        await c.hostFullDiscover(item)
+        await c.hostFullReply(0x5b,index:1,payload:Data(repeating:7,count:16)+identity,serialNumber:0)
+        precondition(c.handshake == .auth && c.currentKey==key && !c.pairingRecovery.ownerRequestedSetup)
+        await c.hostFullReply(0x5d,index:1,serialNumber:1)
+        await c.hostFullReply(4,index:0x26,payload:Data([100,0]),source:1,serialNumber:2)
+        await c.readinessJob?.value
+        precondition(c.phase == .ready && c.linkStep==5 && c.durableAuthorizationVerified && c.captureReady && c.telemetryReady && c.saved?.reuseVerified==true)
+        c.hostAbandon();print("PASS full-entry: begin, scan, select, profile, GATT, PRE, explicit SET/P, AUTH, speed, clean disconnect, same stored key, second speed, ready")
+        let reopened=SpeedVehicleConnection()
+        precondition(Self.automaticEntryStatus == .available)
+        reopened.begin(connectionOnly:true,useSaved:true);await reopened.setupJob?.value
+        reopened.central!.hostKnown=[item];reopened.transportStateChanged(reopened.central!,state:.poweredOn)
+        await reopened.hostFullDiscover(item)
+        await reopened.hostFullReply(0x5b,index:1,payload:Data(repeating:9,count:16)+identity,serialNumber:0)
+        precondition(reopened.handshake == .auth && reopened.currentKey==key && !reopened.pairingRecovery.ownerRequestedSetup)
+        await reopened.hostFullReply(0x5d,index:1,serialNumber:1)
+        await reopened.hostFullReply(4,index:0x26,payload:Data([0,0]),source:1,serialNumber:2)
+        await reopened.readinessJob?.value
+        precondition(reopened.phase == .ready && reopened.durableAuthorizationVerified && reopened.captureReady && reopened.telemetryReady && !reopened.pairedThisRun)
+        reopened.hostAbandon();print("PASS full-entry: cold controller from stored identity, no SET/P, AUTH, real controller speed proof, ready")
+        // Failure to create a raw stream is separate from vehicle connectivity.
+        let diagnostic = SpeedVehicleConnection()
+        HostEvidenceState.shared.failOnce("streamInit")
+        diagnostic.begin(connectionOnly:true,useSaved:true); await diagnostic.setupJob?.value
+        precondition(diagnostic.claimed && diagnostic.diagnosticWithoutRaw && diagnostic.streamRecorder == nil && diagnostic.phase == .scanning)
+        diagnostic.central!.hostKnown=[item];diagnostic.transportStateChanged(diagnostic.central!,state:.poweredOn)
+        await diagnostic.hostFullDiscover(item)
+        await diagnostic.hostFullReply(0x5b,index:1,payload:Data(repeating:10,count:16)+identity,serialNumber:0)
+        precondition(diagnostic.handshake == .auth && diagnostic.currentKey == key)
+        await diagnostic.hostFullReply(0x5d,index:1,serialNumber:1)
+        await diagnostic.hostFullReply(4,index:0x26,payload:Data([100,0]),source:1,serialNumber:2)
+        precondition(diagnostic.phase == .ready && diagnostic.sessionAuthenticated && diagnostic.telemetryReady && diagnostic.durableAuthorizationVerified && !diagnostic.captureReady)
+        diagnostic.continueToSpeed(); diagnostic.beginBenchmark(); diagnostic.beginRide()
+        precondition(diagnostic.phase == .ready && diagnostic.connectionOnly && !diagnostic.captureReady && diagnostic.speedCount == 0)
+        precondition(diagnostic.evidence?.diagnosticWithoutRaw == true && diagnostic.evidence?.proofs?["captureHealthy"] == nil)
+        diagnostic.stop(reason:"connectionVerified",message:"diagnostic only")
+        item.state = .disconnected; if let central=diagnostic.central {diagnostic.centralManager(central,didDisconnectPeripheral:item,error:nil)}
+        await diagnostic.saveJob?.value
+        precondition(diagnostic.finishedReport?.incomplete == true && diagnostic.finishedReport?.diagnosticWithoutRaw == true)
+        diagnostic.hostAbandon(); print("PASS B103 raw storage creation failure: independent AUTH/telemetry verified, no raw capture, ride blocked, incomplete report")
+    }
+
+    static func runNewAuditChecks() async {
+        let old=HostCredentialState.shared.getIdentity()
+        defer { HostCredentialState.shared.setIdentity(old) }
+        do {
+            let c=SpeedVehicleConnection(), item=c.hostPairFixture()
+            c.authorize(); await c.hostDrainWrite(); let key=c.currentKey!
+            c.hostPairReply(0)
+            precondition(c.phase == .pressP)
+            c.stop(reason:"background",message:"App background")
+            await c.saveJob?.value
+            precondition(HostCredentialState.shared.load(item.identifier).pendingKey == key)
+            precondition(!c.claimed && !c.saving && c.phase == .finished)
+            precondition(c.offersResumeDraft && c.offersRepair)
+            print("PASS background during P confirmation: pending retained=\(HostCredentialState.shared.load(item.identifier).pendingKey == key); resume available=\(c.offersResumeDraft); repair available=\(c.offersRepair); failure=\(c.preRideFailure)")
+            c.hostAbandon()
+            let reopened = SpeedVehicleConnection()
+            reopened.begin(connectionOnly:true, resumeRecovered:true)
+            precondition(!reopened.claimed && reopened.phase == .failed && reopened.offersResumeDraft && reopened.central == nil && !reopened.pairingRecovery.ownerRequestedSetup)
+            precondition(HostCredentialState.shared.load(item.identifier).pendingKey == key)
+            print("PASS cold launch: reconstruct pending recovery from Keychain without radio or owner intent")
+            reopened.hostAbandon()
+        }
+        do {
+            let c=SpeedVehicleConnection(), item=c.hostPairFixture()
+            c.central=c.transport.makeCentral(owner:c)
+            c.authorize(); await c.hostDrainWrite(); let key=c.currentKey!
+            c.pairingWait=SpeedPairingWaitPolicy(started:Self.now-25); c.pairingWait?.noteSend(); c.pairingWait?.noteCompletion()
+            c.pairingRetryTick()
+            precondition(c.recoveringUncertainPair && c.nextAfterDisconnect != nil)
+            let oldCentral=c.central!; item.state = .disconnected
+            c.centralManager(oldCentral,didDisconnectPeripheral:item,error:nil)
+            precondition(c.central !== oldCentral && c.phase == .scanning)
+            c.transportStateChanged(c.central!,state:.unauthorized)
+            await c.saveJob?.value
+            precondition(HostCredentialState.shared.load(item.identifier).pendingKey == key)
+            precondition(!c.claimed && !c.saving && c.phase == .finished)
+            precondition(c.offersResumeDraft && c.offersRepair)
+            print("PASS radio permission lost after SET timeout recovery: pending retained=\(HostCredentialState.shared.load(item.identifier).pendingKey == key); resume available=\(c.offersResumeDraft); repair available=\(c.offersRepair); stop=\(c.finishedReport?.stopReason ?? "nil")")
+            c.hostAbandon()
+        }
+        do {
+            let c=SpeedVehicleConnection(), item=c.hostPairFixture()
+            c.transport.withIO { item.canSendWriteWithoutResponse=false }
+            c.authorize()
+            precondition(c.handshake == .pair && c.wire != nil && c.pairingAttemptCount==0 && item.hostWriteLengths.isEmpty)
+            let started=c.pairingWait!.started
+            let action=c.pairingWait!.action(at:started+16.1,busy:true)
+            precondition(action == .writeBlocked)
+            c.pairingWait=SpeedPairingWaitPolicy(started:Self.now-25); c.pairingWait?.noteSend()
+            c.pairingRetryTick(); await c.saveJob?.value
+            precondition(c.finishedReport?.stopReason == "pairWriteBlocked" && c.offersResumeDraft && item.hostWriteLengths.isEmpty)
+            print("PASS SET backpressure at deadline: actual write calls=\(item.hostWriteLengths.count); counted attempts=\(c.pairingAttemptCount); timeout class=\(action); send never submitted")
+            c.hostAbandon()
+        }
+        do {
+            let c=SpeedVehicleConnection(), item=c.hostPairFixture()
+            c.target=nil;c.lastValidatedTarget=nil; c.selected = .init(id:item.identifier,name:"Display alias",signal:0,model:nil,version:0,serialHint:nil)
+            c.central=c.transport.makeCentral(owner:c); c.phase = .connecting
+            c.startPre();await c.hostDrainWrite()
+            c.receive(.init(src:4,dst:0x3e,command:0x5b,index:0,payload:Data(repeating:3,count:16)+Data("SYNTHETIC-SERIAL".utf8)),received:Self.now,first:Self.now,wireSerial:1)
+            item.state = .disconnected; if let central=c.central {c.centralManager(central,didDisconnectPeripheral:item,error:nil)}
+            await c.saveJob?.value
+            precondition(c.finishedReport?.stopReason=="identityMismatch")
+            precondition(c.identityRecoveryNeeded)
+            print("PASS system-only candidate with alias not equal to PRE identity: identityMismatch; no AUTH/SET sent; rescan recovery exposed")
+            c.hostAbandon()
+        }
+    }
+
+    static func runB103IdentityChecks() async {
+        let prior = HostCredentialState.shared.getIdentity()
+        defer { HostCredentialState.shared.setIdentity(prior) }
+        for valid in [true,false] {
+            HostCredentialState.shared.reset()
+            let c=SpeedVehicleConnection(), item=CBPeripheral()
+            item.name="Alias";item.state = .disconnected;item.hostMaximum=512
+            c.begin(connectionOnly:true,useSaved:false); await c.setupJob?.value
+            let central=c.central!;central.hostKnown=[item];c.transportStateChanged(central,state:.poweredOn)
+            // Use the system-only discovery representation. A real advertisement
+            // is deliberately not fabricated for an unrecognized vehicle.
+            let candidate=Candidate(id:item.identifier,name:"Alias",signal:0,model:nil,version:0,serialHint:nil)
+            c.candidates=[candidate];c.peripherals[item.identifier]=item;c.phase = .choose
+            c.selectWithPhysicalSerial(candidate,serialText:valid ? "SYNTHETIC-SERIAL" : "WRONG-SERIAL")
+            precondition(c.profileConfirmationNeeded && c.ownerEnteredIdentity?.peerID == item.identifier)
+            c.confirmMMAX2Profile();await c.hostFullDiscover(item)
+            await c.hostFullReply(0x5b,index:0,payload:Data(repeating:3,count:16)+Data("SYNTHETIC-SERIAL".utf8),serialNumber:0)
+            if valid {
+                precondition(c.phase == .needsPairing && !c.pairingRecovery.ownerRequestedSetup && c.currentKey == nil)
+                print("PASS B103 owner-entered physical serial: exact PRE match, explicit consent still required")
+            } else {
+                item.state = .disconnected; if let central=c.central {c.centralManager(central,didDisconnectPeripheral:item,error:nil)}
+                await c.saveJob?.value
+                precondition(c.finishedReport?.stopReason == "identityMismatch" && c.identityRecoveryNeeded && c.currentKey == nil)
+                print("PASS B103 wrong physical serial: rejected before AUTH or SET")
+            }
+            c.hostAbandon()
+        }
+    }
+
+    static func runB104AuditChecks() async {
+        let old=HostCredentialState.shared.getIdentity()
+        defer { HostCredentialState.shared.setIdentity(old) }
+        HostCredentialState.shared.reset()
+        do {
+            let c=SpeedVehicleConnection(), item=CBPeripheral()
+            item.name="Alias";item.state = .connected
+            c.begin(connectionOnly:true,useSaved:false);await c.setupJob?.value
+            let central=c.central!;central.hostConnected=[item]
+            c.transportStateChanged(central,state:.poweredOn)
+            precondition(c.candidates.count==1 && c.candidates[0].version==0)
+            c.rescan()
+            precondition(c.candidates.count==1 && c.candidates[0].id==item.identifier && c.peripherals[item.identifier] != nil)
+            c.hostAbandon(); print("PASS B104 rescan retains system-connected non-broadcast candidate")
+        }
+        do {
+            let c=SpeedVehicleConnection(),item=CBPeripheral()
+            item.name="Alias";item.state = .disconnected
+            c.begin(connectionOnly:true,useSaved:false);await c.setupJob?.value
+            let central=c.central!;c.transportStateChanged(central,state:.poweredOn)
+            func adv(_ payload:[UInt8])->Data { Data([0x4e,0x43]+payload+[~payload.reduce(UInt8(0)) { $0 &+ $1 }]) }
+            c.transportDiscovered(central,item:item,manufacturer:adv([0,51,2]),name:"Alias",connectable:true,signal:-40)
+            let oldRow=c.candidates[0]
+            c.transportDiscovered(central,item:item,manufacturer:adv([0,52,3]),name:"Alias",connectable:true,signal:-41)
+            precondition(c.candidates[0].version==3 && c.candidates[0].model==52)
+            c.select(oldRow)
+            precondition(c.selected?.version==3 && c.selected?.model==52 && c.profileConfirmationNeeded)
+            c.hostAbandon();print("PASS B104 low-RSSI-delta metadata update and stale row resolves to current verified candidate")
+        }
+        do {
+            let c=SpeedVehicleConnection(),item=CBPeripheral()
+            c.begin(connectionOnly:true,useSaved:false);await c.setupJob?.value
+            let central=c.central!;c.transportStateChanged(central,state:.poweredOn)
+            func adv(_ payload:[UInt8])->Data { Data([0x4e,0x43]+payload+[~payload.reduce(UInt8(0)) { $0 &+ $1 }]) }
+            c.transportDiscovered(central,item:item,manufacturer:adv([0,51,2]),name:"Alias",connectable:true,signal:-40)
+            let oldRow=c.candidates[0]
+            c.transportDiscovered(central,item:item,manufacturer:adv([0,51,9]),name:"Alias",connectable:true,signal:-40)
+            precondition(c.candidates.isEmpty && c.peripherals[item.identifier]==nil)
+            c.select(oldRow);precondition(c.selected==nil && !c.profileConfirmationNeeded && central.hostConnects==0)
+            c.transportDiscovered(central,item:item,manufacturer:adv([0,51,2]),name:"Alias",connectable:true,signal:-40)
+            precondition(c.candidates.isEmpty)
+            c.hostAbandon();print("PASS B104 unsupported verified advertisement revokes stale row; stale tap cannot start a connection")
+        }
+        do {
+            let c=SpeedVehicleConnection(),item=CBPeripheral(),key=Data(repeating:73,count:32)
+            let record=Remembered(id:item.identifier,name:"Old vehicle",serial:Data("old".utf8),model:nil,version:2)
+            HostCredentialState.shared.setIdentity(try! JSONEncoder().encode(record))
+            HostCredentialState.shared.save(.init(pendingKey:key),id:item.identifier)
+            c.target=record;c.lastValidatedTarget=record;c.selected = .init(id:item.identifier,name:"Old vehicle",signal:-34,model:nil,version:2,serialHint:nil)
+            c.begin(connectionOnly:false,useSaved:false)
+            precondition(c.target==nil && c.selected==nil && c.lastValidatedTarget==nil && c.vehicleName.isEmpty)
+            // Stop before the async recorder completes; do not recover an unrelated draft.
+            c.stop(reason:"viewLeft",message:"left");await c.setupJob?.value;await c.saveJob?.value
+            precondition(!c.offersResumeDraft && HostCredentialState.shared.load(item.identifier).pendingKey==key)
+            c.hostAbandon();print("PASS B104 interrupted choose-other run cannot recover a previous vehicle's draft; old credential retained")
+        }
+        do {
+            let c=SpeedVehicleConnection(), savedCar=Remembered(id:UUID(),name:"A",serial:Data("CAR-A".utf8),model:nil,version:2)
+            let otherCar=Remembered(id:UUID(),name:"B",serial:Data("CAR-B".utf8),model:nil,version:2)
+            HostCredentialState.shared.setIdentity(try! JSONEncoder().encode(savedCar))
+            HostCredentialState.shared.save(.init(confirmedKey:Data(repeating:44,count:32)),id:savedCar.account)
+            c.target=otherCar;c.phase = .failed;c.radioWait=true;c.central=c.transport.makeCentral(owner:c)
+            precondition(!c.canResumeRememberedConnection)
+            c.retryAutomaticRadioIfReady()
+            precondition(!c.claimed && !c.radioWait && c.central==nil)
+            c.target=savedCar;c.phase = .failed;c.radioWait=true;c.central=c.transport.makeCentral(owner:c)
+            precondition(c.canResumeRememberedConnection)
+            c.retryAutomaticRadioIfReady()
+            precondition(c.claimed && !c.radioWait && c.target?.serial==savedCar.serial)
+            c.stop(reason:"operatorStopped");await c.setupJob?.value;await c.saveJob?.value;c.hostAbandon()
+            print("PASS B104 auto radio/foreground resume is restricted to the same remembered vehicle; legitimate resume retained")
+        }
+        do {
+            for reason in ["preWriteBlocked","authWriteBlocked","discoveryTimeout","subscriptionFailed","disconnected","keychainOrPre"] {
+                var report=SpeedBenchmarkEvidence(id:UUID(),createdEpoch:1000,startUptime:100)
+                report.closeEvidence(at:101,epoch:1001,reason:reason)
+                precondition(SpeedPublicDiagnostic(report:report).outcome==reason)
+            }
+            print("PASS B104 public diagnostic retains allowlisted failure distinctions without copying payloads")
+        }
+    }
+
+    static func runHostB102Checks() async {
+        let old=HostCredentialState.shared.getIdentity()
+        defer { HostCredentialState.shared.setIdentity(old) }
+        do {
+            let c=SpeedVehicleConnection(),item=c.hostPairFixture()
+            c.authorize();await c.hostDrainWrite();let key=c.currentKey!
+            c.hostPairReply(0)
+            var wait=SpeedPairingWaitPolicy(started:Self.now-62)
+            precondition(wait.notePrompt(at:Self.now-61));c.pairingWait=wait
+            c.pairingRetryTick()
+            for _ in 0..<100 where c.saving {try? await Task.sleep(nanoseconds:5_000_000)}
+            precondition(c.finishedReport?.stopReason=="pConfirmTimeout" && c.offersResumeDraft && c.prefersRepair)
+            precondition(HostCredentialState.shared.load(item.identifier).pendingKey==key && !c.pairingRecovery.ownerRequestedSetup)
+            c.hostAbandon();print("PASS B102 P timeout: saved draft, explicit resume available, no owner intent carried across failure")
+        }
+        do {
+            let c=SpeedVehicleConnection(),item=c.hostPairFixture(),key=Data(repeating:88,count:32)
+            HostCredentialState.shared.save(.init(pendingKey:key),id:item.identifier)
+            c.resumeDraftPrompt=true;c.pendingDraftAvailable=true
+            c.beginApprovedPairing(reuseOnly:true)
+            precondition(c.phase == .needsPairing && c.currentKey==nil)
+            c.authorize();await c.hostDrainWrite()
+            precondition(c.phase == .pairing && c.currentKey==key && c.pairingRecovery.candidatePrepared)
+            c.hostPairReply(0);c.hostPairReply(1);await c.hostDrainWrite()
+            precondition(HostCredentialState.shared.load(item.identifier).pendingWriteAcknowledged)
+            precondition(HostCredentialState.shared.load(item.identifier).confirmedKey==nil && !c.pairingRecovery.ownerRequestedSetup)
+            c.hostAbandon();print("PASS B102 resume keeps exact draft; ACK alone is not durable authorization")
+        }
+        do {
+            let c=SpeedVehicleConnection(),item=c.hostPairFixture(),key=Data(repeating:99,count:32)
+            HostCredentialState.shared.save(.init(pendingKey:key),id:item.identifier)
+            c.target=c.lastValidatedTarget;c.phase = .connecting;c.resumeDraftPrompt=true;c.central=c.transport.makeCentral(owner:c)
+            c.startPre();await c.hostDrainWrite()
+            c.receive(.init(src:4,dst:0x3e,command:0x5b,index:1,payload:Data(repeating:3,count:16)+Data("Host vehicle".utf8)),received:Self.now,first:Self.now,wireSerial:1)
+            precondition(c.phase == .needsPairing && c.isResumeDraftDecision && !c.pairingRecovery.ownerRequestedSetup)
+            precondition(HostCredentialState.shared.load(item.identifier).pendingKey==key && c.currentKey==nil)
+            c.authorize();await c.hostDrainWrite()
+            precondition(c.currentKey==key && c.phase == .pairing)
+            c.hostAbandon();print("PASS B102 pending resume on PRE index 1 still requires consent and reuses candidate")
+        }
+        do {
+            let c=SpeedVehicleConnection(),item=c.hostPairFixture()
+            let oldKey=Data(repeating:66,count:32),draft=Data(repeating:67,count:32)
+            HostCredentialState.shared.save(.init(confirmedKey:oldKey,pendingKey:draft),id:item.identifier)
+            c.forcePairPrompt=true;c.authorize();await c.hostDrainWrite()
+            precondition(c.currentKey != draft && c.currentKey != oldKey)
+            precondition(HostCredentialState.shared.load(item.identifier).confirmedKey==oldKey)
+            c.hostAbandon();print("PASS B102 replacement retains previous confirmed credential before AUTH")
+        }
+        do {
+            precondition(SpeedVehicleProfileCatalog.activeProfile(version:2,ownerConfirmed:false)==nil)
+            precondition(SpeedVehicleProfileCatalog.activeProfile(version:9,ownerConfirmed:true)==nil)
+            precondition(SpeedVehicleProfileCatalog.activeProfile(version:0,ownerConfirmed:true)==nil)
+            precondition(SpeedVehicleProfileCatalog.activeProfile(version:0,ownerConfirmed:true,systemInventory:true) == .mmax2)
+            precondition(SpeedVehicleProfileCatalog.activeProfile(version:3,ownerConfirmed:true) == .mmax2)
+            print("PASS B102 profile catalog excludes unconfirmed or unsupported active reads")
+        }
+        do {
+            let id=UUID();var report=SpeedBenchmarkEvidence(id:id,createdEpoch:12345678,startUptime:1234)
+            report.stopReason="PRIVATE-STOP-SECRET"; report.captureBuild="PRIVATE-BUILD-SECRET"
+            report.markers=[.init(uptime:12345,kind:"auth",detail:"PRIVATE-PAYLOAD-SECRET"),.init(uptime:12346,kind:"PRIVATE-KIND-SECRET",detail:"PRIVATE-IDENTIFIER-SECRET"),.init(uptime:1235,kind:"handshakeWriteCompleted",detail:"stage=SET;acknowledged=true;PRIVATE-SECRET"),.init(uptime:1236,kind:"pairRequestSubmitted",detail:"PRIVATE-SECRET"),.init(uptime:1237,kind:"pairReply",detail:"PRIVATE-SECRET")]
+            report.proofs=["durableReuseVerified":.init(linkID:id,uptime:12345)]
+            let summary=try! SpeedPublicDiagnostic(report:report).json()
+            precondition(!summary.contains("PRIVATE-") && !summary.contains(id.uuidString) && !summary.contains("12345"))
+            precondition(summary.contains("other") && summary.contains("durableReuseObserved"))
+            let publicReport=SpeedPublicDiagnostic(report:report)
+            precondition(publicReport.transportCounts["SETCompleted"]==1 && publicReport.transportCounts["SETAcknowledged"]==1 && publicReport.transportCounts["SETSubmitted"]==1 && publicReport.firstMilestoneOffsetSeconds["pairReply"]==3)
+            print("PASS B102 public summary allowlist excludes arbitrary strings, IDs and time")
+        }
+    }
     static func runHostB95Checks() async {
         do {
             let c = SpeedVehicleConnection(), item = c.hostPairFixture()
@@ -683,18 +1237,18 @@ HOST_CONTROLLER_CHECKS = r'''
             c.linkRecoveries=3; item.state = .disconnected
             c.central = c.transport.makeCentral(owner:c)
             c.recoverAuth(rejected:false)
-            precondition(c.linkRecoveries == 0 && c.authRetries == 1 && c.recoveryPlanner.attempted.count == 1)
+            precondition(c.linkRecoveries == 0 && c.authRetries == 1 && c.authenticationAttempts.requiresConservativeWrite(for:key))
             c.hostAbandon(); print("PASS B95 submitted AUTH preserves its own progress after three pre-AUTH transport recoveries")
         }
         do {
             let c = SpeedVehicleConnection(), _ = c.hostPairFixture()
             let key = Data(repeating:77,count:32)
             c.candidatesKeys=[key];c.supportedAcknowledgements=[true]
-            precondition(c.recoveryPlanner.record(key:key,mode:.init(conservative:false,acknowledged:false)))
+            c.authenticationAttempts.markUnconfirmed(key);c.authenticationAttempts.reopenUnconfirmedRoundIfNeeded(from:[key])
             c.writeWithResponse=false;c.conservative=false
             try! c.authenticate(key)
-            precondition(c.writeWithResponse && c.currentKey==key && c.handshake == .auth)
-            c.hostAbandon(); print("PASS B95 rediscovered ACK-only characteristics replan the pending credential before AUTH")
+            precondition(c.writeWithResponse && c.conservative && c.currentKey==key && c.handshake == .auth)
+            c.hostAbandon(); print("PASS B95 ACK-only compatibility retains B146 per-key conservative framing before AUTH")
         }
         do {
             let c = SpeedVehicleConnection(), _ = c.hostFixture()
@@ -739,6 +1293,7 @@ HOST_CONTROLLER_CHECKS = r'''
             defer { HostCredentialState.shared.setIdentity(old) }
             let remembered = Remembered(id:UUID(),name:"Test",serial:Data("TEST".utf8),model:nil,version:2)
             HostCredentialState.shared.setIdentity(try! JSONEncoder().encode(remembered))
+            HostCredentialState.shared.save(.init(confirmedKey:Data(repeating:43,count:32)),id:remembered.account)
             let c=SpeedVehicleConnection();c.identityWait=true;c.saving=true;c.connectionOnly=true
             c.protectedDataBecameAvailable()
             precondition(!c.claimed && c.protectedDataAvailable)
@@ -899,13 +1454,14 @@ def main():
         ride=(ROOT/"Core/GuidedKeys.swift").read_text().split("struct B82RideEvidence:",1)[1]
         stream=(ROOT/"Core/SpeedStreamArchive.swift").read_text()
         stream=stream[stream.index("struct SpeedStreamMetrics:"):stream.index("/// Single file-writer queue")]
-        credential=protocol[protocol.index("struct NinebotWakeCredentialRecord:"):protocol.index("// Original: NinebotWakeVehicleKeyStore.swift")]
+        credential=protocol[protocol.index("struct NinebotWakePairingRecovery {"):protocol.index("// Original: NinebotWakeVehicleKeyStore.swift")]
         (folder/"FrameworkSignatures.swift").write_text(STUBS+frame+advertisement+credential+"struct B82RideEvidence:"+ride+stream)
         files=[folder/"FrameworkSignatures.swift"]
         for name in ["Core/SpeedBLEEvidenceV2.swift","Core/SpeedBenchmarkEvidence.swift","Core/SpeedSensorEvidenceV2.swift","Core/SpeedCSCReference.swift","Core/SpeedAlignmentReport.swift","App/SpeedVehicleConnection.swift","App/SpeedBLETransport.swift","App/SpeedSensorCollector.swift","App/SpeedReferenceCollector.swift"]:
             target=folder/Path(name).name
             source=stripped(ROOT/name)
             if args.run and name=="App/SpeedVehicleConnection.swift": source+=HOST_CONTROLLER_CHECKS
+            if args.run and name=="App/SpeedBLETransport.swift": source+='\nextension SpeedBLETransport { func hostReady(_ item:CBPeripheral,ticket:UUID) { ready(item,ticket:ticket) } }\n'
             target.write_text(source); files.append(target)
         # Include the second actual CoreLocation delegate; do not replace the
         # delegate protocol with an empty marker, which hid SDK isolation issues.
@@ -916,7 +1472,7 @@ def main():
         command=[args.swiftc,"-swift-version","5"]
         if args.run:
             main_file=folder/"HostChecksMain.swift"
-            main_file.write_text('import Foundation\n@main struct HostChecksMain { @MainActor static func main() async { SpeedVehicleConnection.runHostCallbackChecks(); await SpeedVehicleConnection.runHostSaveChecks(); await SpeedVehicleConnection.runHostCredentialChecks(); await SpeedVehicleConnection.runHostPairingChecks(); await SpeedVehicleConnection.runHostB91Checks(); await SpeedVehicleConnection.runHostB92Checks(); await SpeedVehicleConnection.runHostB94Checks(); await SpeedVehicleConnection.runHostB95Checks(); print("B95 controller adapter scenarios passed; no real Apple framework/radio/crypto/ZIP run") } }\n')
+            main_file.write_text('import Foundation\n@main struct HostChecksMain { @MainActor static func main() async { SpeedVehicleConnection.runHostCallbackChecks(); await SpeedVehicleConnection.runHostSaveChecks(); await SpeedVehicleConnection.runHostCredentialChecks(); await SpeedVehicleConnection.runHostPairingChecks(); await SpeedVehicleConnection.runHostB91Checks(); await SpeedVehicleConnection.runHostB92Checks(); await SpeedVehicleConnection.runHostB94Checks(); await SpeedVehicleConnection.runHostB95Checks(); await SpeedVehicleConnection.runHostB98Checks(); await SpeedVehicleConnection.runHostB99Checks(); await SpeedVehicleConnection.runHostB101Checks(); await SpeedVehicleConnection.runHostB102Checks(); await SpeedVehicleConnection.runHostFullEntryChecks(); await SpeedVehicleConnection.runNewAuditChecks(); await SpeedVehicleConnection.runB103IdentityChecks(); await SpeedVehicleConnection.runB104AuditChecks(); print("B104 controller adapter scenarios passed; no real Apple framework/radio/crypto/ZIP run") } }\n')
             files.append(main_file);command += ["-parse-as-library","-o",str(folder/"adapter-checks")]
         else: command += ["-typecheck"]
         if args.strict: command += ["-strict-concurrency=complete","-warn-concurrency"]

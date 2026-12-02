@@ -194,3 +194,21 @@ struct B82RideEvidence: Codable, Equatable, Sendable {
         return true
     }
 }
+
+// B107 UI orchestration: completed windows do not prove physical key identity.
+enum TraceAutoFlowPolicy {
+    enum KeyAction: Equatable { case wait, startMedia, startCue, save }
+    static func keyAction(allowed: Bool, completed: Int, total: Int, activeGroup: Bool, mediaActive: Bool, attemptedMedia: Bool, needsRetry: Bool, groupLimitReached: Bool, supplemental: Bool) -> KeyAction {
+        guard allowed, total > 0, completed >= 0, completed <= total, !activeGroup else { return .wait }
+        if completed == total { return supplemental ? .wait : .save }
+        guard !needsRetry, !groupLimitReached else { return .wait }
+        if !mediaActive { return attemptedMedia ? .wait : .startMedia }
+        return .startCue
+    }
+    static func prepareSpeed(requested: Bool, foreground: Bool, ready: Bool, connectionOnly: Bool, authenticated: Bool, telemetry: Bool, storage: Bool, blocked: Bool) -> Bool {
+        requested && foreground && ready && !connectionOnly && authenticated && telemetry && storage && !blocked
+    }
+    static func recordBroadcast(selectedMatches: Bool, foreground: Bool, ready: Bool, blocked: Bool) -> Bool {
+        selectedMatches && foreground && ready && !blocked
+    }
+}

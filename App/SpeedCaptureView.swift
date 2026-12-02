@@ -5,24 +5,41 @@ import UIKit
 @MainActor
 struct SpeedCaptureView: View {
     let connectionOnly: Bool
+    let preferDraft: Bool
     @ObservedObject private var model = SpeedVehicleConnection.shared
     @ObservedObject private var wheel = SpeedReferenceCollector.shared
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var started = false
+    @State private var autoPrepareRequested: Bool
     @State private var showLiveDetails = false
+    @State private var showConnectionDetails = false
     @State private var endRideConfirm = false
     @State private var resumeOnForeground = false
     @State private var exportSheet = false
     @State private var shareSheet = false
     @State private var sheetMessage = ""
     @State private var repairConfirm = false
+    @State private var resumeDraftConfirm = false
+    @State private var physicalSerialPrompt = false
+    @State private var physicalSerialText = ""
+    @State private var physicalSerialCandidate: SpeedVehicleConnection.Candidate?
     @State private var cleanupConfirm = false
     @State private var cleanupAll = false
     @State private var cleanupVehicleID: UUID?
     @State private var cleanupVehicleName = ""
-    init(connectionOnly: Bool) { self.connectionOnly = connectionOnly }
+    init(connectionOnly: Bool, preferDraft: Bool = false, autoPrepare: Bool = false) {
+        self.connectionOnly = connectionOnly; self.preferDraft = preferDraft
+        _autoPrepareRequested = State(initialValue: autoPrepare && !connectionOnly)
+    }
+    private var automaticPreparationKey: String {
+        [String(autoPrepareRequested), String(started), String(scenePhase == .active), String(describing: model.phase), String(model.captureReady), String(model.telemetryReady), String(model.sessionAuthenticated), String(model.clearingCredentials), String(model.claimed), String(model.rideInProgress)].joined(separator: "|")
+    }
+    private func prepareAutomatically() {
+        guard !Task.isCancelled, model.claimed, !model.rideInProgress, TraceAutoFlowPolicy.prepareSpeed(requested: autoPrepareRequested && started, foreground: scenePhase == .active, ready: model.phase == .ready, connectionOnly: model.connectionOnly, authenticated: model.sessionAuthenticated, telemetry: model.telemetryReady, storage: model.captureReady, blocked: model.clearingCredentials || model.diagnosticWithoutRaw) else { return }
+        autoPrepareRequested = false; model.beginBenchmark()
+    }
 
     private var title: String {
         if model.clearingCredentials { return model.phase == .failed ? "清理尚未完成" : "正在清理本机连接" }
@@ -31,10 +48,10 @@ struct SpeedCaptureView: View {
         case .idle, .scanning: return "查找车辆"
         case .choose: return model.profileConfirmationNeeded ? "确认车型" : "选择你的车辆"
         case .connecting: return "连接车辆"
-        case .needsPairing: return "首次授权"
+        case .needsPairing: return "车辆授权"
         case .pairing: return "等待授权"
         case .pressP: return "按下 P 键"
-        case .ready: return model.connectionOnly ? "连接成功" : "停车准备"
+        case .ready: return model.diagnosticWithoutRaw ? "连接已验证 · 存储不可用" : model.connectionOnly ? "连接成功" : "停车准备"
         case .preparingSensors: return "检查采集环境"
         case .sensorReview: return "需要检查传感器"
         case .benchmarking: return "自动测速测试"
@@ -48,8 +65,8 @@ struct SpeedCaptureView: View {
     private var symbol: String {
         if model.rideInProgress { return "speedometer" }
         switch model.phase {
-        case .ready: return model.captureReady && model.telemetryReady ? "checkmark.circle.fill" : "clock"
-        case .finished: return model.reportIncomplete ? "exclamationmark.circle" : "checkmark.circle.fill"
+        case .ready: return model.sessionAuthenticated && model.telemetryReady ? "checkmark.circle.fill" : "clock"
+        case .finished: return model.preRideFailure || model.reportIncomplete ? "exclamationmark.circle" : model.exportURL == nil ? "checkmark.circle" : "checkmark.circle.fill"
         case .needsPairing, .pairing, .pressP: return "lock.shield"
         case .preparingSensors, .sensorReview, .benchmarking, .rideReady, .riding: return "speedometer"
         case .saving: return "archivebox"
@@ -58,7 +75,7 @@ struct SpeedCaptureView: View {
         }
     }
     private var compactHeader: Bool { model.rideInProgress || model.phase == .benchmarking || model.phase == .preparingSensors || model.phase == .saving }
-    private var warningHeader: Bool { model.phase == .failed || (model.phase == .finished && model.reportIncomplete) }
+    private var warningHeader: Bool { model.phase == .failed || (model.phase == .finished && (model.reportIncomplete || model.preRideFailure)) }
     private var running: Bool { [.scanning,.connecting,.pairing,.preparingSensors,.benchmarking,.riding,.saving].contains(model.phase) }
     private var stepIndex: Int { model.guidanceStep }
     private var isLinking: Bool { [.scanning, .connecting, .pairing, .pressP].contains(model.phase) && !model.rideInProgress }
@@ -69,13 +86,13 @@ struct SpeedCaptureView: View {
         case .idle, .scanning: return "停车通电，保持手机靠近车辆。"
         case .choose: return model.profileConfirmationNeeded ? "只确认你自己的车辆。" : "选择自己的车辆。"
         case .connecting: return model.status
-        case .needsPairing: return "首次授权需要你确认。"
+        case .needsPairing: return model.status
         case .pairing: return "等待车辆回应，无需反复操作。"
         case .pressP: return "短按一次车辆 P 键，然后等待。"
-        case .ready: return "保持停车，准备下一步。"
+        case .ready: return model.diagnosticWithoutRaw ? "先释放空间，再开始采集。" : "保持停车，准备下一步。"
         case .preparingSensors: return "检查手机传感器，请保持静止。"
         case .sensorReview: return "按下方提示处理，缺少的数据会标记。"
-        case .benchmarking: return "保持停车，自动测试稳定读取频率。"
+        case .benchmarking: return "保持停车，自动测试连续回包和稳定读取频率。"
         case .rideReady: return "固定手机，等到出发提示再骑行。"
         case .riding: return "正常骑行，无需操作手机。"
         case .saving: return model.status
@@ -86,13 +103,15 @@ struct SpeedCaptureView: View {
         capturePage
         .task {
             guard !started else { return }; started = true
-            model.begin(connectionOnly: connectionOnly, resumeRecovered: SpeedVehicleConnection.hasRememberedVehicle)
+            model.begin(connectionOnly: connectionOnly, resumeRecovered: SpeedVehicleConnection.hasRememberedVehicle, preferDraft: preferDraft)
         }
-        .onDisappear { if !exportSheet && !shareSheet { resumeOnForeground = false; model.leave() } }
+        .task(id: automaticPreparationKey) { prepareAutomatically() }
+        .onDisappear { autoPrepareRequested = false; if !exportSheet && !shareSheet { resumeOnForeground = false; model.leave() } }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background && model.claimed {
+                autoPrepareRequested = false
                 // Never restart a recording or a pairing consent dialog on return.
-                resumeOnForeground = SpeedVehicleConnection.hasRememberedVehicle && (model.phase == .ready || ([.scanning,.connecting].contains(model.phase) && model.guidanceStep == 1))
+                resumeOnForeground = model.canResumeRememberedConnection && (model.phase == .ready || ([.scanning,.connecting].contains(model.phase) && model.guidanceStep == 1))
                 model.stop(reason: "background", message: "已离开前台，本轮数据保留。")
             } else if phase == .active { model.retryAutomaticRadioIfReady(); resumeIfReady() }
         }
@@ -111,10 +130,22 @@ struct SpeedCaptureView: View {
             Button("继续采集", role: .cancel) {}
             Button("结束并保存") { if model.rideInProgress { model.stop() } }
         } message: { Text("请确认车辆已停稳。已有数据会保留。") }
-        .alert("重新授权车辆？", isPresented: $repairConfirm) {
+        .alert("核对车身序列号", isPresented: $physicalSerialPrompt) {
+            TextField("车身上的实际序列号", text: $physicalSerialText).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("取消", role: .cancel) { physicalSerialText = ""; physicalSerialCandidate = nil }
+            Button("核对并连接") {
+                if let item = physicalSerialCandidate { model.selectWithPhysicalSerial(item, serialText: physicalSerialText) }
+                physicalSerialText = ""; physicalSerialCandidate = nil
+            }
+        } message: { Text("仅填写你自己车辆车身上的序列号，不使用陌生设备返回的身份。仍须通过 PRE、车主授权及正式认证。") }
+        .alert("继续未完成授权？", isPresented: $resumeDraftConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("继续同一份授权") { model.retryPendingAuthorization() }
+        } message: { Text("请停车并确认这是你的车。继续本机保存的同一候选；只有仪表明确提示时才短按 P 键。其他 App 的绑定可能受影响。") }
+        .alert("更换车辆授权？", isPresented: $repairConfirm) {
             Button("取消", role: .cancel) {}
             Button("下一步") { model.retryPairing() }
-        } message: { Text("仅对你自己的车操作。新授权需要按仪表 P 键确认，原有采集记录将保留。") }
+        } message: { Text("仅对你自己的车操作。新候选将在再次确认时生成，只有成功认证才替换本机已确认凭据。仅在车辆明确提示时按 P 键。新授权可能影响其他 App 绑定。") }
         .confirmationDialog(cleanupAll ? "清除 Trace 的全部车辆凭据？" : "清除此车辆的本机凭据？", isPresented: $cleanupConfirm, titleVisibility: .visible) {
             Button(cleanupAll ? "清除全部车辆凭据" : "清除此车辆凭据", role: .destructive) {
                 if cleanupAll { model.clearAllLocalCredentials() }
@@ -150,7 +181,7 @@ struct SpeedCaptureView: View {
                     .font(.caption).foregroundStyle(.secondary).padding(6)
             }
         }
-        .navigationTitle(model.connectionOnly ? "车辆 BLE" : "实时速度专项")
+        .navigationTitle(model.connectionOnly ? "连接车辆" : "车速采集")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(model.rideInProgress || model.phase == .saving)
     }
@@ -165,17 +196,17 @@ struct SpeedCaptureView: View {
                         Text(label).font(.caption.weight(index+1 == stepIndex ? .semibold : .regular)).foregroundStyle(index+1 == stepIndex ? TraceAppearance.accent : Color.secondary)
                     }.frame(maxWidth: .infinity)
                 }
-            }.accessibilityElement(children: .ignore).accessibilityLabel("第 \(stepIndex) 步，共四步").accessibilityIdentifier("speed.steps")
+            }.animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: stepIndex).accessibilityElement(children: .ignore).accessibilityLabel("第 \(stepIndex) 步，共四步").accessibilityIdentifier("speed.steps")
         }
     }
 
     private var captureHeader: some View {
         VStack(spacing: 14) {
-            Image(systemName: symbol).font(.system(size: compactHeader ? 28 : 38, weight: .semibold)).foregroundStyle(warningHeader ? Color.orange : TraceAppearance.accent)
-                .symbolEffect(.pulse, options: .repeating, isActive: isLinking && !reduceMotion)
-                .frame(width: compactHeader ? 48 : 90, height: compactHeader ? 48 : 90).background(TraceAppearance.accent.opacity(0.10), in: Circle())
-                .accessibilityHidden(true)
-            Text(title).font(.title2.bold()).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader).accessibilityIdentifier("speed.title")
+            TraceMotionOrb(symbol: symbol, tint: warningHeader || model.diagnosticWithoutRaw ? .orange : symbol == "checkmark.circle.fill" ? .green : TraceAppearance.accent,
+                side: compactHeader ? 52 : 100, active: isLinking && !reduceMotion)
+            // Do not animate the entire capture view or the live vehicle speed.
+            Text(title).font(.title2.bold()).multilineTextAlignment(.center).contentTransition(.opacity)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: title).accessibilityAddTraits(.isHeader).accessibilityIdentifier("speed.title")
             Text(guidance).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("speed.guidance")
             if !model.vehicleName.isEmpty { Text(model.vehicleName).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(2) }
             if running && !model.rideInProgress && model.phase != .benchmarking && model.phase != .preparingSensors && model.phase != .saving { ProgressView().accessibilityLabel("处理中") }
@@ -201,7 +232,7 @@ struct SpeedCaptureView: View {
         guard resumeOnForeground, scenePhase == .active, !model.claimed,
               model.phase == .finished || model.phase == .failed else { return }
         // A save/ZIP failure remains recoverable through the explicit retry action.
-        guard !model.originalNeedsSaving, !model.recoveryWarning else { resumeOnForeground = false; return }
+        guard !model.offersResumeDraft, !model.originalNeedsSaving, !model.recoveryWarning, model.canResumeRememberedConnection else { resumeOnForeground = false; return }
         resumeOnForeground = false
         model.begin(connectionOnly: connectionOnly, resumeRecovered: true)
     }
@@ -237,7 +268,7 @@ struct SpeedCaptureView: View {
 
     @ViewBuilder private var savingContent: some View {
         VStack(spacing: 8) {
-            ProgressView(value: model.progress).tint(TraceAppearance.accent)
+            TraceProgressRail(value: model.progress, label: "文件保存进度")
             Text(model.progress == 0 ? "等待原件保存" : model.progress < 0.67 ? "原件已保存" : "正在验证 ZIP")
                 .font(.footnote).foregroundStyle(.secondary)
         }.accessibilityLabel("文件保存进度")
@@ -249,12 +280,17 @@ struct SpeedCaptureView: View {
             Button("其他车型 · 保存发现记录") { model.stop(reason:"unsupportedModel",message:"已保存发现记录。") }.frame(minHeight: 44)
         } else if !model.candidates.isEmpty {
             VStack(spacing: 8) {
-                Text("核对名称和设备归属，不确定就不要连接。") .font(.footnote).foregroundStyle(.secondary)
+                Text("核对车辆名称或序列号。系统已连接的车辆也需要通过身份验证，不确定就不要连接。") .font(.footnote).foregroundStyle(.secondary)
                 ForEach(model.candidates.sorted { $0.signal > $1.signal }) { item in
                     Button { model.select(item) } label: {
                         HStack { Image(systemName: "bicycle"); Text(item.name).lineLimit(2); Spacer(); Text(item.signal == 0 ? "系统已连接" : "\(item.signal) dBm").font(.caption); Image(systemName: "chevron.right") }
                             .frame(minHeight: 48).padding(.horizontal, 12)
                     }.buttonStyle(.bordered)
+                    if item.signal == 0 && item.serialHint == nil {
+                        Button("蓝牙名称不一致？核对车身序列号") {
+                            physicalSerialCandidate = item; physicalSerialText = ""; physicalSerialPrompt = true
+                        }.font(.footnote).frame(minHeight: 44)
+                    }
                 }
             }
         }
@@ -271,24 +307,27 @@ struct SpeedCaptureView: View {
     @ViewBuilder private var readyContent: some View {
         readinessPanel
         if model.connectionOnly {
-            Text("车速读取已验证。保持停车，点下一步直接开始测速，不需要再次连接。") .font(.subheadline)
+            if model.diagnosticWithoutRaw {
+                Text("车辆与原厂车速已验证，但原始采集文件不可用。请先释放存储空间，再新建测速任务。") .font(.subheadline).foregroundStyle(.orange)
+            } else {
+                Text("车速读取已验证。保持停车，点下一步直接开始测速，不需要再次连接。") .font(.subheadline)
+            }
 
-            Button("仅保存连接并退出") { model.stop(reason: "connectionVerified", message: "本机授权已保存。"); dismiss() }.font(.footnote).frame(minHeight: 44).disabled(model.clearingCredentials)
+            Button("仅保存连接") { model.stop(reason: "connectionVerified", message: "本机授权已保存。") }.font(.footnote).frame(minHeight: 44).disabled(model.clearingCredentials)
         } else {
             Text("保持车辆静止，系统会自动选择稳定频率。无需填写参数。") .font(.subheadline)
 
         }
-        externalReferenceSetup.disabled(model.clearingCredentials)
-        TraceTaskHelp(task: model.connectionOnly ? .vehicleLink : .speed)
+        if !model.diagnosticWithoutRaw { externalReferenceSetup.disabled(model.clearingCredentials) }
     }
 
     @ViewBuilder private var sensorPreparationContent: some View {
         Text(model.sensorHint).font(.subheadline).multilineTextAlignment(.center)
         ProgressView(value: model.progress)
         Text("等待时间 · 非采集成功率").font(.caption).foregroundStyle(.secondary)
-        compactSignalRow("GPS", model.liveFeedback.gps)
+        compactSignalRow("GPS 对照", model.liveFeedback.gps)
         compactSignalRow("运动传感器", model.liveFeedback.imu)
-        Text("准备好后自动继续。首次使用请允许精确定位。") .font(.footnote).foregroundStyle(.secondary)
+        Text("首次使用请允许精确定位。准备完成后自动继续；GPS 对照质量仍需复核。") .font(.footnote).foregroundStyle(.secondary)
     }
 
     @ViewBuilder private var sensorReviewContent: some View {
@@ -300,16 +339,16 @@ struct SpeedCaptureView: View {
                 if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
             }.frame(minHeight: 44)
         }
-        Text("缺少的数据会明确标记，仍可导出，不会标为完整测速证据。") .font(.footnote).foregroundStyle(.secondary)
+        Text("可继续保留部分记录。缺少合格 GPS 对照时，不会补造车速或标定结果。") .font(.footnote).foregroundStyle(.secondary)
     }
 
     @ViewBuilder private var rideReadyContent: some View {
-        TraceUXGuide(title: "停车测试完成", detail: "已自动选择稳定读取档位。", symbol: "checkmark.circle.fill", tint: .green)
+        TraceUXGuide(title: "停车测试完成", detail: "已自动选择稳定读取档位；不代表车机内部刷新率。", symbol: "checkmark.circle.fill", tint: .green)
         DisclosureGroup("测频详情") {
             if let rate = model.savedHz { Text("停车测试通过档位：\(rate) Hz（目标）").font(.subheadline) }
             if !model.benchmarkHint.isEmpty { Text(model.benchmarkHint).font(.footnote).foregroundStyle(.secondary) }
         }
-        VStack(alignment: .leading, spacing: 8) {
+        DisclosureGroup("采集设置 · \(model.selectedRideDuration / 60) 分钟") {
             Text("采集时长").font(.headline)
             ForEach(SpeedRunPolicy.rideDurations, id: \.self) { seconds in
                 Button { model.selectRideDuration(seconds) } label: {
@@ -327,7 +366,7 @@ struct SpeedCaptureView: View {
         if model.selectedRideDuration > 180 {
             Text("长时采集按段保存原始记录。单次上限 1 GiB，剩余空间或写入速度不足时会提前结束。摘要只保留部分样本，完整数据可导出分析。").font(.footnote)
         }
-        Text("固定手机，出现“现在可以正常骑行”后再出发。到时自动保存，骑行中不操作手机。") .font(.subheadline)
+        Text("固定手机，等出发提示。正常停车、缓慢加减速和稳速即可。骑行中保持前台，不操作手机。") .font(.subheadline)
 
         Button("只保存停车测试") { model.stop(reason: "stationaryOnly", message: "正在保存停车记录。") }.font(.footnote).frame(minHeight: 44)
     }
@@ -354,16 +393,26 @@ struct SpeedCaptureView: View {
             finalRow("原始加速度（落盘）", model.streamMetrics.durableCounts["RawAccelerometer"] ?? 0)
             finalRow("原始陀螺仪（落盘）", model.streamMetrics.durableCounts["RawGyroscope"] ?? 0)
             }.font(.subheadline)
-            if model.reportIncomplete { Text("已保存，但部分数据不足以校准速度。可以先导出，必要时复测。") .font(.footnote).foregroundStyle(.orange) }
+            if model.reportIncomplete { Text("证据已保存，部分记录待复核。请导出完整 ZIP，不要仅使用本机摘要。") .font(.footnote).foregroundStyle(.orange) }
 
             }
             if model.preRideFailure { Text("未完成连接或停车准备。无需先导出，直接重试即可；原件已保留。").font(.footnote).foregroundStyle(.orange)
                 Button("存储故障诊断") { model.verifyBeforeExport { exportSheet = true } }.disabled(model.checkingExport).frame(minHeight:44)
             }
+            Text("保存成功不代表绝对速度已校准。电脑会核对原始报文、时钟和稳速对照；无充分证据时不输出精度或延迟结论。").font(.footnote).foregroundStyle(.secondary)
             Text("原始测速 ZIP 含采集时间和连接记录；有定位样本时还含相对轨迹，记录也可能带有车型标识。请选择可信的保存位置或接收方。").font(.footnote).foregroundStyle(.secondary)
-            Button("分享 ZIP") { model.verifyBeforeExport { shareSheet = true } }.disabled(model.checkingExport).frame(minHeight: 44)
-            if model.offersRepair { Button("重新授权") { repairConfirm = true }.frame(minHeight: 44) }
-            if !model.preRideFailure { Button("再测一轮") { sheetMessage = ""; model.retry() }.disabled(model.claimed || model.checkingExport).frame(minHeight: 44) }
+            if let summary = model.publicDiagnosticJSON {
+                ShareLink(item: summary) { Label("分享脱敏故障摘要", systemImage: "doc.text") }.frame(minHeight: 44)
+                Text("摘要只含阶段计数、结果分类和数据覆盖，不含车辆身份、时间戳、路线或原始报文。") .font(.footnote).foregroundStyle(.secondary)
+            }
+            Button("分享原始 ZIP（私下）") { model.verifyBeforeExport { shareSheet = true } }.disabled(model.checkingExport).frame(minHeight: 44)
+            if let summary = model.lastConnectionSummary { Text(summary).font(.footnote).foregroundStyle(.secondary) }
+            if model.identityRecoveryNeeded {
+                Text("请核对车身序列号和系统蓝牙名称后重新搜索，不会跳过身份校验。").font(.footnote)
+                Button("重新搜索并选择车辆") { model.chooseOther() }.frame(minHeight: 44)
+            }
+            if model.offersRepair { recoveryActions }
+            if !model.preRideFailure && !model.offersResumeDraft { Button("再测一轮") { sheetMessage = ""; model.retry() }.disabled(model.claimed || model.checkingExport).frame(minHeight: 44) }
         }
     }
 
@@ -372,9 +421,27 @@ struct SpeedCaptureView: View {
             Button("开始新的车辆连接") { model.retry() }.buttonStyle(.bordered).frame(minHeight: 44)
             Text("原始数据已保存，可在记录中重新生成 ZIP。").font(.footnote)
         }
+        if let summary = model.lastConnectionSummary { Text(summary).font(.footnote).foregroundStyle(.secondary) }
+        if let report = model.publicDiagnosticJSON { ShareLink(item: report) { Label("分享脱敏故障摘要",systemImage:"doc.text") }.frame(minHeight:44) }
+        if model.identityRecoveryNeeded {
+            Text("请核对车身序列号、系统蓝牙名称和当前车辆，重新搜索。不会跳过身份校验。").font(.footnote)
+            Button("重新搜索并选择车辆") { model.chooseOther() }.frame(minHeight: 44)
+        }
+        if model.offersRepair { recoveryActions }
         if !model.claimed && !model.needsExportRetry && !model.offersRepair && !model.recoveryWarning { Button("选择其他车辆") { model.chooseOther() }.frame(minHeight: 44) }
     }
 
+    @ViewBuilder private var recoveryActions: some View {
+        let primaryRetriesSavedAuthorization = !(model.prefersRepair && model.offersResumeDraft)
+            && ((model.phase == .failed && !model.needsExportRetry) || (model.phase == .finished && model.preRideFailure && model.exportURL != nil))
+        if !primaryRetriesSavedAuthorization && !model.needsExportRetry {
+            Button("仅重试已保存凭据（不写入新授权）") { model.retry() }.frame(minHeight: 44)
+        }
+        if model.offersResumeDraft && !model.prefersRepair {
+            Button("继续未完成授权（停车后）") { resumeDraftConfirm = true }.frame(minHeight: 44)
+        }
+        Button("更换授权（停车后）") { repairConfirm = true }.frame(minHeight: 44)
+    }
     private var hasPrimaryAction: Bool {
         switch model.phase {
         case .needsPairing, .ready, .sensorReview, .rideReady, .finished: return true
@@ -384,16 +451,19 @@ struct SpeedCaptureView: View {
     }
     @ViewBuilder private var primaryAction: some View {
         switch model.phase {
-        case .needsPairing: next("下一步 · 确认授权") { model.authorize() }
+        case .needsPairing: next(model.isResumeDraftDecision ? "确认继续同一份授权" : model.isReplacementDecision ? "确认更换授权" : "确认车辆归我所有 · 开始授权") { model.authorize() }
         case .ready:
-            if model.connectionOnly { next("下一步 · 开始测速") { model.continueToSpeed() }.disabled(model.clearingCredentials || !model.captureReady || !model.telemetryReady) }
+            if model.diagnosticWithoutRaw { next("结束连接诊断") { model.stop(reason:"connectionVerified",message:"连接已验证；原始记录不完整。") } }
+            else if model.connectionOnly { next("停车后 · 开始自动测速") { autoPrepareRequested = false; model.continueToSpeed() }.disabled(model.clearingCredentials || !model.captureReady || !model.telemetryReady) }
             else { next("下一步 · 停车测试") { model.beginBenchmark() }.disabled(model.clearingCredentials || !model.captureReady || !model.telemetryReady) }
         case .sensorReview:
             if model.sensorRetries < 1 { next("下一步 · 重新检查") { model.retrySensors() } }
             else { next("下一步 · 保留现有数据") { model.acceptPartialSensors() } }
         case .rideReady: next("下一步 · 骑行采集") { model.beginRide() }.disabled(!model.captureReady || !model.telemetryReady || model.savedHz == nil || model.clearingCredentials)
         case .finished:
-            if model.preRideFailure && model.exportURL != nil {
+            if model.prefersRepair && model.offersResumeDraft {
+                next("继续未完成授权") { resumeDraftConfirm = true }
+            } else if model.preRideFailure && model.exportURL != nil {
                 next(model.claimed ? "等待蓝牙释放…" : "下一步 · 重新连接") { sheetMessage = ""; model.retry() }.disabled(model.claimed || model.checkingExport || model.clearingCredentials)
             } else if model.exportURL != nil {
                 next(model.checkingExport ? "正在校验证据包…" : "下一步 · 存储到文件") { model.verifyBeforeExport { exportSheet = true } }.disabled(model.checkingExport)
@@ -402,27 +472,38 @@ struct SpeedCaptureView: View {
             else { next("完成") { dismiss() } }
         case .failed:
             if model.needsExportRetry { next("下一步 · 重试导出") { model.saveEvidence() } }
-            else if model.offersRepair { next("下一步 · 重新授权") { repairConfirm = true } }
+            else if model.prefersRepair && model.offersResumeDraft { next("继续未完成授权") { resumeDraftConfirm = true } }
+            else if model.offersRepair { next("下一步 · 重试原授权") { model.retry() } }
             else if !model.claimed { next(model.recoveryWarning ? "下一步 · 重试恢复" : "下一步 · 重试连接") { model.retry() } }
         default: EmptyView()
         }
     }
     private func next(_ label: String = "下一步", action: @escaping () -> Void) -> some View {
         Button(action: action) { Text(label).font(.headline).frame(maxWidth: .infinity,minHeight: 50) }
-            .buttonStyle(.borderedProminent).tint(TraceAppearance.accent)
+            .buttonStyle(TracePressStyle(primary: true))
             .accessibilityIdentifier("speed.next")
     }
     private var linkProgress: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack { Text("连接验证").font(.subheadline.weight(.medium)); Spacer(); Text("\(model.linkStep)/5").font(.caption.monospacedDigit()) }
-            ProgressView(value: Double(model.linkStep), total: 5).tint(TraceAppearance.accent)
-            ForEach(Array(["蓝牙连接", "车辆读写通道", "回包订阅", "车辆授权验证", "有效车速回包"].enumerated()), id: \.offset) { index, label in
-                HStack(spacing: 8) {
-                    Image(systemName: index < model.linkStep ? "checkmark.circle.fill" : index == model.linkStep ? "circle.dotted" : "circle")
-                        .foregroundStyle(index < model.linkStep ? Color.green : Color.secondary)
-                    Text(label).font(.caption)
+            TraceProgressRail(value: Double(model.linkStep), total: 5, label: "已验证连接阶段")
+            HStack(spacing: 6) {
+                ForEach(0..<5, id: \.self) { index in
+                    TraceStateIcon(symbol: index < model.linkStep ? "checkmark.circle.fill" : index == model.linkStep ? "circle.dotted" : "circle",
+                        tint: index < model.linkStep ? .green : index == model.linkStep ? TraceAppearance.accent : .secondary,
+                        token: index < model.linkStep ? 1 : 0)
+                        .frame(maxWidth: .infinity)
                 }
-            }
+            }.accessibilityHidden(true)
+            DisclosureGroup("连接详情", isExpanded: $showConnectionDetails) {
+                ForEach(Array(["蓝牙连接", "车辆读写通道", "回包订阅", "车辆授权验证", "有效车速回包"].enumerated()), id: \.offset) { index, label in
+                    HStack(spacing: 8) {
+                        Image(systemName: index < model.linkStep ? "checkmark.circle.fill" : index == model.linkStep ? "circle.dotted" : "circle")
+                            .foregroundStyle(index < model.linkStep ? Color.green : Color.secondary)
+                        Text(label).font(.caption)
+                    }
+                }
+            }.font(.subheadline)
         }.padding(14).background(TraceAppearance.panel, in: RoundedRectangle(cornerRadius: 16))
     }
     private var readinessPanel: some View {
@@ -442,7 +523,7 @@ struct SpeedCaptureView: View {
     }
     private func readinessRow(_ name: String, _ verified: Bool) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: verified ? "checkmark.circle.fill" : "clock").foregroundStyle(verified ? Color.green : Color.secondary).accessibilityHidden(true)
+            TraceStateIcon(symbol: verified ? "checkmark.circle.fill" : "clock", tint: verified ? .green : .secondary, token: verified ? 1 : 0)
             Text(name).font(.subheadline)
             Spacer(minLength: 8)
             Text(verified ? "已验证" : "待验证").font(.caption).foregroundStyle(.secondary)
@@ -452,8 +533,7 @@ struct SpeedCaptureView: View {
         let live = model.liveFeedback
         return VStack(alignment: .leading, spacing: 14) {
             liveHeading(riding: riding, live: live)
-            ProgressView(value: min(1, max(0, model.progress.isFinite ? model.progress : 0))).tint(TraceAppearance.accent)
-                .accessibilityLabel("时间进度，不代表采集成功")
+            TraceProgressRail(value: model.progress, label: "时间进度，不代表采集成功", animated: !riding)
                 .accessibilityIdentifier("speed.progress")
             liveSignals(live: live)
             liveStorageHealth(metrics: model.streamMetrics)
@@ -466,7 +546,7 @@ struct SpeedCaptureView: View {
         let seconds = max(0, model.rideSecondsLeft)
         if riding {
             VStack(spacing: 6) {
-                Text("原厂车速").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                Text("原厂车速 · 当前读数").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                 if let speed = live.vehicle.lastValue, live.vehicle.state == .receiving, speed.isFinite {
                     Text(String(format: "%.1f", speed)).font(.system(.largeTitle, design: .rounded).weight(.bold)).monospacedDigit().accessibilityIdentifier("speed.liveValue")
                 } else { Text("—").font(.largeTitle.bold()).foregroundStyle(.secondary).accessibilityIdentifier("speed.liveValue") }
@@ -482,7 +562,7 @@ struct SpeedCaptureView: View {
 
     @ViewBuilder private func liveSignals(live: SpeedLiveFeedback) -> some View {
         compactSignalRow("原厂车速", live.vehicle)
-        compactSignalRow("GPS", live.gps)
+        compactSignalRow("GPS 对照", live.gps)
         compactSignalRow("融合运动", live.imu)
         compactSignalRow("原始加速度", model.rawAccelerometer)
         compactSignalRow("原始陀螺仪", model.rawGyroscope)
@@ -513,7 +593,7 @@ struct SpeedCaptureView: View {
 
     @ViewBuilder private func liveDiagnosticSignals(live: SpeedLiveFeedback) -> some View {
         signalRow("原厂车速", live.vehicle)
-        signalRow("GPS", live.gps)
+        signalRow("GPS 对照", live.gps)
         signalRow("融合运动", live.imu)
         signalRow("原始加速度", model.rawAccelerometer)
         signalRow("原始陀螺仪", model.rawGyroscope)
@@ -564,7 +644,7 @@ struct SpeedCaptureView: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
     @ViewBuilder private var credentialManagement: some View {
-        if model.canManageCredentials {
+        if model.canManageCredentials && (model.connectionOnly || model.phase == .failed || model.preRideFailure || model.credentialsCleared) {
             DisclosureGroup("连接与凭据管理") {
                 VStack(alignment: .leading, spacing: 10) {
                     if let target = model.credentialTarget {
@@ -634,12 +714,12 @@ struct SpeedCaptureView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(label).font(.subheadline.weight(.medium))
                 Text(title).font(.caption).foregroundStyle(tint)
-                if signal.omitted > 0 { Text("未保存 \(signal.omitted) 条").font(.caption).foregroundStyle(.orange) }
+                if signal.omitted > 0 { Text("未获有效入队 \(signal.omitted) 条").font(.caption).foregroundStyle(.orange) }
             }
             Spacer(minLength: 4)
             VStack(alignment: .trailing, spacing: 3) {
-                Text("\(signal.validCount) 条有效").font(.subheadline.monospacedDigit())
-                if let hz = signal.recentHz { Text(String(format: "%.1f Hz · 近5秒", hz)).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+                Text("\(signal.validCount) 条有效入队").font(.subheadline.monospacedDigit())
+                if let hz = signal.recentHz { Text(String(format: "%.1f Hz · 近5秒时间点", hz)).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
                 else { Text("原始 \(signal.rawCount) 条").font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
             }
         }.accessibilityElement(children: .combine)

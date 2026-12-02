@@ -7,7 +7,7 @@ import argparse, json, time, os
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
-URL = (ROOT/'Documentation/preview/index.html').as_uri()
+URL = (ROOT/'Verification/B96/preview.html').as_uri()
 
 def click(page, action, *, force=False):
     # These are real Chromium element interactions, not direct reducer calls.
@@ -39,7 +39,7 @@ def shot(page,root,name):
 
 def newpage(browser, width=390, height=844, scheme='light', reduced='reduce'):
     p=browser.new_page(viewport={'width':width,'height':height},device_scale_factor=2,color_scheme=scheme,reduced_motion=reduced)
-    p.set_content((ROOT/'Documentation/preview/index.html').read_text(encoding='utf-8'),wait_until='load');return p
+    p.set_content((ROOT/'Verification/B96/preview.html').read_text(encoding='utf-8'),wait_until='load');return p
 
 def layout_check(page):
     result=page.evaluate('''() => ({width:innerWidth,scroll:document.documentElement.scrollWidth,

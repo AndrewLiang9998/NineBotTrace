@@ -14,7 +14,7 @@ class B87LiveTests(unittest.TestCase):
         self.assertIn('liveGPS.record(sample: SpeedSensorReadiness.gpsSampleUptime(item)',self.sensors)
         self.assertIn('identity: item.sampleEpoch',self.sensors)
         buffer=(ROOT/'Core/SpeedSensorEvidenceV2.swift').read_text()
-        self.assertIn('usable: SpeedSensorReadiness.imuFresh(value),retained: retained',buffer)
+        self.assertIn('usable: SpeedSensorReadiness.imuFresh(value),retained: streamed',buffer)
     def test_ride_counter_reset_and_ticker_survive_reconnect(self):
         self.assertIn('beginLiveWindow(at: rideStart)',self.model)
         self.assertIn('self.runToken == token, !self.stopRequested, self.collecting || self.rideInProgress',self.model)
@@ -32,7 +32,10 @@ class B87LiveTests(unittest.TestCase):
         self.assertLess(part.index('TraceStoredZIP.verifyContents'),part.index('self.progress = 1'))
     def test_handlebar_feedback_window(self):
         self.assertIn('attempt.contains(signal.elapsedSeconds)',self.buttons)
-        self.assertIn('本组尚未收到输入回调',self.buttons)
+        self.assertIn('TraceCandidateFeedback(count: hits)',self.buttons)
+        feedback=(ROOT/'App/NineBotTraceApp.swift').read_text().split('struct TraceCandidateFeedback:',1)[1].split('struct TraceUXGuide:',1)[0]
+        self.assertIn('本组尚未收到输入回调',feedback)
+        self.assertIn('count > 0 ?',feedback)
         self.assertIn('操作提示进度，不代表收到数据',self.buttons)
     def test_no_old_speed_shown(self):
         self.assertIn('live.vehicle.state == .receiving',self.view)

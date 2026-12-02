@@ -44,6 +44,9 @@ struct SpeedAlignmentReport: Codable, Sendable, Equatable {
     }
     static func calculate(_ evidence: SpeedBenchmarkEvidence) -> Self {
         var output = Self()
+        guard !evidence.hasIncompleteSpeedPreview else {
+            output.reason = "boundedPreviewRequiresRawAnalysis"; return output
+        }
         guard let start = evidence.markers.first(where: { $0.kind == "rideStart" })?.uptime,
               let close = evidence.endUptime, start.isFinite, close.isFinite, start >= 0 else { return output }
         guard evidence.targetRideEndUptime.map({ $0.isFinite && $0 >= start }) ?? true else { return output }
@@ -59,15 +62,25 @@ struct SpeedAlignmentReport: Codable, Sendable, Equatable {
         guard !zip(offsets,offsets.dropFirst()).contains(where: { abs($1-$0) > 0.25 }) else {
             output.reason = "wallClockDiscontinuity"; return output
         }
-        let vehicle = evidence.reads.compactMap { item -> (t: Double,v: Double)? in
+        let candidates = evidence.reads.compactMap { item -> (t: Double,v: Double)? in
             guard item.stage == "ride", item.register == evidence.captureProfile?.speedRegister, item.result == "accepted",
                   let t = item.receivedUptime, let v = item.value, t.isFinite, v.isFinite, (0...300).contains(v), t >= start, t <= end else { return nil }
             return (t,v)
+        }
+        let vehicle = Dictionary(grouping:candidates,by: { $0.t }).values.compactMap { samples -> (t:Double,v:Double)? in
+            guard let first = samples.first, samples.allSatisfy({ $0.v == first.v }) else { return nil }
+            return first
         }.sorted { $0.t < $1.t }
-        var seen = Set<Double>()
-        let gps = rawGPS.filter {
+        let gpsCandidates = rawGPS.filter {
             SpeedSensorReadiness.gpsCalibrationCandidate($0) && SpeedSensorReadiness.gpsInWindow($0,start: start,end: end) &&
-                (0...300).contains($0.speedMPS*3.6) && seen.insert($0.sampleEpoch).inserted
+                (0...300).contains($0.speedMPS*3.6)
+        }
+        let gps = Dictionary(grouping:gpsCandidates,by: \.sampleEpoch).values.compactMap { samples -> B82RideEvidence.Location? in
+            guard let first = samples.first, samples.allSatisfy({ sample in
+                sample.speedMPS == first.speedMPS && sample.speedAccuracyMPS == first.speedAccuracyMPS &&
+                abs(SpeedSensorReadiness.gpsSampleUptime(sample)-SpeedSensorReadiness.gpsSampleUptime(first)) <= 0.05
+            }) else { return nil }
+            return samples.min(by: { $0.receivedUptime < $1.receivedUptime })
         }.sorted { $0.sampleEpoch < $1.sampleEpoch }
         guard !vehicle.isEmpty, !gps.isEmpty else { return output }
         guard gps.count <= 2000 else { output.reason = "inputLimitExceeded"; return output }

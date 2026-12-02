@@ -1,19 +1,19 @@
 # NineBotTrace · 引用、署名与再使用说明
 
-> 当前版本：B97-R2 精简源码版（v0.9.69 / Build 97）。保留 B96 操作界面和 B95 采集核心；原生 Apple SDK 构建仍须验证。
+> 当前版本：B102 独立授权重构候选（v0.9.74 / Build 102）；原生 Apple SDK 与实车验证仍须完成。
 
 
 ## 1. 请明确标注来源
 
-对 NineBotTrace 的**已获授权**转载、二次开发、论文、演示文稿、短视频教程、评测、项目介绍或公开技术成果，应当在显著位置标注原项目及版本，不能只写“网络开源代码”或把作者改成自己。
+对 NineBotTrace 的转载、二次开发、论文、演示文稿、短视频教程、评测、项目介绍或公开技术成果，建议清楚标注原项目及版本；许可证要求的版权通知应保留。
 
 **推荐格式：**
 
-> 来源：AndrewLiang9998，*NineBotTrace*（v0.9.69 / B97），GitHub：https://github.com/AndrewLiang9998/NineBotTrace （访问日期：YYYY-MM-DD）。如有修改，请注明“基于 NineBotTrace 修改，非原项目正式发布”。
+> 来源：AndrewLiang9998，*NineBotTrace*（v0.9.74 / B102），GitHub：https://github.com/AndrewLiang9998/NineBotTrace （访问日期：YYYY-MM-DD）。如有修改，请注明“基于 NineBotTrace 修改，非原项目正式发布”。
 
 **英文格式：**
 
-> Based on **NineBotTrace**, maintained by **AndrewLiang9998**, v0.9.69 (B97), source: https://github.com/AndrewLiang9998/NineBotTrace (accessed YYYY-MM-DD). Modified version; not an official upstream release.
+> Based on **NineBotTrace**, maintained by **AndrewLiang9998**, v0.9.74 (B102), source: https://github.com/AndrewLiang9998/NineBotTrace (accessed YYYY-MM-DD). Modified version; not an official upstream release.
 
 ## 2. 不得模糊已验证与未验证的范围
 
@@ -26,17 +26,17 @@
 
 `CITATION.cff` 是用于生成规范引文的项目元数据。**它不构成软件许可证，也不能强制所有仅浏览或私下使用的人公开署名。**
 
-当前仓库没有另行发布通用开源许可证；除适用法律及平台条款允许的事项外，复制、改编、再分发应事先取得权利人授权。若以后选定正式许可，请同时遵守许可中的版权通知、再分发和署名义务。第三方依赖及素材仍受各自条款约束。
+B102 已补齐根目录 AGPL-3.0 许可文本与来源说明，作为拟公开发布的许可候选。分发须遵守适用许可证的版权通知与源码义务；第三方依赖及素材仍受各自条款约束，公开前须核实权利。推荐引用格式不是额外的许可限制。
 
 ## 4. 来源保护与验证
 
-App 首页、关于页与新生成的统一证据包声明原项目、公开维护者与版本。构建前 `Tools/verify_scope.py` 核对身份，打包后 `Tools/verify_app_product.py` 核对应用元数据。此机制是可审核的来源保留，不是远程许可、不可删除水印或数字签名；重新编译修改版可以改变它。不得以来源字段或 SHA-256 校验冒充官方发布签名。删除署名不应造成正在采集的数据丢失。当前没有新增通用开源许可，任何未来许可选择需权利人批准并核对第三方授权。
+App 首页、关于页与新生成的统一证据包声明原项目、公开维护者与版本。构建前 `Tools/verify_scope.py` 核对身份，打包后 `Tools/verify_app_product.py` 核对应用元数据。此机制是可审核的来源保留，不是远程许可、不可删除水印或数字签名；重新编译修改版可以改变它。不得以来源字段或 SHA-256 校验冒充官方发布签名。删除署名不应造成正在采集的数据丢失。详见 Documentation/OPEN_SOURCE_RELEASE.md。
 
 ## 5. 项目身份与说明
 
 - 仓库：https://github.com/AndrewLiang9998/NineBotTrace
 - 维护者／公开署名：**AndrewLiang9998**
-- 当前整合版：**NineBotTrace NoRoot v0.9.69 / Build 97**
+- 当前整合版：**NineBotTrace NoRoot v0.9.74 / Build 102**
 - 对应研究范围：iPhone 公开输入与蓝牙观察、用户系统日志导入、仪表投屏背景条件、证据包整理与检验
 - 非九号官方产品；不代表 Apple、Segway-Ninebot 或任何设备厂商立场。
 
@@ -44,7 +44,7 @@ GitHub 支持在根目录放置 `CITATION.cff`；对有权限浏览本仓库的�
 
 ## English summary
 
-For authorized reuse, redistribution, modified versions, tutorials and publications, retain the original project name, maintainer, repository and version and identify any modifications. Citation does not grant a software license; existing copyright and third-party terms remain in effect. Source checks and declared generator identity are not unremovable watermarks, digital signatures or remote licensing.
+For reuse, follow the applicable license and retain required copyright notices. Project citation is recommended; no extra restrictions are imposed by the citation guidance. See the proposed AGPL-3.0 license and the third-party notices. Source checks and declared generator identity are not unremovable watermarks, digital signatures or remote licensing.
 
 
 B83 复用 NineBotPlay 用户提供的 B119 组件，保留 AGPLv3 许可文本与来源。对外发行前须解决整体许可兼容性与源代码义务；参见 [Reuse](Verification/B83/Reuse.md)。
@@ -62,3 +62,5 @@ See [current desktop tooling and upstream references](Documentation/B95_Companio
 ## B95 第三方材料
 
 ANT 状态回包测试数据来自 patman15/aiobmsble 0.33.0。来源、许可文本、运行时可选的 Bleak 版本，以及两个独立的 BLE 测试依赖列于[桌面工具与开源来源](Documentation/B95_Companion.md)。
+
+B99 直接复用用户提供的 NineBotPlay B146 `VehicleWake` 中的协议和认证候选管理源码；原许可与来源说明保留。详见 [B99 验收](Verification/B99/ACCEPTANCE.md)。

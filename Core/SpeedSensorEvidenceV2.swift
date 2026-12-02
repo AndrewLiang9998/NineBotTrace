@@ -382,9 +382,12 @@ final class SpeedSensorBuffer: @unchecked Sendable {
         calibration.record(value)
         let retained = values.count < limit
         if retained { values.append(value) } else { omitted += 1 }
-        live.record(sample: value.sampleUptime,received: value.receivedUptime,usable: SpeedSensorReadiness.imuFresh(value),retained: retained)
-        recentValues.append(value)
-        if recentValues.count > 512 { recentValues.removeFirst(128) }
+        // Live health follows admission to the raw stream, not the bounded summary preview.
+        live.record(sample: value.sampleUptime,received: value.receivedUptime,usable: SpeedSensorReadiness.imuFresh(value),retained: streamed)
+        if streamed {
+            recentValues.append(value)
+            if recentValues.count > 512 { recentValues.removeFirst(128) }
+        }
     }
     func appendRaw(_ value: SpeedRawVectorSample?,sensor: String,ticket: UUID,issue: SpeedSensorIssue? = nil) {
         lock.lock(); defer { lock.unlock() }
@@ -419,9 +422,9 @@ final class SpeedSensorBuffer: @unchecked Sendable {
                              retained: streamed,value: value.relativeAltitudeM)
         recordClock(sensor: "Barometer",sample: value.sampleUptime,receipt: value.receivedUptime,wall: value.receivedEpoch)
     }
-    func appendGPS(_ value: SpeedGPSObservation,ticket: UUID) {
+    @discardableResult func appendGPS(_ value: SpeedGPSObservation,ticket: UUID) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard accepted(ticket) else { return }
+        guard accepted(ticket) else { return false }
         let item = value.location
         let streamed = item.valid && enqueue("GPS",value)
         if !item.valid { recordIssue(nil,sensor: "GPS") }
@@ -433,6 +436,7 @@ final class SpeedSensorBuffer: @unchecked Sendable {
             if let phase = phases.record(speedKPH: item.speedMPS*3.6,sample: SpeedSensorReadiness.gpsSampleUptime(item),usable: SpeedSensorReadiness.gpsCalibrationCandidate(item),speedAccuracyKPH: item.speedAccuracyMPS*3.6), !enqueue("MotionPhases",phase) { diagnosticRejected += 1 }
             if item.sampleEpoch.isFinite { lastGPSIdentity = item.sampleEpoch }
         }
+        return streamed
     }
     func gpsError(ticket: UUID,issue: SpeedSensorIssue? = nil) {
         lock.lock(); defer { lock.unlock() }; if accepted(ticket) { gps.error(); recordIssue(issue,sensor: "GPS") }

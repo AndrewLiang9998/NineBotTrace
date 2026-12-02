@@ -91,16 +91,18 @@ private struct TraceSuccessMark: View {
     let animate: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .headline) private var side: CGFloat = 22
-    @State private var fraction: CGFloat = 1
+    @State private var fraction: CGFloat = 0
     var body: some View {
         ZStack {
             Circle().fill(tint)
-            TraceSuccessTick().trim(from: 0, to: fraction)
+            TraceSuccessTick().trim(from: 0, to: animate && !reduceMotion ? fraction : 1)
                 .stroke(.white, style: StrokeStyle(lineWidth: max(1.8, side * 0.095), lineCap: .round, lineJoin: .round))
         }.frame(width: side, height: side)
-            .onAppear {
+            .task {
                 guard animate, !reduceMotion else { fraction = 1; return }
                 fraction = 0
+                await Task.yield()
+                guard !Task.isCancelled, !reduceMotion else { fraction = 1; return }
                 withAnimation(.easeOut(duration: 0.32)) { fraction = 1 }
             }
             .onChange(of: reduceMotion) { _, reduced in if reduced { fraction = 1 } }
@@ -161,6 +163,130 @@ struct TraceActivityFeedback: View {
         .onChange(of: active) { _, value in if !value { lastArrival = nil } }
     }
 }
+// B108 presentation-only motion system. These views never dispatch capture actions.
+// A real state drives each animation. No animation completion triggers protocol work.
+struct TracePressStyle: ButtonStyle {
+    var primary = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, primary ? 16 : 0)
+            .padding(.vertical, primary ? 3 : 0)
+            .foregroundStyle(primary ? Color.white : Color.primary)
+            .background {
+                if primary {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(LinearGradient(colors: [TraceAppearance.primaryBlue, Color(red: 0.05, green: 0.23, blue: 0.64)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                }
+            }
+            .scaleEffect(configuration.isPressed && enabled && !reduceMotion ? 0.975 : 1)
+            .opacity(!enabled ? 0.48 : configuration.isPressed ? 0.84 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
+struct TraceMotionOrb: View {
+    let symbol: String
+    var tint: Color = TraceAppearance.accent
+    var side: CGFloat = 96
+    var active = false
+    var doublePress = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    var body: some View {
+        // The periodic timeline exists only while this visible indicator is active.
+        Group {
+            if active && !reduceMotion && scenePhase == .active {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                    let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 1.8
+                    let wave = (1 - cos(phase * 2 * Double.pi)) / 2
+                    face(wave: wave, phase: phase)
+                }
+            } else { face(wave: 0, phase: 0) }
+        }
+        .frame(width: side, height: side)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+    private func face(wave: Double, phase: Double) -> some View {
+        ZStack {
+            Circle().fill(tint.opacity(0.055))
+            Circle().strokeBorder(tint.opacity(0.12), lineWidth: 1)
+            Circle().strokeBorder(tint.opacity(0.20 - 0.10 * wave), lineWidth: 2)
+                .scaleEffect(CGFloat(0.76 + wave * 0.20))
+            Circle().fill(tint.opacity(0.12)).padding(side * 0.17)
+            if active {
+                Circle().trim(from: 0, to: 0.22).stroke(tint.opacity(0.75), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(phase * 360 - 90)).padding(3)
+            }
+            if symbol == "checkmark.circle.fill" {
+                TraceSuccessMark(tint: tint, animate: true).scaleEffect(max(1, side / 56))
+            } else {
+                Image(systemName: symbol).font(.system(size: side * 0.35, weight: .semibold))
+                    .foregroundStyle(tint).scaleEffect(CGFloat(1 + 0.035 * wave))
+            }
+            if doublePress {
+                Text("2×").font(.caption.bold()).foregroundStyle(.white)
+                    .padding(5).background(TraceAppearance.primaryBlue, in: Capsule())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            }
+        }
+    }
+}
+
+struct TraceProgressRail: View {
+    let value: Double
+    var total: Double = 1
+    let label: String
+    var tint: Color = TraceAppearance.accent
+    var animated = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var fraction: Double { total.isFinite && total > 0 && value.isFinite ? min(1, max(0, value / total)) : 0 }
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.secondary.opacity(0.15))
+                Capsule().fill(tint).frame(width: max(0, proxy.size.width * CGFloat(fraction)))
+                    .animation(reduceMotion || !animated ? nil : .easeOut(duration: 0.22), value: fraction)
+            }
+        }.frame(height: 6)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityValue(Text("\(Int(fraction * 100))%"))
+    }
+}
+
+struct TraceCandidateFeedback: View {
+    let count: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var pulse = 0
+    @State private var lastPulse = -100.0
+    var body: some View {
+        HStack(spacing: 10) {
+            TraceStateIcon(symbol: count > 0 ? "waveform.circle.fill" : "waveform.circle",
+                tint: count > 0 ? TraceAppearance.accent : .secondary, token: pulse).font(.title2)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(count > 0 ? "本组收到 \(count) 条输入回调（候选）" : "本组尚未收到输入回调")
+                    .font(.subheadline.weight(.semibold)).monospacedDigit()
+                    .contentTransition(.numericText()).animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: count)
+                Text("回调不等于实体按键确认").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }.padding(12)
+            .background(TraceAppearance.accent.opacity(count > 0 ? 0.08 : 0.025), in: RoundedRectangle(cornerRadius: 14))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: count > 0)
+            .accessibilityElement(children: .combine)
+            .onChange(of: count) { old, new in
+                let now = ProcessInfo.processInfo.systemUptime
+                if new > old && !reduceMotion && scenePhase == .active && now - lastPulse >= 0.75 {
+                    pulse = (pulse + 1) % 100000; lastPulse = now
+                }
+            }
+    }
+}
+
 struct TraceUXGuide: View {
     let title: String
     let detail: String
@@ -196,20 +322,20 @@ enum TraceTaskGuide: String, CaseIterable, Identifiable {
         switch self {
         case .speed: return .init(title: "车速采集", symbol: "speedometer", steps: [
             ("连接", "停车通电，打开蓝牙。选择自己的 MMAX2；首次按提示授权，以后自动验证已有授权。"),
-            ("停车测试", "点击「下一步 · 停车测试」。按提示允许定位、运动权限，保持静止，等待自动选择稳定频率。"),
-            ("骑行采集", "默认 3 分钟，可选 30 或 120 分钟。固定手机，点击「下一步 · 骑行采集」，等到出发提示再骑行；期间保持前台，不操作手机。"),
-            ("保存导出", "安全停车后查看结果，点「下一步 · 存储到文件」或分享 ZIP。取消存储不会删除本机原件。"),
-        ], recovery: "蓝牙断线会尝试恢复；缺少数据、退到后台、存储不足时保留已有原件并明确提示。不确定时停车后重试；旧 ZIP 失败可在记录页处理。")
+            ("停车测试", "进入车速采集后，连接与存储验证成功自动开始停车测试。按提示允许精确定位和运动权限；车、手机保持静止，自动测频。无需选择 Hz。"),
+            ("骑行采集", "默认 3 分钟，可选 30 或 120 分钟。固定手机，等出发提示；正常停车、缓慢加减速与稳速，保持前台，不操作手机。"),
+            ("保存导出", "安全停车后点「下一步 · 存储到文件」。保存完整 ZIP，供电脑复核原始车速和 GPS 对照；取消不删本机原件。"),
+        ], recovery: "断线时原厂车速显示 —，手机数据尽量继续保存。GPS 是对照，不是真值；采集中不等于已校准。摘要、目标 Hz 和 ZIP 校验不代表实车精度。数据不足可保留部分证据，停车后重试。")
         case .vehicleLink: return .init(title: "车辆 BLE 连接", symbol: "antenna.radiowaves.left.and.right", steps: [
-            ("进入", "在首页展开「连接设置」，选择「车辆 BLE 连接」。"),
+            ("进入", "首页点「连接车辆」；有待确认授权时选择「继续未完成授权」。"),
             ("确认车辆", "核对自己的 MMAX2。旧绑定可能需要确认一次车型，首次授权需按提示短按 P 键。"),
-            ("连接验证", "等待长期授权、原厂车速和写盘验证；可仅保存连接退出，或下一步开始测速。"),
-        ], recovery: "普通超时先重试连接，不清除凭据；只有明确需要重新授权时才确认。不要为测试而清理正常的 Keychain 授权。")
+            ("连接验证", "蓝色扫描环表示正在处理；五个状态点按实际验证点亮。认证、长期授权和车速验证完成后才能继续。存储不可用时只验证连接。"),
+        ], recovery: "普通超时保留凭据。若有未确认授权，停车后选择继续同一份授权或仅重试凭据；更换授权才生成新候选。仅车机提示时短按 P 键。新授权可能影响其他 App 绑定。不要为测试清理正常的 Keychain 授权。")
         case .handlebar: return .init(title: "车把采集", symbol: "gamecontroller", steps: [
             ("准备车辆", "停车通电，确认系统蓝牙媒体连接，暂停其他音乐，音量适中。"),
             ("开始车把采集", "在首页进入「开始车把采集」，等待连接基线及测试音准备。"),
-            ("按提示逐键测试", "在实体车把上完成屏幕要求的方向、确认（含双击对照）和返回操作。只确认实际完成的操作，零回调也保留。"),
-            ("保存证据", "等待自动保存，选择存储到文件或分享 ZIP。单独核对返回键时，使用返回键专项。"),
+            ("按提示逐键测试", "跟随蓝色提示环：准备、按键、松开。2× 表示双击中键；三个圆点表示提示次数。回调数字只统计候选输入，不代表实体键确认；零回调也保留。"),
+            ("保存证据", "七组提示完成后自动保存并校验 ZIP；绿色勾只表示本机证据准备完成。补充对照及返回键复测位于工具 → 专项采集 → 专业实验。"),
         ], recovery: "没有回调：停车后核对媒体连接及焦点，按提示保留零事件或复测。人工确认不等于实体输入。")
         case .full: return .init(title: "综合采集", symbol: "waveform.path.ecg", steps: [
             ("准备", "停车通电，保持正常车辆连接；车型资料可选。"),
@@ -232,7 +358,7 @@ enum TraceTaskGuide: String, CaseIterable, Identifiable {
         case .radio: return .init(title: "蓝牙广播", symbol: "antenna.radiowaves.left.and.right", steps: [
             ("查找", "停车通电，点「查找附近设备」，允许蓝牙权限。"),
             ("选目标", "只选已确认是自己车辆的设备；同名时核对短编号，不确定先停止。"),
-            ("记录", "选择 30 / 60 / 120 秒，点「开始记录此设备」；保持本页，可对照静置和操作。"),
+            ("记录", "选择车辆后自动记录 60 秒；如需 30 / 120 秒，可在选车前调整时长。保持本页。"),
             ("保存", "等时限结束或点「停止并保存」；返回任务清单，无需单独分享。"),
         ], recovery: "找不到：检查电源、距离及蓝牙权限，再查找。广播零样本仍是有效观察结果，不代表车辆没有发送。")
         case .gatt: return .init(title: "GATT 通知采集", symbol: "point.3.connected.trianglepath.dotted", steps: [
@@ -244,8 +370,8 @@ enum TraceTaskGuide: String, CaseIterable, Identifiable {
         case .projection: return .init(title: "投屏与网络", symbol: "display", steps: [
             ("开始观察", "停车，点「开始观察」记录手机初始状态。"),
             ("实际操作投屏", "切换九号出行，按平时方式开启投屏。"),
-            ("标记结果", "回到本页，根据仪表实际画面点「已出画」或「未出画」；未知可在其他仪表状态中记录。"),
-            ("结束保存", "点「结束并保存本轮」；需要时在保存后进入网络检查或统一导出。"),
+            ("标记结果", "回到本页，点一次「已出画 · 保存」「未出画 · 保存」或「不确定 · 保存」。"),
+            ("结束保存", "确认结果后自动结束并保存；需要连续标记时，开始前展开专业选项。"),
         ], recovery: "切换应用期间前台观察有缺口；人工出画标记不是协议成功证明。本页不会启动投屏或读取其他 App 网络包。")
         case .logs: return .init(title: "系统日志导入", symbol: "doc.text.magnifyingglass", steps: [
             ("取得日志", "按 Apple 官方说明获取本轮系统蓝牙日志，或在 Mac 上采集自己的网络记录。"),
@@ -267,9 +393,10 @@ enum TraceTaskGuide: String, CaseIterable, Identifiable {
         ], recovery: "无 Wi-Fi、权限拒绝或超时：检查设置、网络和已知端点。TCP 可达不代表投屏成功；此页不发送业务载荷。")
         case .records: return .init(title: "记录与导出", symbol: "archivebox", steps: [
             ("找记录", "切到「记录」；如有同轮系统日志，先点「导入文件」。"),
-            ("勾选", "完成任务后点「一键选择本轮」；核对文件，可手动增删。单独采集也可选择全部（含历史）。"),
+            ("勾选", "任务完成后可在「本轮任务与恢复」选择本轮；也可在「选择」菜单全选，或手动勾选。关联原始流随所属测速记录导出。"),
             ("生成", "点底部「生成 ZIP 证据包」，等待复制与校验。"),
-            ("存储或分享", "点「存储到文件」选择位置，或「分享证据包」；要加入新文件，清除旧副本后重建。"),
+            ("存储或分享", "点底部「存储到文件」，或在导出区点「分享 ZIP」；要加入新文件，清除旧副本后重建。"),
+            ("管理记录", "在「记录」右上角点「管理」，单选、多选或全选后确认删除；采集原件与本机 ZIP 副本分开，受保护记录不会误删。"),
         ], recovery: "取消、错误或空间不足时原件保留；先检查原因再重试。仅清除 ZIP 副本不会删除原件；筛选外的已选文件也会纳入。")
         case .history: return .init(title: "历史记录管理", symbol: "clock.arrow.circlepath", steps: [
             ("查找", "查看日期、板块及记录状态，找到对应一轮。"),
@@ -295,12 +422,12 @@ enum TraceTaskGuide: String, CaseIterable, Identifiable {
             ("保留原件", "结束本轮，按 Apple 说明取得日志；导入或单独转存本轮时间线。"),
         ], recovery: "上传摘要不是采集所必需；不要解绑车辆或强制停止正常服务来代替对照。")
         case .upload: return .init(title: "脱敏报告上传", symbol: "square.and.arrow.up", steps: [
-            ("检查报告", "展开查看脱敏 JSON，确认报告内容与指定私有仓库。"),
+            ("检查报告", "仅维护者启用上传的构建可使用。普通公开版使用本地导出和系统分享。"),
             ("确认发送", "使用已保存凭据或本人有效的临时令牌，勾选同意后上传。"),
             ("确认结果", "只有明确显示发送成功才结束；失败时保留本机报告再重试。"),
         ], recovery: "没有凭据也可以使用本机导出。不要分享令牌、上传配置文件或原始敏感日志。")
         case .uploadSetup: return .init(title: "上传配置", symbol: "lock.shield", steps: [
-            ("准备文件", "将自己的 NineBotTrace-Upload-Setup.plist 保存到「文件」。"),
+            ("准备文件", "仅维护者启用上传的构建可使用此功能。普通公开版不需要配置。"),
             ("选择配置", "点「选择上传配置文件」，选择自己的配置文件。"),
             ("完成", "确认设置成功，再关闭；之后仅在明确确认上传时使用。"),
         ], recovery: "若失败，解锁手机并检查正确配置文件；上传不是必需步骤，不影响本机采集。")
@@ -412,87 +539,126 @@ struct TraceProjectAboutView: View {
                 Text(identity.repository).font(.caption).textSelection(.enabled)
             }
             Section("引用与授权") {
-                Text("请保留原项目、维护者及版本，注明改动。引用不等于获得再分发许可；第三方素材和代码遵循原授权。")
+                Text("项目拟按 AGPL-3.0 发布，详见源码 LICENSE 与第三方许可；推荐引用原项目，公开分发前须核实素材和代码权利。")
                 Text("证据包保留生成工具声明和原始文件哈希；这些不是数字签名，也不证明数据来自官方版本。")
             }.font(.subheadline)
         }.navigationTitle("关于与来源").navigationBarTitleDisplayMode(.inline)
     }
 }
 
-// Specialist pages are intentionally not collection shortcuts. Keep legacy
-// stores reachable without listing their overlapping workflows on this screen.
+// Each category owns a short task list. Opening or returning from a category
+// must not start hardware, and the sheet close is only offered at its root.
 @MainActor
 struct UnifiedAdvancedTools: View {
-    @AppStorage("trace.stepFeedback") private var stepFeedback = true
-    @AppStorage("trace.dataFeedback") private var dataFeedback = true
     @Environment(\.dismiss) private var dismiss
     @State private var rootVisible = true
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    Text("先选要查的问题。普通车把测试从首页开始；其他工具按需使用。")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                    NavigationLink { StudioGuideView() } label: {
-                        Label("各功能操作指南", systemImage: "questionmark.circle").frame(minHeight: 44)
-                    }.accessibilityIdentifier("guide.directory")
+                Section("诊断") {
+                    NavigationLink { TraceSpecialistTasks() } label: { Label("专项采集", systemImage: "waveform.path.ecg") }.accessibilityIdentifier("tools.capture")
+                    NavigationLink { TraceLogTools() } label: { Label("日志与网络", systemImage: "doc.text.magnifyingglass") }.accessibilityIdentifier("tools.analysis")
                 }
-                Section("补充采集") {
-                    ForEach([StudioRoute.fullCapture, .buttons, .returnLab, .bluetooth, .projection]) { route in
-                        NavigationLink { route.destination } label: {
-                            TraceFeatureRow(title: route.title, subtitle: route == .fullCapture ? "连接、按键与投屏的完整对照" : route == .buttons ? "逐键与媒体回调" : route == .returnLab ? "确认键与返回键对照" : route == .bluetooth ? "广播或只读通知" : "仪表出画与连接变化", icon: route.symbol)
-                        }.accessibilityIdentifier("studio." + route.rawValue)
-                    }
+                Section("管理") {
+                    NavigationLink { TraceToolSettings() } label: { Label("连接与反馈设置", systemImage: "slider.horizontal.3") }.accessibilityIdentifier("tools.settings")
+                    NavigationLink { TraceHistoryTools() } label: { Label("历史与兼容工具", systemImage: "archivebox") }.accessibilityIdentifier("tools.history")
                 }
-                Section("离线分析") {
-                    NavigationLink { StudioRoute.logs.destination } label: {
-                        TraceFeatureRow(title: "系统日志导入", subtitle: "取得并保留同轮系统原件", icon: "folder.badge.plus")
-                    }.accessibilityIdentifier("studio.logs")
-                    NavigationLink { PKLGQuickFilterView() } label: {
-                        TraceFeatureRow(title: "检查蓝牙日志", subtitle: "选择 PKLG，查看 HID 与完整性", icon: "doc.text.magnifyingglass")
-                    }.accessibilityIdentifier("home.pklgFilter")
-                    NavigationLink { DashboardLANProbeView() } label: {
-                        TraceFeatureRow(title: "网络检查", subtitle: "仅测试已授权的单个端点", icon: "network")
-                    }.accessibilityIdentifier("home.lanProbe")
-                }
-                Section("反馈") {
-                    Toggle("步骤提示震动", isOn: $stepFeedback)
-                    Toggle("收到数据时震动", isOn: $dataFeedback)
-                    Text("两种震动独立设置，跨采集保留。媒体测试不额外播放提示音。")
-                        .font(.caption).foregroundStyle(.secondary)
-                    TraceTaskHelp(task: .feedback)
-                }
-                Section("记录管理") {
-                    NavigationLink { ReturnKeyLabEntryView(historyOnly: true) } label: {
-                        TraceFeatureRow(title: "管理车把记录", subtitle: "查看或删除已备份的旧记录", icon: "archivebox")
-                    }.accessibilityIdentifier("home.returnHistory")
-                }
-                Section("其他") {
-                    NavigationLink { TraceProjectAboutView() } label: {
-                        TraceFeatureRow(title: "关于与来源", subtitle: TraceProjectIdentity.current.maintainer + " · " + TraceProjectIdentity.current.displayVersion, icon: "info.circle")
-                    }.accessibilityIdentifier("home.aboutSource")
-                    TraceTaskHelp(task: .mac)
-                    Link(destination: URL(string: "https://developer.apple.com/videos/play/wwdc2019/901/")!) {
-                        TraceFeatureRow(title: "Mac 实时蓝牙采集", subtitle: "PacketLogger 实时记录；与本机标记配合", icon: "laptopcomputer")
-                    }
-                    Link(destination: URL(string: "https://developer.apple.com/documentation/network/recording-a-packet-trace")!) {
-                        TraceFeatureRow(title: "Mac 网络采集", subtitle: "通过 USB 记录本人 iPhone 的网络诊断", icon: "network")
-                    }
-                    Link(destination: URL(string: "https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios")!) {
-                        Label("Apple 日志说明", systemImage: "doc.text").frame(minHeight: 44)
-                    }
-                    NavigationLink { TraceLegacyTools() } label: {
-                        Label("旧版兼容工具", systemImage: "archivebox").frame(minHeight: 44)
-                    }.accessibilityIdentifier("home.legacyTools")
+                Section("帮助") {
+                    NavigationLink { StudioGuideView() } label: { Label("操作指南", systemImage: "questionmark.circle") }.accessibilityIdentifier("guide.directory")
+                    NavigationLink { TraceMacHelp() } label: { Label("Mac 与系统日志说明", systemImage: "laptopcomputer") }.accessibilityIdentifier("tools.mac")
+                    NavigationLink { TraceProjectAboutView() } label: { Label("关于与来源", systemImage: "info.circle") }.accessibilityIdentifier("home.aboutSource")
                 }
             }
             .listStyle(.insetGrouped)
-            .navigationTitle("高级工具")
+            .navigationTitle("工具与设置")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear { rootVisible = true }
             .onDisappear { rootVisible = false }
             .toolbar { if rootVisible { ToolbarItem(placement: .confirmationAction) { Button("关闭") { if rootVisible { dismiss() } }.accessibilityIdentifier("advanced.close") } } }
         }.interactiveDismissDisabled(true).tint(TraceAppearance.accent)
+    }
+}
+
+@MainActor
+private struct TraceSpecialistTasks: View {
+    var body: some View {
+        List {
+            Section("自动采集") {
+                NavigationLink { StudioRoute.automatic.destination } label: { Label("自动车把采集", systemImage: "gamecontroller") }.accessibilityIdentifier("studio.autoKeys")
+                NavigationLink { StudioRoute.projection.destination } label: { Label("投屏观察", systemImage: "display") }.accessibilityIdentifier("studio.projection")
+                NavigationLink { BluetoothSurveyView() } label: { Label("自动广播采集", systemImage: "antenna.radiowaves.left.and.right") }.accessibilityIdentifier("studio.autoRadio")
+            }
+            Section { NavigationLink { TraceManualExperiments() } label: { Label("专业实验", systemImage: "slider.horizontal.3") }.accessibilityIdentifier("tools.manualExperiments") }
+        }.listStyle(.insetGrouped).navigationTitle("专项采集").navigationBarTitleDisplayMode(.inline)
+    }
+}
+private struct TraceManualExperiments: View {
+    var body: some View {
+        List {
+            NavigationLink { StudioRoute.buttons.destination } label: { Label("逐键复测", systemImage: "gamecontroller") }.accessibilityIdentifier("studio.buttons")
+            NavigationLink { StudioRoute.returnLab.destination } label: { Label("返回键实验", systemImage: "arrow.uturn.backward") }.accessibilityIdentifier("studio.returnLab")
+            NavigationLink { StudioRoute.bluetooth.destination } label: { Label("蓝牙数据与 GATT", systemImage: "antenna.radiowaves.left.and.right") }.accessibilityIdentifier("studio.bluetooth")
+            NavigationLink { StudioRoute.fullCapture.destination } label: { Label("综合采集", systemImage: "waveform.path.ecg") }.accessibilityIdentifier("studio.fullCapture")
+            NavigationLink { OneButtonWizardView(launchMode: .automatic, studioMode: true, automaticSupplemental: true) } label: { Label("车把与补充对照", systemImage: "waveform") }.accessibilityIdentifier("studio.supplemental")
+        }.listStyle(.insetGrouped).navigationTitle("专业实验").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+@MainActor
+private struct TraceLogTools: View {
+    var body: some View {
+        List {
+            Section("离线文件") {
+                NavigationLink { StudioRoute.logs.destination } label: { Label("系统日志导入", systemImage: "folder.badge.plus") }.accessibilityIdentifier("studio.logs")
+                NavigationLink { PKLGQuickFilterView() } label: { Label("蓝牙日志分析（PKLG）", systemImage: "doc.text.magnifyingglass") }.accessibilityIdentifier("home.pklgFilter")
+            }
+            Section("网络") {
+                NavigationLink { DashboardLANProbeView() } label: { Label("检查已知网络端点", systemImage: "network") }.accessibilityIdentifier("home.lanProbe")
+            }
+        }.listStyle(.insetGrouped).navigationTitle("日志与网络").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct TraceToolSettings: View {
+    @AppStorage("trace.speed.autoConnectOnLaunch") private var autoConnectSpeed = true
+    @AppStorage("trace.stepFeedback") private var stepFeedback = true
+    @AppStorage("trace.dataFeedback") private var dataFeedback = true
+    var body: some View {
+        List {
+            Section {
+                Toggle("启动时自动连接车辆", isOn: $autoConnectSpeed).accessibilityIdentifier("studio.home.autoConnectSpeed")
+            } header: { Text("连接") } footer: { Text("仅已确认授权可自动连接；不会自动开始骑行。") }
+            Section {
+                Toggle("步骤提示震动", isOn: $stepFeedback)
+                Toggle("收到数据时震动", isOn: $dataFeedback)
+            } header: { Text("震动反馈") } footer: { Text("两种反馈独立保存。系统「减少动态效果」会关闭重复动画。媒体测试不额外播放提示音。") }
+            Section { TraceTaskHelp(task: .feedback) }
+        }.listStyle(.insetGrouped).navigationTitle("连接与反馈设置").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+@MainActor
+private struct TraceHistoryTools: View {
+    var body: some View {
+        List {
+            Section {
+                NavigationLink { ReturnKeyLabEntryView(historyOnly: true) } label: { Label("管理车把记录", systemImage: "archivebox") }.accessibilityIdentifier("home.returnHistory")
+                NavigationLink { TraceLegacyTools() } label: { Label("旧版兼容工具", systemImage: "clock.arrow.circlepath") }.accessibilityIdentifier("home.legacyTools")
+            } footer: { Text("日常记录请在底部「记录」中统一管理。") }
+        }.listStyle(.insetGrouped).navigationTitle("历史与兼容工具").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct TraceMacHelp: View {
+    var body: some View {
+        List {
+            Section("官方操作说明") {
+                Link(destination: URL(string: "https://developer.apple.com/videos/play/wwdc2019/901/")!) { Label("Mac 实时蓝牙采集", systemImage: "laptopcomputer") }
+                Link(destination: URL(string: "https://developer.apple.com/documentation/network/recording-a-packet-trace")!) { Label("Mac 网络采集", systemImage: "network") }
+                Link(destination: URL(string: "https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios")!) { Label("Apple 日志说明", systemImage: "doc.text") }
+            }
+            Section { TraceTaskHelp(task: .mac) }
+        }.listStyle(.insetGrouped).navigationTitle("Mac 与系统日志说明").navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -796,9 +962,11 @@ struct GuidedTrace:View {
                         }.font(.caption)
                     }
                 }
+                if UploadPolicy.maintainerUploadEnabled {
                 Button(trace.currentUploaded ? "已发送（可重新发送）":"发送脱敏报告"){upload=true}
                     .buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier("guided.send").disabled(trace.importing || trace.saveFailed || trace.exportURL==nil)
                 Text("支持手机流量或普通 Wi-Fi。若车机 Wi-Fi 无法联网，停车结束测试后可暂时断开该热点，再点发送。不会丢失本机报告。").font(.caption).foregroundStyle(.secondary)
+                }
                 if let txtURL=trace.exportTextURL {ShareLink(item:txtURL){Label("分享报告（支持微信 · .txt）",systemImage:"square.and.arrow.up")}}
                     if let url=trace.exportURL {ShareLink(item:url){Label("另存 JSON 报告",systemImage:"doc.badge.arrow.up")}}
                 Button("重新测试"){confirmation = .restart;showingConfirmation=true}.disabled(trace.importing || trace.saveFailed)
@@ -876,12 +1044,14 @@ struct TraceView:View {
                 }
             }
             if !legacy {
-                Section("按步骤操作") {
+                Section {
+                    DisclosureGroup("按步骤操作") {
                     ForEach(Array(steps.enumerated()),id:\.offset) { i,step in
                         HStack(alignment:.top,spacing:10) {
                             Text("\(i+1)").font(.headline.monospacedDigit()).foregroundStyle(.secondary)
                             Text(step).font(.subheadline)
                         }.padding(.vertical,3)
+                    }
                     }
                 }
                 if system { systemHelp; systemSection } else { liveSection }
@@ -1062,8 +1232,10 @@ struct TraceView:View {
             ForEach(Array(report.windows.enumerated()),id:\.offset){_,w in windowRow(w,hasATT:report.hci != nil)}
             if let txtURL=trace.exportTextURL {ShareLink(item:txtURL){Label("分享脱敏报告（支持微信 · .txt）",systemImage:"square.and.arrow.up")}}
                     if let url=trace.exportURL {ShareLink(item:url){Label("导出脱敏JSON",systemImage:"doc.badge.arrow.up")}}
+            if UploadPolicy.maintainerUploadEnabled {
             Button("预览并上传私有GitHub"){uploadSheet=true}.disabled(trace.importing || trace.discovering || trace.saveFailed)
             Text("GitHub：仅NineBotTrace私有仓库。自动使用本机钥匙串上传凭据，需互联网；车机热点无互联网时，结束诊断后再正常联网上传。").font(.caption).foregroundStyle(.secondary)
+            }
             Button("删除此入口本机报告",role:.destructive){eraseConfirm=true}.disabled(trace.importing)
         }
     }

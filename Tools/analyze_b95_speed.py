@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Analyze local SpeedStreams-v2/v3 archives, with explicit evidence tiers.
 
-Only the named selected streams are independently hashed, including all their segments.
+All manifest-declared streams and physical segments are independently hashed.
 The public frequency and latency fields use strictly eligible observations.
 Historical captures without independent packet or window evidence retain
 semantic-only measurements under semanticObservations. No key material is read.
 """
 import argparse
+from contextlib import contextmanager
 from array import array
 from collections import Counter, defaultdict
 import hashlib
@@ -20,6 +21,9 @@ import sqlite3
 import stat
 import sys
 import tempfile
+from speed_reference_audit import ReferenceAudit, SOURCES
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "MultiEndpoint" / "tools"))
+from trace_file_identity import path_stat, fd_stat, open_read_fd, fingerprint
 
 MAX_LINE = 65_536
 MAX_RECORDS = 100_000  # per physical segment, includes malformed and trailing lines
@@ -91,14 +95,18 @@ def parse(data):
     return json.loads(data, object_pairs_hook=strict_obj, parse_constant=invalid_constant, parse_float=json_float)
 
 
+@contextmanager
 def archive_file(path, limit):
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-    file = os.fdopen(fd, "rb")
-    info = os.fstat(fd)
-    if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
-        file.close()
+    before = path_stat(path)
+    if not stat.S_ISREG(before.st_mode) or before.st_size > limit:
         raise AnalysisError("file_type_or_limit", path.name)
-    return file
+    fd = open_read_fd(path)
+    with os.fdopen(fd, "rb") as file:
+        if fingerprint(fd_stat(file.fileno())) != fingerprint(before):
+            raise AnalysisError("stream_changed", path.name)
+        yield file
+        if fingerprint(fd_stat(file.fileno())) != fingerprint(before) or fingerprint(path_stat(path)) != fingerprint(before):
+            raise AnalysisError("stream_changed", path.name)
 
 
 def manifest(folder):
@@ -283,6 +291,16 @@ def tx_match(row, packet):
             and row["queuedUptime"] <= tx["uptime"] <= row["submittedUptime"])
 
 
+def queued_tx_match(row, packet):
+    if not packet or packet[1] != 1:
+        return False
+    tx = json.loads(packet[0]); plain = tx.get("plaintext")
+    expected = [90,165,1,LEGACY_SPEED["phone"],LEGACY_SPEED["board"],1,row["register"],2]
+    return (plain == expected and isinstance(plain,list) and all(integer(b,0,255) for b in plain)
+        and tx.get("profileID") == row.get("profileID") and clock(tx.get("uptime"))
+        and row["queuedUptime"] <= tx["uptime"] <= row["submittedUptime"])
+
+
 def fragment_evidence(packet, wire):
     """Check recorded callback fragments against the associated app-level wire image."""
     parts = packet.get("fragments")
@@ -297,7 +315,7 @@ def fragment_evidence(packet, wire):
         blob = part.get("bytes")
         if (not clock(ts) or not integer(key,1,MAX_RID) or not integer(offset,0,65_536)
             or not isinstance(blob,list) or not blob or not all(integer(b,0,255) for b in blob)
-            or wire[cursor:cursor+len(blob)] != blob):
+            or offset+len(blob)>65_536 or wire[cursor:cursor+len(blob)] != blob):
             return False
         if notification is not None and (key <= notification or ts < previous):
             return False
@@ -353,6 +371,12 @@ class Windows:
                 w["invalid"] = True
                 self.errors["invalidTerminal"] += 1
                 outcome = "invalid"
+            # The production writer uses End with an explicit terminal outcome.
+            # Dedicated failed/interrupted events cannot assert completion.
+            if ((event == "speedWindowFailed" and outcome not in ("failed", "speedWindowFailed")) or
+                (event == "speedWindowInterrupted" and outcome not in ("interrupted", "speedWindowInterrupted"))):
+                w["invalid"] = True
+                self.errors["contradictoryTerminal"] += 1
             w["terminal"] = outcome
 
     def check_overlaps(self):
@@ -368,12 +392,24 @@ class Windows:
                 if furthest is None or furthest["end"] < w["end"]:
                     furthest = w
         self.errors["overlappingWindows"] = sum(bool(w.get("overlap")) for w in self.data.values())
+        # A phone reference has no vehicle link ID. Even independently valid BLE
+        # windows cannot both claim the same GPS interval as unique attribution.
+        rides = sorted((w for w in self.data.values() if duration_valid(w) and w["key"][0] == "ride"),
+                       key=lambda w:(w["start"],w["end"],w["key"]))
+        furthest = None
+        for w in rides:
+            if furthest and w["start"] < furthest["end"]:
+                w["referenceOverlap"] = furthest["referenceOverlap"] = True
+            if furthest is None or furthest["end"] < w["end"]:
+                furthest = w
+        self.errors["overlappingReferenceWindows"] = sum(bool(w.get("referenceOverlap")) for w in rides)
 
 
 class Totals:
     def __init__(self):
         self.requests = self.submitted = self.duplicates = self.conflicts = self.resolved = 0
         self.raw = self.unconfirmed = 0
+        self.submitted_without_queue = 0
         self.outcomes = Counter()
         self.profiles = set()
         self.min_time = self.max_time = None
@@ -394,6 +430,7 @@ def make_index(db):
         CREATE TABLE packets (link TEXT, rid INTEGER, direction TEXT, info TEXT, copies INTEGER DEFAULT 1,
             PRIMARY KEY(link,rid,direction)) WITHOUT ROWID;
         CREATE TABLE sequences(seq INTEGER PRIMARY KEY);
+        CREATE TABLE observed_request_links(link TEXT, rid INTEGER, PRIMARY KEY(link,rid)) WITHOUT ROWID;
         CREATE TABLE fragments(link TEXT, notification INTEGER, start INTEGER, finish INTEGER, receipt REAL, rid INTEGER);
         CREATE TABLE replies (gid INTEGER, rid INTEGER, t REAL, v REAL, queue REAL, rtt REAL,
             handled REAL, raw INTEGER, eligible INTEGER, link TEXT, wire INTEGER, generation INTEGER, submit REAL);
@@ -403,19 +440,28 @@ def make_index(db):
 
 def analyze(folder):
     folder = Path(folder)
+    if not stat.S_ISDIR(path_stat(folder).st_mode):
+        raise AnalysisError("archive_directory_type")
+    manifest_before = fingerprint(path_stat(folder / "Manifest.json"))
     m, indexed = manifest(folder)
+    snapshots = {folder/e["file"]: fingerprint(path_stat(folder/e["file"])) for parts in indexed.values() for e in parts.values()}
+    snapshots[folder/"Manifest.json"] = manifest_before
     segmented = m["schema"] == "SpeedStreams-v3"
     with tempfile.TemporaryDirectory(prefix="trace-analysis-") as tmp:
         db = sqlite3.connect(Path(tmp)/"index.sqlite")
         try:
             make_index(db)
-            return analyze_streams(db, folder, m, indexed, segmented)
+            result = analyze_streams(db, folder, m, indexed, segmented)
+            if any(fingerprint(path_stat(p)) != expected for p,expected in snapshots.items()):
+                raise AnalysisError("archive_changed_during_analysis")
+            return result
         finally:
             db.close()
 
 
 def analyze_streams(db, folder, m, indexed, segmented):
     windows, rejects = Windows(), Counter()
+    reference = ReferenceAudit(db)
     stats = {}
     seen_sequence = seen_unsequenced = False
     def visit(name, callback):
@@ -444,7 +490,7 @@ def analyze_streams(db, folder, m, indexed, segmented):
         # Count every RX telemetry candidate against this association, including
         # a contradictory register or malformed plaintext. Never pick one packet
         # from multiple callbacks sharing the same host request hint.
-        info = {k:p[k] for k in ("uptime", "firstReceiptUptime", "command", "profileID") if k in p}
+        info = {k:p[k] for k in ("uptime", "firstReceiptUptime", "command", "profileID", "register") if k in p}
         plain = p.get("plaintext")
         if integer(p.get("register"),0,255) and p["register"] == LEGACY_SPEED["register"] and isinstance(plain,list) and len(plain)==(9 if p["direction"]=="rx" else 8):
             info["plaintext"] = plain
@@ -486,6 +532,7 @@ def analyze_streams(db, folder, m, indexed, segmented):
             rejects["invalidIdentity"] += 1
             return
         # The capture ordinal belongs to the file, not to the recorded response.
+        db.execute("INSERT OR IGNORE INTO observed_request_links VALUES(?,?)",(group_key(r)[2],r["id"]))
         r.pop("_traceSequence", None)
         canonical = json.dumps(r, sort_keys=True, separators=(",", ":"))
         signature = hashlib.sha256(canonical.encode()).digest()
@@ -493,6 +540,21 @@ def analyze_streams(db, folder, m, indexed, segmented):
                       DO UPDATE SET copies=copies+1""", (r["id"],signature,canonical))
 
     stats["VehicleSpeed"] = visit("VehicleSpeed", add_observation)
+    # Verify all original sensor files, even when the current analysis does not
+    # decode their semantics. The session-wide durability claim needs this.
+    for name in sorted(indexed):
+        if name in stats:
+            continue
+        reference.present.add(name)
+        stats[name] = visit(name, lambda r, name=name: reference.observe(name,r))
+    # The writer assigns an admission sequence starting at one. Gaps are
+    # observable missing admitted rows, even if all remaining hashes agree.
+    sequence_count, sequence_last = db.execute("SELECT count(*), max(seq) FROM sequences").fetchone()
+    sequence_missing = sequence_last-sequence_count if sequence_last is not None else None
+    sequence_accounting = dict(present=seen_sequence, observed=sequence_count, last=sequence_last,
+        missingBeforeLast=sequence_missing, basis="admitted record sequence; cannot detect unknown tail loss")
+    clock_quality = reference.clock_report()
+    sensor_quality = reference.summary()
     totals, ids = {}, {}
     def group(key):
         if key not in ids:
@@ -560,7 +622,22 @@ def analyze_streams(db, folder, m, indexed, segmented):
         if clock(queued) and clock(s) and queued <= s:
             g.submitted += 1
             g.observed(s)
+            packet = db.execute("SELECT info,copies FROM packets WHERE link=? AND rid=? AND direction='tx'",(group_key(chosen)[2],rid)).fetchone()
+            # The full telemetryRequest is logged before transport pump; this
+            # corroborates an APP queue entry, not a radio transmission.
+            if not queued_tx_match(chosen,packet):
+                g.submitted_without_queue += 1
         reason = semantic(chosen)
+        result = chosen.get("result")
+        # A successful response without a submission clock, or an unknown
+        # outcome, cannot supply a reliable denominator. Genuine pre-submit
+        # cancellations/timeouts are not counted as submitted requests.
+        known_outcomes = ("accepted", "invalidReply", "sendTimeout", "replyTimeout", "linkRecovery", "linkLost", "cancelled", "disconnected", "checkpointPending")
+        if (result not in known_outcomes or not clock(queued) or
+            (s is not None and (not clock(s) or s < queued)) or
+            (result in ("accepted", "invalidReply", "replyTimeout") and not clock(s)) or
+            (result == "accepted" and reason != "validated")):
+            rejects["invalidResultRows"] += 1
         g.outcomes[reason] += 1
         if reason != "validated":
             continue
@@ -628,6 +705,29 @@ def analyze_streams(db, folder, m, indexed, segmented):
         INSERT OR IGNORE INTO association_flags SELECT rid,'counterSequenceInconsistent' FROM invalid_pairs;
         INSERT OR IGNORE INTO association_flags SELECT last_id,'counterSequenceInconsistent' FROM invalid_pairs;
     """)
+    # Reconcile queue events even when no completed VehicleSpeed row exists.
+    # Missing results must never silently inflate response success.
+    # packets includes auxiliary reads; only speed-register queue entries enter this audit.
+    queue_rows = db.execute("""SELECT count(*),coalesce(sum(p.copies!=1),0),
+        coalesce(sum(NOT EXISTS(SELECT 1 FROM observed_request_links o WHERE o.link=p.link AND o.rid=p.rid)),0)
+        FROM packets p WHERE direction='tx' AND json_extract(info,'$.register')=38""").fetchone()
+    queue_count, queue_conflicts, orphan_queue = queue_rows
+    missing_queue = sum(g.submitted_without_queue for g in totals.values())
+    submitted_total = sum(g.submitted for g in totals.values())
+    # Unknown when archive dropped records, has malformed/trailing lines, or
+    # unassigned conflicting IDs. Valid observations still describe the retained subset.
+    metrics = m.get("metrics", {})
+    recovered = m.get("recovered") is True or "unwritten_queue_unknown" in (metrics.get("lastError") or "")
+    integrity_issues = any(x is not None and (x["malformed"] or x["trailingBytes"]) for x in stats.values())
+    incomplete_writer = bool(metrics and (metrics.get("errors",0) or metrics.get("pending",0) or metrics["durable"]<metrics["accepted"] or metrics.get("dropped",0)))
+    invalid_result_rows = sum(rejects.get(k,0) for k in ("invalidIdentity","invalidSpeedRegister","invalidResultRows"))
+    accounting_complete = (m["complete"] and not recovered and not integrity_issues and not incomplete_writer
+        and not sequence_missing and not invalid_result_rows
+        and not (orphan_queue or queue_conflicts or missing_queue or rejects.get("unresolvedConflictingID",0)) and stats["VehicleBLEPackets"] is not None)
+    request_accounting = dict(queueEventsUnique=queue_count,conflictingQueueEvents=queue_conflicts,
+        queueEventsWithoutResultRow=orphan_queue,observedSubmittedRows=submitted_total,
+        submittedRowsWithoutCorroboratingQueue=missing_queue,invalidResultRows=invalid_result_rows,complete=accounting_complete,
+        basis="app queue and submitted observation reconciliation; no vehicle-echoed request ID")
     groups = []
     for key in sorted(ids):
         g = totals[key]
@@ -658,25 +758,37 @@ def analyze_streams(db, folder, m, indexed, segmented):
             rawPacketUnconfirmed=g.unconfirmed,windowStatus="verified" if valid_window else (
                 "overlapping" if window.get("overlap") else "unavailable_or_inconsistent"),
             windowTerminal=window.get("terminal"),windowBoundsUptime=bounds,windowSeconds=duration,
-            fullWindowRequestHz=ratio(g.submitted,duration),uniqueRequestResponseRatio=ratio(strict["accepted"],g.submitted),
+            fullWindowRequestHz=ratio(g.submitted,duration),requestRateBasis="retained submitted observations; lower bound if evidence incomplete",
+            uniqueRequestResponseRatio=ratio(strict["accepted"],g.submitted) if accounting_complete and valid_window and profile_consistent else None,
+            retainedObservationResponseRatio=ratio(strict["accepted"],g.submitted) if valid_window and profile_consistent else None,
+            gpsComparison=reference.compare_gps(ids[key],bounds if profile_consistent else None,clock_quality,
+                ambiguous_window=bool(window.get("referenceOverlap"))) if key[0]=="ride" else None,
+            sensorWindowQuality={name:reference.stream_report(name,bounds) for name in SOURCES if name in reference.present} if key[0]=="ride" and bounds else None,
             semanticObservations=semantic_stats,rttBasis="host_association_only_not_vehicle_echo",preciseVehicleRTT=None,**strict))
     metrics = m.get("metrics", {})
     recovered = m.get("recovered") is True or "unwritten_queue_unknown" in (metrics.get("lastError") or "")
     drops = metrics.get("dropped")
     durable = metrics.get("durable")
     known_drops = None if recovered else drops
-    durability_ratio = None if recovered or durable is None else ratio(durable,metrics["accepted"]+drops)
+    # A failed writer or pending/unknown loss cannot certify a 100% capture.
+    unknown_loss = (recovered or not m["complete"] or integrity_issues or bool(sequence_missing)
+        or bool(metrics and (metrics.get("errors",0) or metrics.get("pending",0) or metrics["durable"]<metrics["accepted"])))
+    durability_ratio = None if unknown_loss or durable is None else ratio(durable,metrics["accepted"]+drops)
     return dict(analysisSchema="TraceSpeedAnalysis-v3",sessionID=m["sessionID"],
-        integrity="selected stream bytes and physical segment counts checked",streamComplete=m["complete"],
+        integrity="all manifest-declared stream bytes and physical segment counts checked",streamComplete=m["complete"],
+        analysisRevision="B97-R4-SpeedEvidence", declaredStreamCount=len(indexed), missingKnownStreams=sorted(STREAMS-set(indexed)),
+        requestAccounting=request_accounting, sequenceAccounting=sequence_accounting, sensorQuality=sensor_quality, clockQuality=clock_quality,
+        wholeSessionPhysicalAccuracy=None,
+        fullCaptureDurabilityVerified=bool(m["complete"] and not unknown_loss and not incomplete_writer and metrics and durability_ratio==1 and set(indexed)==STREAMS),
         **stats["VehicleSpeed"],verifiedStreams=stats,rejectedRecords=dict(rejects),windowErrors=dict(windows.errors),
         uniqueRequestIDs=unique,conflictingRequestIDs=conflicts,rawResolvedConflicts=resolved,exactDuplicates=exact_duplicates,
-        durabilityRatio=durability_ratio,durabilityBasis="unknown_precrash_queue" if recovered else "manifest_counters",
+        durabilityRatio=durability_ratio,durabilityBasis="unknown_precrash_queue" if recovered else "incomplete_writer_or_malformed" if unknown_loss else "manifest_counters_all_declared_streams_verified",
         recoveredRecords=sum(s["records"] for s in stats.values() if s is not None) if recovered else None,
-        recoveredRecordScope="independently_verified_selected_streams" if recovered else None,
+        recoveredRecordScope="independently_verified_manifest_streams" if recovered else None,
         manifestDeclaredRecoveredRecords=sum(e["records"] for parts in indexed.values() for e in parts.values()) if recovered else None,
         confirmedDropped=(drops if recovered and drops else known_drops),
         confirmedDroppedLowerBound=(drops or 0) if recovered else known_drops,
-        unknownLostRecords=None if recovered or not metrics else 0,unknownLoss=True if recovered else None if not metrics else False,
+        unknownLostRecords=None if unknown_loss or not metrics else 0,unknownLoss=True if unknown_loss else None if not metrics else False,
         groups=groups,warning="Rates and RTT use host observations. Missing evidence can reduce strictly eligible counts to zero. Vehicle clock, processing latency and internal refresh rate remain unknown.")
 
 

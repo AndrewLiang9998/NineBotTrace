@@ -336,12 +336,12 @@ private final class ProjectionSurveyModel: ObservableObject {
             recordSystem(kind: "network", details: ["localWiFiIPv4": address, "sample": "interfaceAddress"], uptime: now)
         }
     }
-    func mark(state: String, title: String) {
+    func mark(state: String, title: String, finishAfter: Bool = false) {
         guard recording, foreground, sceneActive, UIApplication.shared.applicationState == .active, checkClock() else { return }
         let allowed = ["notStarted", "starting", "visible", "notVisible", "stopping", "ended", "unknown"]
         guard allowed.contains(state) else { return }
         let appended = report?.append(kind: "manual", source: "manual", details: ["dashboardState": state, "label": title], uptime: ProcessInfo.processInfo.systemUptime) ?? false
-        if appended { status = "已标记：\(title)"; TraceUXFeedback.step() }
+        if appended { status = "已标记：\(title)"; TraceUXFeedback.step(); if finishAfter { finish(); return } }
         else { status = "记录达到上限或不可写；本次操作未确认保存。"; TraceUXFeedback.issue() }
         requestSave()
     }
@@ -414,6 +414,7 @@ struct ProjectionSurveyView: View {
     @State private var pendingDelete: ProjectionSavedRecord?
     @State private var confirmDelete = false
     @State private var dashboard = "notStarted"
+    @State private var continuousMarks = false
     private var hasDashboardMark: Bool { model.report?.events.contains { $0.source == "manual" && $0.kind == "manual" && $0.details["dashboardState"] != nil } ?? false }
     private let states = [("notStarted", "未开始投屏"), ("starting", "正在开启"), ("visible", "仪表已经出画"),
                           ("notVisible", "仍未出画"), ("stopping", "正在结束"), ("ended", "投屏已结束"), ("unknown", "暂不确定")]
@@ -421,11 +422,14 @@ struct ProjectionSurveyView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 TraceUXGuide(title: model.saveFailed ? "保存未完成" : model.saving ? "正在保存" : model.recording ? "2 · 操作投屏并记录结果" : model.finalURL != nil ? "3 · 记录已保存" : "1 · 开始观察",
-                             detail: model.saveFailed ? "先重试保存。" : model.saving ? "请保持本页打开。" : model.recording ? (!model.foreground ? "前台观察已暂停，返回此页后再标记。" : hasDashboardMark ? "已记录人工观察；可继续记录，或结束并保存本轮。" : "切换九号出行开启投屏，回来先选择仪表实际画面。") : model.finalURL != nil ? "本机已保存；可返回任务清单，最后与系统日志统一导出。" : "停车后点开始观察；此页不会替你启动投屏。",
+                             detail: model.saveFailed ? "先重试保存。" : model.saving ? "请保持本页打开。" : model.recording ? (!model.foreground ? "前台观察已暂停，返回此页后再标记。" : hasDashboardMark ? "已记录人工观察，等待保存。" : "切换九号出行开启投屏，回来确认一次仪表画面，即可保存。") : model.finalURL != nil ? "本机已保存；可返回任务清单，最后与系统日志统一导出。" : "停车后点开始观察；此页不会替你启动投屏。",
                              symbol: model.saveFailed ? "exclamationmark.circle" : model.finalURL != nil && !model.saving ? "checkmark.circle.fill" : "display", tint: model.saveFailed ? .orange : model.finalURL != nil && !model.saving ? .green : TraceAppearance.accent)
                 StudioStepStrip(titles: ["开始观察", "操作并标记", "本机保存"], current: model.saveFailed || model.saving || model.finalURL != nil ? 2 : model.recording ? 1 : 0,
                     completed: model.finalURL != nil && !model.saveFailed && !model.saving ? (hasDashboardMark ? [0, 1, 2] : [0, 2]) : model.recording ? (hasDashboardMark ? [0, 1] : [0]) : [])
                 VStack(alignment: .leading, spacing: 12) {
+                    TraceMotionOrb(symbol: model.saveFailed ? "exclamationmark.circle" : model.finalURL != nil && !model.saving ? "checkmark.circle.fill" : model.saving ? "archivebox" : "display",
+                        tint: model.saveFailed ? .orange : model.finalURL != nil && !model.saving ? .green : TraceAppearance.accent,
+                        side: 88, active: model.recording && model.foreground || model.saving).frame(maxWidth: .infinity)
                     Label(model.status, systemImage: model.saveFailed ? "exclamationmark.circle" : model.finalURL != nil && !model.saving ? "checkmark.circle.fill" : model.recording ? "record.circle" : "circle")
                         .font(.headline).accessibilityIdentifier("survey.projection.status")
                     HStack {
@@ -438,7 +442,7 @@ struct ProjectionSurveyView: View {
                             let elapsed = max(0, min(ProjectionSurveyReport.durationLimit, ProcessInfo.processInfo.systemUptime - report.clockAnchor.uptime))
                             VStack(alignment: .leading, spacing: 5) {
                                 Text("已过 \(Int(elapsed) / 60):\(String(format: "%02d", Int(elapsed) % 60)) · 最长 30 分钟").font(.caption).monospacedDigit()
-                                ProgressView(value: elapsed, total: ProjectionSurveyReport.durationLimit).accessibilityLabel("观察时限，不代表采集完整度")
+                                TraceProgressRail(value: elapsed, total: ProjectionSurveyReport.durationLimit, label: "观察时限，不代表采集完整度")
                             }
                         }
                     }
@@ -449,45 +453,52 @@ struct ProjectionSurveyView: View {
                         Button { model.start() } label: { Label(model.finalURL == nil ? "开始观察" : "开始新一轮", systemImage: "record.circle").frame(maxWidth: .infinity, minHeight: 38) }
                             .buttonStyle(.borderedProminent).disabled(!model.readyForNew)
                             .accessibilityIdentifier("survey.projection.start")
+                        if !model.saving { DisclosureGroup("专业选项") { Toggle("连续标记（不自动结束）", isOn: $continuousMarks) } }
                     }
                     if model.saving { ProgressView("正在保存本机记录").font(.caption) }
                     if let url = model.finalURL { ShareLink(item: url) { Label("分享本轮记录", systemImage: "square.and.arrow.up") }.disabled(model.deleting) }
                 }.studioCard()
                 if model.recording {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("你看到的仪表画面").font(.headline)
-                        Button { dashboard = "visible"; model.mark(state: dashboard, title: "仪表已经出画") } label: {
-                            Label("已出画", systemImage: "checkmark.circle").frame(maxWidth: .infinity, minHeight: 44)
+                        Text("仪表有画面吗？").font(.title2.bold())
+                        Button { dashboard = "visible"; model.mark(state: dashboard, title: "仪表已经出画", finishAfter: !continuousMarks) } label: {
+                            Label(continuousMarks ? "已出画" : "已出画 · 保存", systemImage: "checkmark.circle").frame(maxWidth: .infinity, minHeight: 44)
                         }.buttonStyle(.borderedProminent).disabled(!model.foreground || model.saving || model.saveFailed)
-                        Button { dashboard = "notVisible"; model.mark(state: dashboard, title: "仍未出画") } label: {
-                            Label("未出画", systemImage: "exclamationmark.circle").frame(maxWidth: .infinity, minHeight: 44)
+                        Button { dashboard = "notVisible"; model.mark(state: dashboard, title: "仍未出画", finishAfter: !continuousMarks) } label: {
+                            Label(continuousMarks ? "未出画" : "未出画 · 保存", systemImage: "exclamationmark.circle").frame(maxWidth: .infinity, minHeight: 44)
                         }.buttonStyle(.bordered).tint(.orange).disabled(!model.foreground || model.saving || model.saveFailed)
-                        Text("以上记录的是你的观察，不代表协议成功。选择后可结束并保存。")
+                        Text("手机线索自动记录。实际出画由你确认，不代表协议成功。")
                             .font(.caption).foregroundStyle(.secondary)
-                        DisclosureGroup("其他仪表状态") {
+                        if continuousMarks { DisclosureGroup("其他仪表状态") {
                             Picker("仪表状态", selection: $dashboard) { ForEach(states, id: \.0) { Text($0.1).tag($0.0) } }.pickerStyle(.menu)
                             Button("记录状态") { model.mark(state: dashboard, title: states.first { $0.0 == dashboard }?.1 ?? "暂不确定") }
                                 .buttonStyle(.bordered).disabled(!model.foreground || model.saving || model.saveFailed)
                         }
-                        Button { model.finish() } label: {
-                            Label("结束并保存本轮", systemImage: "stop.fill").frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        Button { if continuousMarks { model.finish() } else { model.mark(state: "unknown", title: "未核实仪表画面", finishAfter: true) } } label: {
+                            Label(continuousMarks ? "结束并保存本轮" : "不确定 · 保存", systemImage: "stop.fill").frame(maxWidth: .infinity, minHeight: 44)
                         }.buttonStyle(.bordered).disabled(model.saving || model.saveFailed)
                             .accessibilityIdentifier("survey.projection.stop")
-                        Text("没看到画面也可以结束；先标记实际结果更便于分析。")
+                        if !continuousMarks {
+                            DisclosureGroup("其他操作") { Button("仅结束并保存已有记录") { model.finish() }.buttonStyle(.bordered).disabled(model.saving) }
+                        }
+                        Text("未知可直接保存，不推断仪表结果。")
                             .font(.caption).foregroundStyle(.secondary)
                     }.studioCard()
                 }
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("手机提供的线索").font(.headline)
+                DisclosureGroup("手机提供的线索") {
+                    VStack(alignment: .leading, spacing: 12) {
                     Label(model.network, systemImage: "wifi")
                     Label(model.screen, systemImage: "rectangle.on.rectangle")
-                    DisclosureGroup("音频路由与范围") {
+                    Group {
                         Text(model.audio).font(.caption).textSelection(.enabled)
                         Text("系统录屏或镜像状态与仪表是否出画分别记录。本板块不读取其他 App 的网络包。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                    }
                 }.font(.subheadline).studioCard()
-                if !model.recording && !model.saving { TraceTaskHelp(task: .projection).studioCard() }
+                if !model.recording && !model.saving && !model.saveFailed { TraceTaskHelp(task: .projection).studioCard() }
+                if !model.recording && !model.saving && !model.saveFailed {
                 NavigationLink { DashboardLANProbeView() } label: { Label("检查已知网络端点", systemImage: "network") }
                     .disabled(model.recording || model.saving || model.saveFailed || model.deleting)
                 DisclosureGroup("已保存投屏记录", isExpanded: $historyExpanded) {
@@ -521,6 +532,7 @@ struct ProjectionSurveyView: View {
                         Button("刷新记录") { model.refreshHistory() }.disabled(model.historyLoading || model.deleting)
                     }.padding(.top, 8)
                 }.studioCard().accessibilityIdentifier("survey.projection.history")
+                }
                 Text("本轮最长 30 分钟。所有记录保存在本机，可到数据中心与按键、广播、GATT 和系统日志一起导出。")
                     .font(.footnote).foregroundStyle(.secondary)
             }.padding(20).frame(maxWidth: 600).frame(maxWidth: .infinity)

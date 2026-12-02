@@ -83,8 +83,7 @@ import Darwin
     private var service: CBUUID { CBUUID(string:profile.service) }
     private var txUUID: CBUUID { CBUUID(string:profile.write) }
     private var rxUUID: CBUUID { CBUUID(string:profile.notify) }
-    private var recoveryPlanner = HandshakeRecoveryPlanner()
-    private var plannedAuthKey: Data?
+    private var authenticationAttempts = VehicleAuthenticationAttempts()
     private var supportedAcknowledgements: [Bool] = [false,true]
     private var responseAssociation = SpeedResponseAssociation()
     private var activeWindow: SpeedCaptureWindow?
@@ -136,6 +135,7 @@ import Darwin
         return "processMetricsUnavailable"
         #endif
     }
+    @Published private(set) var diagnosticWithoutRaw = false
     @Published private(set) var captureReady = false
     @Published private(set) var telemetryReady = false
     @Published private(set) var recoveredSessionCount = 0
@@ -229,12 +229,18 @@ import Darwin
     private var subscriptionRefreshPending = false
     private var rx: CBCharacteristic?
     private var selected: Candidate?
+    private var ownerEnteredIdentity: (peerID: UUID, bytes: Data)?
     private var scanEvidence: [UUID: DiscoveryEvidence] = [:]
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var target: Remembered?
     // Identity was checked by PRE, but this is NOT a saved authorization.
     private var lastValidatedTarget: Remembered?
     private var retryTarget: Remembered?
+    // Exact B151 owner-intent state machine (see SpeedVehicleProtocol.swift).
+    // Survives only a bounded fresh-link retry within this explicit action.
+    private var pairingRecovery = NinebotWakePairingRecovery()
+    private var resumeDraftPrompt = false
+    private var pendingDraftAvailable = false
     private var pairingWait: SpeedPairingWaitPolicy?
     @Published private(set) var pairingAttemptCount = 0
     @Published private(set) var pairingSecondsLeft = 0
@@ -250,9 +256,13 @@ import Darwin
     private var authParameter: Data?
     private var serial: Data?
     private var candidatesKeys: [Data] = []
+    // Full inventory at PRE, not only the remaining subset; required to distinguish
+    // an earlier inconclusive credential from a later explicit rejection.
+    private var authCandidatesAtPre: [Data] = []
     private var currentKey: Data?
     private var epoch = UUID()
     private var deadline: DispatchWorkItem?
+    private var deadlineGeneration = UUID()
     private var writeWork: DispatchWorkItem?
     private var pollWork: DispatchWorkItem?
     private var ticker: Timer?
@@ -265,14 +275,13 @@ import Darwin
     private var deferredFrames: [(frame: VehicleBLEFrame, received: Double, first: Double, serial: UInt16)] = []
     private var conservative = false
     private var authRetries = 0
-    private var rejectedKeys = Set<Data>()
     private var authSubmitted = false
     private var previouslyConfirmedKey: Data?
     private var renewalOffered = false
-    private var preferAcknowledgedWrite = false
     private var uncertainPairRecoveryUsed = false
     private var recoveringUncertainPair = false
     private var retrySameCandidateWrite = false
+    private var handshakeRetry: SpeedHandshakeRetryPolicy?
     private var preAttempts = 0
     private var resumePreparation: Bool?
     private var resumeRecoveredConnection: (connectionOnly: Bool, useSaved: Bool, forceRepair: Bool)?
@@ -290,6 +299,46 @@ import Darwin
         catch NinebotVehicleKeyStore.Failure.invalidRecord { return .corrupt }
         catch { return .unavailable }
     }
+    // Remembering an identity (including an interrupted SET draft) is not an
+    // AUTH success. Only confirmed credentials may launch the automatic home
+    // journey. Manual entry still supports pending recovery, without deletion.
+    // Reconstruct recovery from the persisted Keychain inventory, not a link phase.
+    private func pendingAuthorizationTarget() -> Remembered? {
+        guard let record = lastValidatedTarget ?? (claimed ? target : saved),
+              let inventory = try? store.load(for: record.account), inventory.pendingKey?.count == 32 else { return nil }
+        return record
+    }
+    static var hasPendingAuthorization: Bool {
+        guard let record = shared.saved, let inventory = try? shared.store.load(for: record.account) else { return false }
+        return inventory.pendingKey?.count == 32
+    }
+    private func restoreDraftRecoveryOffer() {
+        guard !rideHasStarted, !recoveryAfterRateFailure, !reuseProofInProgress,
+              let record = pendingAuthorizationTarget() else { return }
+        lastValidatedTarget = record
+        pendingDraftAvailable = true; retryNeedsPair = true
+        recommendOwnerAuthorization = recommendOwnerAuthorization || pairedThisRun || recoveringUncertainPair || resumeDraftPrompt || unacknowledgedDraftOnly
+        marker("setupRecoveryAvailable", "persistedDraft;ownerDecisionRequired")
+    }
+    private func automaticEntryEligibility() throws -> Bool {
+        guard let remembered = try loadRemembered() else { return false }
+        return try store.load(for: remembered.account).confirmedKey != nil
+    }
+    static var automaticEntryStatus: SavedIdentityStatus {
+        do { return try shared.automaticEntryEligibility() ? .available : .missing }
+        catch is DecodingError { return .corrupt }
+        catch NinebotVehicleKeyStore.Failure.invalidRecord { return .corrupt }
+        catch { return .unavailable }
+    }
+    // An auto-resume belongs to the interrupted run, not merely whichever
+    // vehicle happens to be in the global remembered index.
+    var canResumeRememberedConnection: Bool {
+        guard let target, let remembered = saved,
+              target.account == remembered.account, target.serial == remembered.serial,
+              !pairingRecovery.ownerRequestedSetup, !recommendOwnerAuthorization,
+              let inventory = try? store.load(for: remembered.account), inventory.confirmedKey != nil else { return false }
+        return true
+    }
     var hasVerifiedSavedAuthorization: Bool { saved?.reuseVerified == true }
     private var credentialAccount: UUID? {
         guard let selected else { return nil }
@@ -298,6 +347,9 @@ import Darwin
     }
     private var forcePairPrompt = false
     private var retryNeedsPair = false
+    private var unacknowledgedDraftOnly = false
+    // A recommendation, not an authorization or a verdict on key validity.
+    @Published private(set) var recommendOwnerAuthorization = false
     private var finishedReport: SpeedBenchmarkEvidence?
     private var finishMessage = ""
     private var originalIdleTimer: Bool?
@@ -349,7 +401,7 @@ import Darwin
         try store.saveRememberedIdentity(JSONEncoder().encode(record))
         UserDefaults.standard.removeObject(forKey: rememberedKey)
     }
-    private var nameBytes: Data { Data((selected?.name ?? "").utf8.suffix(16)) }
+    private var nameBytes: Data { Data((target?.name ?? selected?.name ?? "").utf8.suffix(16)) }
     private var collecting: Bool { phase == .benchmarking || phase == .riding }
     var credentialTarget: CredentialTarget? {
         if let failedCleanupTarget { return failedCleanupTarget }
@@ -390,8 +442,21 @@ import Darwin
         if evidence!.markers.count < 1000 { evidence!.markers.append(.init(uptime: now, kind: kind, detail: detail)) }
         else { evidence!.omittedMarkers += 1 }
     }
-    func begin(connectionOnly: Bool, useSaved: Bool = true, forceRepair: Bool = false, resumeRecovered: Bool = false) {
+    func begin(connectionOnly: Bool, useSaved: Bool = true, forceRepair: Bool = false, resumeRecovered: Bool = false, resumeDraft: Bool = false, preferDraft: Bool = false) {
         guard !claimed, !saving, !clearingCredentials, !checkingExport, !originalNeedsSaving else { return }
+        if resumeRecovered && useSaved && !forceRepair && !resumeDraft,
+           let remembered = saved, let inventory = try? store.load(for: remembered.account),
+           (preferDraft || inventory.confirmedKey == nil), inventory.pendingKey?.count == 32 {
+            self.connectionOnly = connectionOnly; diagnosticWithoutRaw = false; lastValidatedTarget = remembered
+            finishedReport = nil; exportURL = nil; reportIncomplete = false; canRetry = true; retryTarget = nil
+            credentialValidated = false; sessionAuthenticated = false; telemetryReady = false; captureReady = false
+            durableAuthorizationVerified = false; latestSpeed = nil; linkStep = 0
+            rideHasStarted = false; recoveryAfterRateFailure = false; reuseProofInProgress = false
+            restoreDraftRecoveryOffer(); recommendOwnerAuthorization = true
+            connectionFailureHint = "本机有待完成授权，未自动发送授权请求。"
+            set(.failed, "本机有待完成授权，请停车后继续同一份授权。")
+            return
+        }
         radioWait = false; identityWait = false; protectedDataAvailable = false; previousProcessSample = nil
         let root = StudioStorage.applicationSupport
         // Snapshot IDs before a new recorder is opened. Old recovery and a new
@@ -408,37 +473,43 @@ import Darwin
                 self.quarantinedRecoveryCount=SpeedStreamArchive.quarantineCount(root:root)
             }
         }
-        startNewRun(connectionOnly:connectionOnly,useSaved:useSaved,forceRepair:forceRepair)
+        startNewRun(connectionOnly:connectionOnly,useSaved:useSaved,forceRepair:forceRepair,resumeDraft:resumeDraft)
     }
-    private func startNewRun(connectionOnly: Bool, useSaved: Bool, forceRepair: Bool) {
+    private func startNewRun(connectionOnly: Bool, useSaved: Bool, forceRepair: Bool, resumeDraft: Bool = false) {
         guard !claimed, !saving, !clearingCredentials, !checkingExport, !originalNeedsSaving else { return }
         recoveryWarning = false; checkpointWarning = false; lastCheckpointAt = -100
-        recoveryPlanner = .init(); plannedAuthKey = nil; responseAssociation = .init(); activeWindow = nil; profile = .mmax2; committedReportID = nil; handedOffRawID = nil
-        profileConfirmationNeeded = false; pendingProfilePeer = nil; confirmedProfilePeer = nil
+        authenticationAttempts = .init(); pairingRecovery.cancel(); resumeDraftPrompt = resumeDraft && !forceRepair; pendingDraftAvailable = false; responseAssociation = .init(); activeWindow = nil; profile = .mmax2; committedReportID = nil; handedOffRawID = nil
+        profileConfirmationNeeded = false; pendingProfilePeer = nil; confirmedProfilePeer = nil; ownerEnteredIdentity = nil
         credentialValidated = false; sessionAuthenticated = false; totalLinkRecoveries = 0; telemetryRecoveries = 0; captureReady = false; telemetryReady = false
-        self.connectionOnly = connectionOnly; canRetry = false; retryNeedsPair = false; finishedReport = nil; exportURL = nil
+        self.connectionOnly = connectionOnly; diagnosticWithoutRaw = false; canRetry = false; retryNeedsPair = false; unacknowledgedDraftOnly = false; recommendOwnerAuthorization = false; finishedReport = nil; exportURL = nil
         credentialsCleared = false; credentialCleanupMessage = ""; failedCleanupTarget = nil; connectionFailureHint = ""; failureStep = 1; lastValidatedTarget = nil
         guard !GATTObservationController.shared.blocksOtherCapture, !BluetoothSurveyController.radioInUse else {
             set(.failed, "请先结束其他蓝牙采集，再点下一步。"); canRetry = true; return
         }
-        streamRecorder = nil; streamMetrics = .init(); auxiliaryValues = [:]; transport.attachRecorder(nil); polling = SpeedPollingCoordinator(); recordedPollingResults = 0
+        // Establish this run's identity scope before any async storage work. A
+        // failed manual new-vehicle run must not offer the previous car's draft.
+        target = useSaved ? (retryTarget ?? saved) : nil
+        selected = nil; vehicleName = ""; candidates = []; peripherals = [:]; scanEvidence = [:]
+        if !useSaved { retryTarget = nil }
+        streamRecorder = nil; streamMetrics = .init(); auxiliaryValues = [:]; transport.attachRecorder(nil); sensors.attachRecorder(nil); SpeedReferenceCollector.shared.attachRecorder(nil); polling = SpeedPollingCoordinator(); recordedPollingResults = 0
         claimed = true; stopRequested = false; finishMessage = ""
         originalIdleTimer = UIApplication.shared.isIdleTimerDisabled; UIApplication.shared.isIdleTimerDisabled = true; finishedReport = nil; exportURL = nil; reportIncomplete = false
         linkStep = 0; latestSpeed = nil; effectiveHz = 0; speedCount = 0; motionCount = 0; gpsCount = 0; progress = 0; savedHz = nil; rateLabel = ""
         rideDeadline?.cancel(); rideDeadline = nil; sensorHint = ""; resultHint = ""; selectedRideDuration = Int(SpeedRunPolicy.rideSeconds); rideSecondsLeft = selectedRideDuration; rideHasStarted = false; phoneOnlyRide = false; preparingRide = false; continueAfterValidation = false; sensorRetries = 0; sensors.reset(); nextID = 0; rateIndex = 0; authRetries = 0; conservative = false; forcePairPrompt = forceRepair; readError = false; powerDisabled = false; triedDirectedScan = false; recoveryAfterRateFailure = false; rateRecoveryUsed = false; recoveringRide = false; rideRecoveryUsed = false; pending = nil
-        rejectedKeys = []; authSubmitted = false; renewalOffered = false; pairedThisRun = false; reuseProofInProgress = false
+        authSubmitted = false; renewalOffered = false; pairedThisRun = false; reuseProofInProgress = false
         linkRecoveries = 0; returnToRideReady = false; durableAuthorizationVerified = false
-        preferAcknowledgedWrite = false; uncertainPairRecoveryUsed = false; recoveringUncertainPair = false; retrySameCandidateWrite = false; preAttempts = 0; resumePreparation = nil; resumeRecoveredConnection = nil
+        uncertainPairRecoveryUsed = false; recoveringUncertainPair = false; retrySameCandidateWrite = false; preAttempts = 0; resumePreparation = nil; resumeRecoveredConnection = nil
         observedSpeedCount = 0; observedSpeed = nil; lastReceivedUptime = nil; lastSpeedRequest = -100
         runToken = UUID(); let id = runToken
         evidence = SpeedBenchmarkEvidence(id: id, createdEpoch: Date().timeIntervalSince1970, startUptime: Self.now)
-        evidence?.captureBuild = "0.9.69-B97"; evidence?.captureMode = connectionOnly ? "connectionOnly" : "speed"; evidence?.unmatched = []; evidence?.omittedUnmatched = 0; evidence?.integrityRejections = 0; evidence?.notificationErrors = 0; evidence?.reconnects = 0
+        evidence?.captureBuild = "0.9.80-B108"; evidence?.captureMode = connectionOnly ? "connectionOnly" : "speed"; evidence?.unmatched = []; evidence?.omittedUnmatched = 0; evidence?.integrityRejections = 0; evidence?.notificationErrors = 0; evidence?.reconnects = 0
         set(.scanning,"正在准备采集文件…")
         startStreamRecorder(useSaved:useSaved)
     }
     private func recorderPrepared(useSaved:Bool) {
         guard recordLifecycle("session_started", mode:connectionOnly ? "connectionOnly" : "speed") else { return }
-        startHealthTicker(); beginLiveWindow(at: Self.now)
+        if !diagnosticWithoutRaw { startHealthTicker() }; beginLiveWindow(at: Self.now)
+        marker("handshakeImplementation", "B108;PlayB151SetupState;perKeyTwoRounds;negotiatedFirst;persistedDraftRecovery;SETSubmissionAccounting;scanMetadataFresh;runIdentityIsolated;noSecret")
         marker("captureEnvironment", "os=\(ProcessInfo.processInfo.operatingSystemVersionString);thermal=\(ProcessInfo.processInfo.thermalState.rawValue);lowPower=\(ProcessInfo.processInfo.isLowPowerModeEnabled)")
         // Never treat a locked/corrupt identity store as an empty first-use store.
         let remembered: Remembered?
@@ -448,7 +519,7 @@ import Darwin
             fail(identityWait ? "本机授权索引暂不可访问，解锁后将重新检查。" : "本机授权索引无法验证，原凭据已保留。", reason:"identityStoreUnavailable")
             return
         }
-        target = useSaved ? (retryTarget ?? remembered) : nil; retryTarget = nil; conservative = target?.transportPolicyVersion == 1 && target?.conservativeTransport == true; preferAcknowledgedWrite = target?.acknowledgedTransport ?? false; selected = nil; vehicleName = ""; candidates = []; peripherals = [:]; scanEvidence = [:]
+        target = useSaved ? (retryTarget ?? remembered) : nil; retryTarget = nil; conservative = false; selected = nil; vehicleName = ""; candidates = []; peripherals = [:]; scanEvidence = [:]
         gattObserver = GATTObservationController.shared.$phase.sink { [weak self] value in
             switch value { case .idle, .disconnected: break; default: self?.stop(reason: "otherCapture", message: "另一项蓝牙采集已启动，本轮已停止。") }
         }
@@ -462,8 +533,28 @@ import Darwin
         if evidence!.proofs == nil { evidence!.proofs = [:] }
         evidence!.proofs?[state] = .init(linkID:epoch,uptime:Self.now)
     }
-    func select(_ candidate: Candidate) {
-        guard !profileConfirmationNeeded, phase == .choose || phase == .scanning, let item = peripherals[candidate.id] else { return }
+    // A SwiftUI row or serial prompt may outlive a scan update. Never trust the
+    // stale copy of its identity/protocol metadata over the current inventory.
+    private func currentSelection(_ candidate: Candidate) -> Candidate? {
+        if let discovery = scanEvidence[candidate.id], discovery.advertisement != nil, !discovery.isEligible { return nil }
+        if target == nil && selected == nil { return candidates.first { $0.id == candidate.id } }
+        return candidates.first { $0.id == candidate.id } ?? candidate
+    }
+    func selectWithPhysicalSerial(_ requested: Candidate, serialText: String) {
+        guard let candidate = currentSelection(requested) else { return }
+        let text = serialText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bytes = Data(text.utf8)
+        guard target == nil, candidate.signal == 0, candidate.serialHint == nil,
+              !profileConfirmationNeeded, selected == nil || selected?.id == candidate.id,
+              !bytes.isEmpty, bytes.count <= 64, bytes.allSatisfy({ (33...126).contains($0) }),
+              saved?.id != candidate.id, phase == .choose || phase == .scanning,
+              peripherals[candidate.id] != nil else { return }
+        ownerEnteredIdentity = (candidate.id,bytes)
+        select(candidate)
+    }
+    func select(_ requested: Candidate) {
+        guard !profileConfirmationNeeded, phase == .choose || phase == .scanning,
+              let candidate = currentSelection(requested), let item = peripherals[candidate.id] else { return }
         // During a directed recovery, never switch a measurement to another car.
         if let target, candidate.id != target.id && candidate.serialHint != target.serial { return }
         if target == nil, let selected, selected.id != candidate.id { return }
@@ -472,13 +563,12 @@ import Darwin
         let remembered = target ?? saved
         if let remembered, candidate.id == remembered.id || candidate.serialHint == remembered.serial {
             target = remembered
-            if plannedAuthKey == nil && linkRecoveries == 0 && authRetries == 0 && !uncertainPairRecoveryUsed && !renewalOffered && !reuseProofInProgress {
-                conservative = remembered.transportPolicyVersion == 1 && remembered.conservativeTransport == true
-                preferAcknowledgedWrite = remembered.acknowledgedTransport ?? preferAcknowledgedWrite
-            }
+            // Play B146 starts negotiated on each fresh link; candidate fallback is selected at AUTH.
+            conservative = recoveringUncertainPair
         } else {
-            target = nil; conservative = false; preferAcknowledgedWrite = false; rejectedKeys = []; authRetries = 0; recoveryPlanner = .init(); plannedAuthKey=nil; renewalOffered = false; forcePairPrompt = false; pairedThisRun = false; reuseProofInProgress = false
+            target = nil; conservative = false; authRetries = 0; authenticationAttempts = .init(); renewalOffered = false; forcePairPrompt = false; resumeDraftPrompt = false; pairingRecovery.cancel(); pendingDraftAvailable = false; pairedThisRun = false; reuseProofInProgress = false
         }
+        if ownerEnteredIdentity?.peerID != candidate.id { ownerEnteredIdentity = nil }
         selected = candidate; vehicleName = candidate.name
         evidence?.vehicleModel = candidate.model; evidence?.advertisedVersion = candidate.version
         if let central { transport.withIO { central.stopScan() } }; connect(item)
@@ -486,6 +576,7 @@ import Darwin
     func rescan() {
         guard claimed, peer == nil, let central, transport.managerState(central) == .poweredOn, phase == .choose || phase == .scanning else { return }
         // A rescan must not forget the remembered identity or authorize another car.
+        ownerEnteredIdentity = nil
         startScan()
     }
     private func startScan() {
@@ -494,6 +585,17 @@ import Darwin
         candidates = []; peripherals = [:]; scanEvidence = [:]
         set(.scanning, target == nil ? "正在查找你的九号车辆…" : "正在查找上次授权的车辆…")
         transport.withIO { central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]) }
+        // Include system-connected devices on EVERY scan, including manual rescan.
+        // These are still only candidates, never authenticated identities.
+        if target == nil && selected == nil {
+            let connected = transport.withIO { central.retrieveConnectedPeripherals(withServices: [service]) }
+            for item in connected.prefix(24) {
+                guard let name = transport.withIO({ item.name }), !name.isEmpty,
+                      peripherals[item.identifier] == nil else { continue }
+                peripherals[item.identifier] = item
+                candidates.append(.init(id: item.identifier, name: name, signal: 0, model: nil, version: 0, serialHint: nil))
+            }
+        }
         arm(10) { [weak self] in
             guard let self else { return }; if let central=self.central { self.transport.withIO { central.stopScan() } }
             if self.target != nil || self.selected != nil {
@@ -506,7 +608,9 @@ import Darwin
     private func connect(_ item: CBPeripheral) {
         guard claimed, !stopRequested, let central else { return }
         guard transport.managerState(central) == .poweredOn else { fail("蓝牙暂不可用，本轮已停止。", reason: "radioUnavailable"); return }
-        guard let version = selected?.version ?? target?.version, SpeedVehicleProfile.mmax2.protocolVersions.contains(version) else {
+        guard let version = selected?.version ?? target?.version,
+              SpeedVehicleProfile.mmax2.protocolVersions.contains(version) ||
+              (version == 0 && selected?.signal == 0 && (target == nil || target?.version == 0)) else {
             marker("vehicleProfileUnavailable","missingOrUnsupportedAdvertisement")
             fail("无法确认支持的广播协议。请让车辆广播后重新搜索，已保留发现记录。",reason:"unsupportedProfile"); return
         }
@@ -518,15 +622,33 @@ import Darwin
             arm(90) { [weak self] in self?.stop(reason:"profileUnconfirmed",message:"已保存设备发现记录。") }
             return
         }
-        profile = .mmax2; polling.useProfile(profile); transport.useProfile(profile); evidence?.vehicleProfileID=profile.id
+        guard let admitted = SpeedVehicleProfileCatalog.activeProfile(version: version, ownerConfirmed: confirmedProfilePeer == item.identifier || savedBinding, systemInventory: selected?.signal == 0 && (target == nil || target?.version == 0)) else {
+            fail("车型未获得主动读取许可，已保留发现记录。", reason:"unsupportedProfile"); return
+        }
+        profile = admitted; polling.useProfile(profile); transport.useProfile(profile); evidence?.vehicleProfileID=profile.id
         marker("vehicleProfile","\(profile.id);\(profile.evidence)")
         deadline?.cancel(); resetProtocol(); latestSpeed = nil; observedSpeed = nil; lastReceivedUptime = nil; liveVehicle.invalidateFreshness(); livePower.invalidateFreshness(); liveLatency = nil; epoch = UUID(); peer = item; transport.beginPeer(item, owner: self, ticket: epoch)
         linkStep = 0; set(.connecting, rideInProgress ? "正在自动恢复车速采集，手机传感器继续记录。" : "正在连接并验证车辆…"); handshake = .discover
         // A system-level connected CBPeripheral is NOT a local connection.
         // Always establish Trace's own connection and await didConnect.
+        claimLocalConnection(item, expiresAt: Self.now + 15)
+    }
+    private func claimLocalConnection(_ item: CBPeripheral, expiresAt: Double) {
+        guard item === peer, let central, claimed, !stopRequested, handshake == .discover, nextAfterDisconnect == nil else { return }
+        // B146 waits for an old system disconnect before claiming a new link.
+        if transport.peripheralState(item) == .disconnecting {
+            guard Self.now < expiresAt else {
+                if !recoverLink(reason: "previousDisconnectPending") { fail("系统蓝牙正在结束上一条连接，请稍后重试。", reason:"previousDisconnectPending") }
+                return
+            }
+            arm(0.25) { [weak self, weak item] in
+                guard let self, let item else { return }; self.claimLocalConnection(item, expiresAt:expiresAt)
+            }
+            return
+        }
         marker("localConnectRequested", "systemState=\(String(describing: transport.peripheralState(item)))")
         transport.withIO { central.connect(item) }
-        arm(12) { [weak self] in
+        arm(15) { [weak self] in
             guard let self else { return }
             if !self.recoverLink(reason: "connectTimeout") { self.fail("车辆没有完成连接，请靠近车辆后重试。", reason: "connectTimeout") }
         }
@@ -543,65 +665,107 @@ import Darwin
         linkStep = 1
         if !rideInProgress { status = "蓝牙已连接，正在查找车辆服务。" }
         let identifier=service; transport.withIO { item.discoverServices([identifier]) }
+        arm(12) { [weak self] in
+            guard let self else { return }
+            if !self.recoverLink(reason:"discoveryTimeout") { self.fail("车辆服务或通知准备超时，原授权保留。",reason:"discoveryTimeout") }
+        }
     }
     private func startPre() {
         guard let selection = selected, !nameBytes.isEmpty else { fail("无法核对车辆身份，请重新选车。", reason: "identityMissing"); return }
         do {
             let record = try store.load(for: credentialAccount ?? selection.id)
             previouslyConfirmedKey = record.confirmedKey
-            candidatesKeys = record.authenticationCandidates.filter { !rejectedKeys.contains($0) }
-            if reuseProofInProgress {
-                // The proof must reload the already promoted key; no SET_PWD.
-                candidatesKeys = record.confirmedKey.map { [$0] } ?? []
+            unacknowledgedDraftOnly = record.hasUnacknowledgedDraftOnly
+            pendingDraftAvailable = record.pendingKey?.count == 32
+            marker("credentialInventory", "confirmed=\(record.confirmedKey != nil);pending=\(record.pendingKey != nil);pendingAcknowledged=\(record.pendingWriteAcknowledged)")
+            let savedCandidates = reuseProofInProgress ? (record.confirmedKey.map { [$0] } ?? []) : record.authenticationCandidates
+            authCandidatesAtPre = savedCandidates
+            authenticationAttempts.reopenUnconfirmedRoundIfNeeded(from: savedCandidates)
+            candidatesKeys = authenticationAttempts.remaining(from: savedCandidates)
+            // A depleted round is not a missing credential. Never fall through to SET_PWD.
+            guard forcePairPrompt || resumeDraftPrompt || savedCandidates.isEmpty || !candidatesKeys.isEmpty else {
+                retryNeedsPair = !rideHasStarted && !recoveryAfterRateFailure
+                noteDraftRecoveryIfEligible()
+                fail(recommendOwnerAuthorization ? Self.draftRecoveryMessage : "保存的授权本轮未获确认，原凭据保留。可重试旧授权或停车后重新授权。", reason: "authenticationUnconfirmed")
+                return
             }
-            if let plannedAuthKey, let i = candidatesKeys.firstIndex(of:plannedAuthKey) {
-                candidatesKeys.swapAt(0,i)
-            }
+            // B146 starts PRE at the negotiated length; only a confirmed pairing
+            // recovery may carry the compatibility fragmentation into PRE.
+            conservative = recoveringUncertainPair
+            if let tx, let rx { transport.configure(tx:tx,rx:rx,withResponse:writeWithResponse,conservative:conservative) }
             try transport.setKey(nameBytes, nil); handshake = .pre
             marker("handshake", "pre")
             preAttempts = 0
+            handshakeRetry = .init(started: Self.now)
             try sendPreAttempt()
-        } catch { fail("无法读取本机配对记录，请解锁手机后重试。", reason: "keychainOrPre") }
+        } catch {
+            // Do not treat inaccessible Keychain as absent authorization.
+            fail("无法读取本机配对记录或发送握手，请解锁手机后重试。原凭据保留。", reason: "keychainOrPre")
+        }
     }
     private func sendPreAttempt() throws {
         guard handshake == .pre, !stopRequested, wire == nil else { throw ConnectionError.invalid }
-        preAttempts += 1
+        if handshakeRetry == nil { handshakeRetry = .init(started: Self.now) }
+        guard let retry = handshakeRetry, retry.attempts < SpeedHandshakeRetryPolicy.maximumAttempts else { throw ConnectionError.invalid }
+        handshakeRetry?.noteSend(at: Self.now)
+        preAttempts = handshakeRetry?.attempts ?? 0
+        if !rideInProgress { status = "正在验证车辆身份（\(preAttempts)/3）…" }
         marker("preAttempt", "attempt=\(preAttempts)")
         try send(command: 0x5b, index: 0, payload: Data(), board: profile.authBoard)
-        arm(3) { [weak self] in
-            guard let self, self.handshake == .pre else { return }
-            if self.preAttempts < 2 && self.wire == nil {
-                do { try self.sendPreAttempt(); return } catch { self.marker("preRetryFailed") }
-            }
-            if !self.recoverLink(reason: "preTimeout") { self.fail("车辆握手未回应，原授权保留。", reason: "preTimeout") }
+        scheduleHandshakeRetry()
+    }
+    private func sendAuthAttempt() throws {
+        guard handshake == .auth, !stopRequested, wire == nil, let serial,
+              let retry = handshakeRetry, retry.attempts < SpeedHandshakeRetryPolicy.maximumAttempts else { throw ConnectionError.invalid }
+        handshakeRetry?.noteSend(at: Self.now)
+        if !rideInProgress { status = "正在验证车辆授权（\(handshakeRetry?.attempts ?? 0)/3）…" }
+        marker("authTransmission", "attempt=\(handshakeRetry?.attempts ?? 0);freshEncryption;payloadOmitted")
+        try send(command: 0x5d, index: 0, payload: serial, board: profile.authBoard)
+        scheduleHandshakeRetry()
+    }
+    private func scheduleHandshakeRetry() {
+        guard let retry = handshakeRetry, !stopRequested, handshake == .pre || handshake == .auth else { return }
+        let stage = handshake
+        arm(retry.nextDelay(at: Self.now, busy: wire != nil)) { [weak self] in
+            guard let self, self.handshake == stage else { return }
+            self.handshakeRetryTick(at: Self.now)
+        }
+    }
+    private func handshakeRetryTick(at now: Double) {
+        guard let retry = handshakeRetry, !stopRequested, nextAfterDisconnect == nil,
+              handshake == .pre || handshake == .auth else { return }
+        switch retry.action(at: now, busy: wire != nil) {
+        case .wait: scheduleHandshakeRetry()
+        case .resend:
+            do { if handshake == .pre { try sendPreAttempt() } else { try sendAuthAttempt() } }
+            catch { if !recoverLink(reason: "handshakeSendFailed") { fail("握手发送失败，原授权保留。", reason: "handshakeSendFailed") } }
+        case .writeBlocked:
+            let reason = handshake == .pre ? "preWriteBlocked" : "authWriteBlocked"
+            marker("handshakeTransportBlocked", "stage=\(handshake);attempts=\(retry.attempts);credentialRetained")
+            if !recoverLink(reason: reason) { fail("蓝牙发送队列未完成，原授权保留。", reason: reason) }
+        case .noReply:
+            if handshake == .auth { recoverAuth(rejected: false) }
+            else if !recoverLink(reason: "preTimeout") { fail("车辆握手未回应，原授权保留。", reason: "preTimeout") }
         }
     }
     private func authenticate(_ preferredKey: Data) throws {
-        guard let authParameter, let serial else { throw ConnectionError.invalid }
-        var key = preferredKey
-        // PRE recovery may choose its own framing. Re-plan AUTH at the frame
-        // boundary after rediscovery, using only presently available writes.
-        if !recoveryPlanner.attempted.isEmpty, let tx, let rx {
-            let available = [preferredKey] + candidatesKeys.filter { $0 != preferredKey }
-            let current = HandshakeRecoveryPlanner.Mode(conservative:conservative,acknowledged:writeWithResponse)
-            guard let next = recoveryPlanner.next(keys:available,current:current,supportedAcknowledgements:supportedAcknowledgements) else {
-                fail("该读写通道可用的授权组合已用完。",reason:"authRecoveryExhausted"); return
-            }
-            key = next.key; plannedAuthKey = key
-            conservative = next.mode.conservative; writeWithResponse = next.mode.acknowledged; preferAcknowledgedWrite = writeWithResponse
+        guard let authParameter, serial != nil else { throw ConnectionError.invalid }
+        let key = preferredKey
+        // Direct B146 candidate policy: the second inconclusive fresh link for
+        // this same key uses conservative UART fragments. No ACK-mode roulette.
+        conservative = conservative || authenticationAttempts.requiresConservativeWrite(for: key)
+        writeWithResponse = !supportedAcknowledgements.contains(false)
+        if let tx, let rx {
             transport.configure(tx:tx,rx:rx,withResponse:writeWithResponse,conservative:conservative)
             evidence?.writeMode = writeWithResponse ? "withResponse" : "withoutResponse"
             evidence?.maximumWriteLength = transport.maximumWriteLength(peer,withResponse:writeWithResponse)
-            marker("gattReplanned","supported=\(supportedAcknowledgements);ack=\(writeWithResponse);compat20=\(conservative)")
         }
-        let mode=HandshakeRecoveryPlanner.Mode(conservative:conservative,acknowledged:writeWithResponse)
-        guard recoveryPlanner.canAttempt(key:key,mode:mode) else {fail("授权恢复已达本轮安全上限，原凭据保留。",reason:"authRecoveryExhausted");return}
+        marker("playB146AuthTransport", "compat20=\(conservative);withResponse=\(writeWithResponse);payloadOmitted")
         currentKey = key; authSubmitted = false; try transport.setKey(key, authParameter); handshake = .auth
+        handshakeRetry = .init(started: Self.now)
         set(.connecting, rideInProgress ? "正在恢复车辆授权，手机传感器继续记录。" : "正在验证车辆授权…")
         marker("handshake", conservative ? "authConservative" : "auth")
-        try send(command: 0x5d, index: 0, payload: serial, board: profile.authBoard)
-        guard !stopRequested, handshake == .auth else { return }
-        arm(7) { [weak self] in self?.recoverAuth(rejected: false) }
+        try sendAuthAttempt()
     }
     // Fresh central manager isolates central callbacks as well as peripheral epochs.
     // Only enter this path after the previous local connection has ended.
@@ -642,14 +806,21 @@ import Darwin
             returnToRideReady = true
         }
         if !telemetryFailure { linkRecoveries += 1 }
-        // First retry retains last successful mode; a later fresh link tries the alternate.
-        if !telemetryFailure && linkRecoveries == 2 { conservative.toggle() }
-        // If the characteristic supports it, use acknowledged GATT writes on a
-        // fresh compatibility link; never change mode in the middle of a frame.
-        if !telemetryFailure { preferAcknowledgedWrite = linkRecoveries % 2 == 1 }
+        // As in Play B146, an interrupted submitted AUTH is inconclusive,
+        // not a rejection. Unsubmitted writes do not spend a credential round.
+        if handshake == .auth, authSubmitted, let currentKey {
+            authenticationAttempts.markUnconfirmed(currentKey)
+        }
         marker("linkRecovery", "reason=\(reason);preAuth=\(linkRecoveries);telemetry=\(telemetryRecoveries);total=\(totalLinkRecoveries);credentialRetained")
         restartSelectedLink(message: "车辆暂未就绪，正在恢复本轮连接…", directedScan: linkRecoveries % 2 == 1)
         return true
+    }
+    private static let draftRecoveryMessage = "本机只有尚未收到车辆授权确认的记录。本轮认证未完成；请停车后选择重新授权，或重试当前记录。未自动更改任何凭据。"
+    private func noteDraftRecoveryIfEligible() {
+        guard retryNeedsPair, unacknowledgedDraftOnly, !rideHasStarted,
+              !recoveryAfterRateFailure, !reuseProofInProgress else { return }
+        recommendOwnerAuthorization = true
+        marker("ownerAuthorizationRecommended", "unacknowledgedDraftOnly;ownerDecisionRequired;noAutomaticWrite")
     }
     private func recoverAuth(rejected: Bool) {
         guard handshake == .auth, peer != nil else { return }
@@ -660,40 +831,45 @@ import Darwin
             return
         }
         authRetries += 1; linkRecoveries = 0
-        // Only completed protocol attempts consume the authentication matrix.
-        if let currentKey { _ = recoveryPlanner.record(key:currentKey,mode:.init(conservative:conservative,acknowledged:writeWithResponse)) }
-        if rejected, let currentKey { rejectedKeys.insert(currentKey); recoveryPlanner.reject(currentKey) }
+        guard let key = currentKey else { fail("认证状态不完整，原凭据保留。", reason: "authStateInvalid"); return }
+        if rejected { authenticationAttempts.reject(key) }
+        else { authenticationAttempts.markUnconfirmed(key) }
         marker("auth", "\(rejected ? "rejected" : "noReply");attempt=\(authRetries);credentialRetained")
         guard !recoveryAfterRateFailure, !rideHasStarted else {
             fail("恢复连接时认证未完成，已保留采集记录。", reason: "authenticationUnconfirmed"); return
         }
-        let alternatives = candidatesKeys.filter { !rejectedKeys.contains($0) }
-        let mode=HandshakeRecoveryPlanner.Mode(conservative:conservative,acknowledged:writeWithResponse)
-        // AUTH silence is not proof that a pairing write failed. Only the
-        // already-approved PRE-unpaired path may replay an existing candidate.
-        if let next=recoveryPlanner.next(keys:alternatives,current:mode,supportedAcknowledgements:supportedAcknowledgements) {
-            plannedAuthKey=next.key;conservative=next.mode.conservative;preferAcknowledgedWrite=next.mode.acknowledged
-            marker("authRecoveryPlan","attempted=\(recoveryPlanner.attempted.count);strategy=\(conservative ? "compat20" : "negotiated");withResponse=\(preferAcknowledgedWrite);credentialRetained")
-            restartSelectedLink(message:"正在复用原授权并检查传输兼容性…")
-        } else if rejected && alternatives.isEmpty && !renewalOffered && !pairedThisRun && !reuseProofInProgress {
+        // Use the actual Play B146 per-key accounting, including pending-key-first
+        // ordering and at most two inconclusive physical links per candidate.
+        let all = authCandidatesAtPre + candidatesKeys + [key]
+        authenticationAttempts.reopenUnconfirmedRoundIfNeeded(from: all)
+        let alternatives = authenticationAttempts.remaining(from: all)
+        if let next = alternatives.first, authRetries < 5 {
+            conservative = authenticationAttempts.requiresConservativeWrite(for: next)
+            marker("authRecoveryPlan", "PlayB146;compat20=\(conservative);credentialRetained")
+            restartSelectedLink(message:"正在复用原授权并恢复车辆连接…", directedScan:true)
+        } else if rejected && authenticationAttempts.allExplicitlyRejected(from: all) && !renewalOffered && !pairedThisRun && !reuseProofInProgress {
             // Go straight to the new-authorisation prompt, not the export page.
             // Never write a key without the owner confirming the visible prompt.
             renewalOffered = true; forcePairPrompt = true; retryNeedsPair = true
-            conservative = true
+            conservative = false
             marker("credentialRenewalOffered", "oldKeyRetained;ownerConfirmationRequired")
             restartSelectedLink(message: "旧授权未通过，正在准备重新授权…")
         } else {
-            retryNeedsPair = rejected && alternatives.isEmpty
-            fail(rejected ? "车辆明确拒绝授权，原凭据已保留。" : "认证无回应，原凭据已保留；请重试连接。", reason: rejected ? "authenticationRejected" : "authenticationUnconfirmed")
+            retryNeedsPair = !rideHasStarted && !recoveryAfterRateFailure
+            noteDraftRecoveryIfEligible()
+            fail(recommendOwnerAuthorization ? Self.draftRecoveryMessage : (rejected ? "车辆明确拒绝授权，原凭据已保留。" : "认证多次无回应，原凭据已保留；可重试原授权，必要时停车后重新授权。"), reason: rejected ? "authenticationRejected" : "authenticationUnconfirmed")
         }
     }
     func authorize() {
         // ONLY the visible, explicit ownership-confirmation button calls this.
-        guard phase == .needsPairing else { return }
-        beginApprovedPairing(reuseOnly: false)
+        guard phase == .needsPairing, handshake == .pre, !stopRequested else { return }
+        pairingRecovery.beginSetup(replacing: forcePairPrompt && !resumeDraftPrompt)
+        beginApprovedPairing(reuseOnly: resumeDraftPrompt)
     }
     private func beginApprovedPairing(reuseOnly: Bool) {
-        guard handshake == .pre, let selection = selected, let authParameter, serial != nil else { return }
+        guard pairingRecovery.ownerRequestedSetup, handshake == .pre, !stopRequested,
+              let selection = selected, let authParameter, serial != nil,
+              !rideHasStarted, !reuseProofInProgress, !recoveryAfterRateFailure else { return }
         do {
             let account = credentialAccount ?? selection.id
             // Write-ahead identity before candidate creation. Neither step writes the vehicle.
@@ -706,12 +882,15 @@ import Darwin
             marker("pendingIdentitySaved", "ownerConfirmed;notAuthenticated")
             let key: Data
             if reuseOnly {
-                guard pairedThisRun, uncertainPairRecoveryUsed, let pending = try store.load(for: account).pendingKey, pending.count == 32 else {
+                guard (resumeDraftPrompt || (pairedThisRun && uncertainPairRecoveryUsed && pairingRecovery.candidatePrepared)), let pending = try store.load(for: account).pendingKey, pending.count == 32 else {
                     fail("待确认授权不可用，原记录保留。", reason: "pendingCandidateMissing"); return
                 }
                 key = pending
-            } else { key = try store.prepareCandidate(for: account, forceNew: forcePairPrompt) }
-            pairedThisRun = true; durableAuthorizationVerified = false; rejectedKeys = []; authRetries = 0;recoveryPlanner = .init();plannedAuthKey=nil
+            } else { key = try store.prepareCandidate(for: account, forceNew: pairingRecovery.needsFreshCandidate) }
+            pairingRecovery.didPersistCandidate()
+            pendingDraftAvailable = true
+            resumeDraftPrompt = false
+            pairedThisRun = true; durableAuthorizationVerified = false; authRetries = 0;authenticationAttempts = .init()
             currentKey = key; try transport.setKey(nameBytes, authParameter); handshake = .pair
             // Explicit repair generates at most one candidate for this attempt.
             // Subsequent AUTH recovery must not silently generate another key.
@@ -725,10 +904,10 @@ import Darwin
         } catch { fail("本机无法安全保存配对凭据。", reason: "keychainWriteFailed") }
     }
     private func sendPairingCandidate() throws {
-        guard handshake == .pair, wire == nil, let key = currentKey, pairingWait != nil else { throw ConnectionError.invalid }
+        guard pairingRecovery.ownerRequestedSetup, pairingRecovery.candidatePrepared, handshake == .pair, !stopRequested, wire == nil, let key = currentKey, pairingWait != nil else { throw ConnectionError.invalid }
         try send(command: 0x5c, index: 0, payload: key, board: profile.authBoard)
-        pairingWait?.noteSend(); pairingAttemptCount = pairingWait?.attempts ?? 0
-        marker("pairRequest", "attempt=\(pairingAttemptCount);sameCandidate;noSecret")
+        pairingWait?.noteSend()
+        marker("pairRequest", "queued=\(pairingWait?.attempts ?? 0);sameCandidate;noSecret")
     }
     private func schedulePairingRetry() {
         guard handshake == .pair, let wait = pairingWait, !stopRequested else { return }
@@ -739,14 +918,17 @@ import Darwin
         guard handshake == .pair, let wait = pairingWait, !stopRequested else { return }
         switch wait.action(at: Self.now, busy: wire != nil) {
         case .noReply:
-            if pairedThisRun && !uncertainPairRecoveryUsed && lastValidatedTarget != nil && central != nil {
+            if pairingRecovery.ownerRequestedSetup && pairingRecovery.candidatePrepared && pairedThisRun && !uncertainPairRecoveryUsed && lastValidatedTarget != nil && central != nil {
                 uncertainPairRecoveryUsed = true; recoveringUncertainPair = true
-                conservative = !conservative; preferAcknowledgedWrite = true
+                conservative = true
                 marker("pairRecovery", "noReply;freshLink;tryPendingBeforeReplay")
                 restartSelectedLink(message: "授权回应超时，正在自动恢复同一份授权…")
-            } else { fail("车辆没有回应授权请求。已保留待确认凭据，可重新连接。", reason: "pairTimeout") }
+            } else { fail("车辆没有回应授权请求。待确认授权保留；停车后可继续这份授权或明确更换。", reason: "pairTimeout") }
+        case .writeBlocked:
+            marker("handshakeTransportBlocked", "stage=SET;queuedNotProtocolReply")
+            fail("授权发送通道阻塞，尚未完成本机发送。待确认授权保留。", reason: "pairWriteBlocked")
         case .confirmationTimeout:
-            fail("未收到 P 键授权确认。已保留待确认凭据，请重新连接。", reason: "pConfirmTimeout")
+            fail("未收到 P 键授权确认。待确认授权保留；停车后可继续这份授权或明确更换。", reason: "pConfirmTimeout")
         case .wait: schedulePairingRetry()
         case .resend:
             do { try sendPairingCandidate(); schedulePairingRetry() }
@@ -757,23 +939,27 @@ import Darwin
         if handshake == .verified { receiveRead(frame, received: received, first: first, wireSerial: wireSerial); return }
         guard frame.dst == profile.phone else { return }
         guard frame.src == profile.authBoard else { return }
+        if (handshake == .pre && frame.command == 0x5b) || (handshake == .auth && frame.command == 0x5d) {
+            if let retry = handshakeRetry, received < retry.started || received > retry.started + SpeedHandshakeRetryPolicy.maximumDuration {
+                marker("handshakeReplyOutsideWindow", "stage=\(handshake);payloadOmitted"); return
+            }
+        }
         do {
             switch (handshake, frame.command) {
             case (.pre, 0x5b):
+                guard phase == .connecting else { marker("stalePreReply", "outsideActivePRE;payloadOmitted"); return }
                 guard frame.index == 0 || frame.index == 1, frame.payload.count > 16, let selected else { return }
                 let identity = Data(frame.payload.dropFirst(16))
                 let verifiedIdentity = target?.serial ?? saved.flatMap { $0.id == selected.id ? $0.serial : nil }
-                let matched = verifiedIdentity.map { identity == $0 } ?? (identity == Data(selected.name.utf8) || identity == selected.serialHint)
-                // A manually selected system-connected peripheral may have a display
-                // name rather than its SN. No automatic credential reuse in this case;
-                // the operator must confirm the exact selected vehicle and P prompt.
-                let firstSystemSelection = verifiedIdentity == nil && selected.signal == 0 && selected.serialHint == nil && target == nil
-                guard !identity.isEmpty, identity.count <= 64, matched || firstSystemSelection else { fail("车辆身份与所选设备不一致，已停止。", reason: "identityMismatch"); return }
-                if !matched { candidatesKeys = []; marker("identity", "manualSystemSelection;ownerConfirmationRequired") }
-                deadline?.cancel(); authParameter = Data(frame.payload.prefix(16)); serial = identity
+                let physicalIdentity = ownerEnteredIdentity.flatMap { $0.peerID == selected.id ? $0.bytes : nil }
+                let matched = (verifiedIdentity ?? physicalIdentity).map { identity == $0 } ?? (identity == Data(selected.name.utf8) || identity == selected.serialHint)
+                // B146's system-inventory path must identify the selected serial in PRE.
+                // A display alias is not sufficient permission to send AUTH or SET_PWD.
+                guard !identity.isEmpty, identity.count <= 64, matched else { fail("车辆身份与所选设备不一致，已停止。请确认车辆序列号后重新搜索。", reason: "identityMismatch"); return }
+                deadline?.cancel(); handshakeRetry = nil; authParameter = Data(frame.payload.prefix(16)); serial = identity
                 // Save the current identity for safe reconnect, but not as a
                 // confirmed authorization until a valid AUTH response arrives.
-                var verifiedTarget = Remembered(id:selected.id,name:selected.name,serial:identity,model:selected.model,version:selected.version)
+                var verifiedTarget = Remembered(id:selected.id,name:target?.name ?? selected.name,serial:identity,model:selected.model,version:selected.version)
                 verifiedTarget.profileID = profile.id
                 verifiedTarget.credentialID = credentialAccount
                 verifiedTarget.reuseVerified = target?.reuseVerified
@@ -783,23 +969,43 @@ import Darwin
                 lastValidatedTarget = verifiedTarget; target = verifiedTarget
                 marker("preReply", "index=\(frame.index);identityMatched=true;candidateCount=\(candidatesKeys.count)")
                 try transport.setAuthParam(authParameter!); transport.startSerial()
-                if retrySameCandidateWrite || (recoveringUncertainPair && frame.index == 0) {
-                    retrySameCandidateWrite = false; recoveringUncertainPair = false
-                    beginApprovedPairing(reuseOnly: true)
-                } else if !forcePairPrompt, frame.index == 1, let key = candidatesKeys.first { try authenticate(key) }
-                else {
-                    if !forcePairPrompt && !candidatesKeys.isEmpty && frame.index == 0 {
-                        fail("车辆未报告已保存授权；原凭据保留，请先重试连接。", reason: "storedAuthorizationUnconfirmed"); return
+                // B151 setup intent is scoped to a single owner-approved action.
+                // Explicit resume/replacement must show a confirmation page even
+                // when PRE says a key exists; normal reconnect may only AUTH.
+                if forcePairPrompt || resumeDraftPrompt {
+                    guard !rideHasStarted, !recoveryAfterRateFailure, !reuseProofInProgress, !pairedThisRun else {
+                        fail("本轮仅验证原授权，不会更换车辆授权。", reason: "recoveryAuthUnavailable"); return
                     }
-                    if recoveryAfterRateFailure || rideHasStarted || reuseProofInProgress || pairedThisRun {
-                        retryNeedsPair = true
-                        fail("原授权未能跨会话验证。已保留凭据和记录，可停车后重新授权。", reason: "recoveryAuthUnavailable"); return
+                    if resumeDraftPrompt && !pendingDraftAvailable {
+                        fail("没有可继续的待确认授权，请返回重新选择。", reason: "pendingCandidateMissing"); return
                     }
-                    set(.needsPairing, forcePairPrompt ? "旧授权未通过验证。点下一步重新授权，成功后才替换旧凭据。" : "请确认这是你的车，完成一次授权后即可自动连接。")
-                    arm(90) { [weak self] in self?.fail("授权等待结束，请重新连接。", reason: "ownerDecisionTimeout") }
+                    set(.needsPairing, resumeDraftPrompt ? "继续同一份待确认授权，不生成新密钥。请确认车辆归你所有。" : "确认重新授权后才生成新候选，原已确认凭据暂时保留。")
+                } else {
+                    switch pairingRecovery.nextStep(vehicleHasKey: frame.index == 1, hasCandidates: !candidatesKeys.isEmpty) {
+                    case .authenticate:
+                        guard let key = candidatesKeys.first else { throw ConnectionError.invalid }
+                        try authenticate(key); return
+                    case .pair:
+                        // Only a fresh link for the SAME persisted owner-approved
+                        // draft may replay SET without a second prompt.
+                        guard recoveringUncertainPair, pairedThisRun, uncertainPairRecoveryUsed,
+                              pairingRecovery.candidatePrepared, !reuseProofInProgress else {
+                            fail("授权需要车主确认，未发送新的授权。", reason: "ownerDecisionRequired"); return
+                        }
+                        retrySameCandidateWrite = false; recoveringUncertainPair = false
+                        beginApprovedPairing(reuseOnly: true); return
+                    case .ownerActionRequired:
+                        if !candidatesKeys.isEmpty || recoveryAfterRateFailure || rideHasStarted || reuseProofInProgress || pairedThisRun {
+                            retryNeedsPair = !rideHasStarted && !recoveryAfterRateFailure
+                            noteDraftRecoveryIfEligible()
+                            fail(recommendOwnerAuthorization ? Self.draftRecoveryMessage : "原授权未获确认；凭据保留，停车后可重试或恢复授权。", reason: frame.index == 0 && !candidatesKeys.isEmpty ? "storedAuthorizationUnconfirmed" : "recoveryAuthUnavailable"); return
+                        }
+                        set(.needsPairing, "请确认这是你的车。完成一次授权后即可自动连接。")
+                    }
                 }
+                arm(90) { [weak self] in self?.fail("授权等待结束，请重新连接。", reason: "ownerDecisionTimeout") }
             case (.pair, 0x5c):
-                guard let wait = pairingWait, wait.remaining(at: received) > 0, received >= wait.started else { return }
+                guard let wait = pairingWait, wait.submittedAttempts > 0, wait.remaining(at: received) > 0, received >= wait.started else { return }
                 if frame.index == 0 {
                     if pairingWait?.notePrompt(at: received) == true {
                         marker("pairReply", "index=0;vehicleWaitingForP")
@@ -809,13 +1015,17 @@ import Darwin
                 } else if frame.index == 1, let currentKey, let selected {
                     deadline?.cancel(); pairingWait = nil; pairingSecondsLeft = 0
                     marker("pairReply", "index=1;vehicleConfirmed")
-                    try store.acknowledgeWrite(currentKey, for: credentialAccount ?? selected.id); try authenticate(currentKey)
+                    try store.acknowledgeWrite(currentKey, for: credentialAccount ?? selected.id)
+                    pairingRecovery.cancel()
+                    unacknowledgedDraftOnly = false; recommendOwnerAuthorization = false
+                    candidatesKeys = [currentKey]; authCandidatesAtPre = [currentKey] // B146: do not try the old credential after owner-confirmed SET.
+                    try authenticate(currentKey)
                 }
             case (.auth, 0x5d):
                 guard authSubmitted, frame.index == 0 || frame.index == 1, let currentKey, let selected, let serial else { return }
                 marker("vehicleProtocolResponse","command=AUTH;status=\(frame.index);currentLink")
                 if frame.index == 0 { recoverAuth(rejected: true); return }
-                deadline?.cancel()
+                deadline?.cancel(); handshakeRetry = nil
                 // A different key must never inherit the preceding key’s reuse proof.
                 if previouslyConfirmedKey != currentKey, var unverified = target {
                     unverified.reuseVerified = false
@@ -823,15 +1033,17 @@ import Darwin
                     target = unverified
                 }
                 try store.confirmAuthentication(currentKey, for: credentialAccount ?? selected.id)
-                var record = Remembered(id: selected.id, name: selected.name, serial: serial, model: selected.model, version: selected.version)
-                record.profileID = profile.id; record.credentialID = credentialAccount; record.conservativeTransport = conservative; record.transportPolicyVersion = 1
+                pairingRecovery.cancel(); pendingDraftAvailable = false
+                unacknowledgedDraftOnly = false; recommendOwnerAuthorization = false
+                var record = Remembered(id: selected.id, name: target?.name ?? selected.name, serial: serial, model: selected.model, version: selected.version)
+                record.profileID = profile.id; record.credentialID = credentialAccount; record.conservativeTransport = conservative; record.transportPolicyVersion = 2
                 record.acknowledgedTransport = writeWithResponse; recoveringUncertainPair = false; retrySameCandidateWrite = false
                 record.lastAuthenticatedEpoch = Date().timeIntervalSince1970
                 record.reuseVerified = !pairedThisRun && target?.reuseVerified == true && previouslyConfirmedKey == currentKey
                 // Only the post-reconnect speed proof will mark a new key durable.
                 target = record; lastValidatedTarget = record
                 try persistRemembered(record)
-                authRetries = 0; rejectedKeys = []; authSubmitted = false;recoveryPlanner = .init();plannedAuthKey=nil
+                authRetries = 0; authSubmitted = false;authenticationAttempts = .init()
                 recordProof("credentialValidated"); recordProof("sessionAuthenticated")
                 credentialValidated = true; sessionAuthenticated = true
                 handshake = .verified; transport.verified(); linkStep = 4; evidence?.authVerified = true; marker("auth", "verified")
@@ -851,12 +1063,14 @@ import Darwin
             && profile.permitsRead(index) && payload == Data([profile.readLength])
         let allowed = (command == 0x5b && board == profile.authBoard && handshake == .pre && index == 0 && payload.isEmpty)
             || (command == 0x5d && board == profile.authBoard && handshake == .auth && index == 0 && payload == serial)
-            || (command == 0x5c && board == profile.authBoard && handshake == .pair && index == 0 && payload == currentKey && payload.count == 32)
+            || (command == 0x5c && board == profile.authBoard && handshake == .pair && pairingRecovery.ownerRequestedSetup && pairingRecovery.candidatePrepared && index == 0 && payload == currentKey && payload.count == 32)
             || isTelemetryRead
         guard allowed else { throw ConnectionError.invalid }
         wire = try transport.encrypt(VehicleBLEFrame(src: profile.phone, dst: board, command: command, index: index, payload: payload))
         wireOffset = 0; writeWaiting = writeWithResponse
-        try transport.send(wire!, requestID: pending?.id, register:isTelemetryRead ? index : nil, telemetry:isTelemetryRead, handshakeCommand:isTelemetryRead ? nil : command)
+        do {
+            try transport.send(wire!, requestID: pending?.id, register:isTelemetryRead ? index : nil, telemetry:isTelemetryRead, handshakeCommand:isTelemetryRead ? nil : command)
+        } catch { wire = nil; wireOffset = 0; writeWaiting = false; throw error }
     }
     func transportWrite(_ event: SpeedBLEWriteEvent, ticket: UUID) {
         guard epoch == ticket, !stopRequested, nextAfterDisconnect == nil else { return }
@@ -864,9 +1078,21 @@ import Darwin
         case .chunk:
             if event.first { pending?.firstSubmittedUptime = event.uptime }
             pending?.chunks += 1
-            if event.last { pending?.submittedUptime = event.uptime }
+            if event.last {
+                pending?.submittedUptime = event.uptime
+                if handshake == .pair { marker("pairRequestSubmitted", "allFragmentsSubmitted;notProtocolReply") }
+            }
         case .completed:
+            if handshake == .pair {
+                pairingWait?.noteCompletion()
+                pairingAttemptCount = pairingWait?.submittedAttempts ?? 0
+                marker("handshakeWriteCompleted", "stage=SET;acknowledged=\(event.acknowledged);submissionNotProtocolReply")
+            }
             if handshake == .auth { authSubmitted = true }
+            if handshake == .pre || handshake == .auth {
+                handshakeRetry?.noteCompletion(at: event.uptime)
+                marker("handshakeWriteCompleted", "stage=\(handshake);acknowledged=\(event.acknowledged);submissionNotProtocolReply")
+            }
             if event.acknowledged { pending?.writeAcknowledgedUptime = event.uptime }
             wire = nil; wireOffset = 0; writeWaiting = false
             let frames = deferredFrames; deferredFrames = []
@@ -877,6 +1103,7 @@ import Darwin
                 if wire != nil { marker("staleDeferredFrame", "command=\(frame.frame.command)"); continue }
                 receive(frame.frame, received: frame.received, first: frame.first, wireSerial: frame.serial)
             }
+            if wire == nil { scheduleHandshakeRetry() }
         case .failed:
             if !recoverLink(reason: "writeFailed") { fail("车辆数据写入失败。", reason: "writeFailed") }
         }
@@ -997,6 +1224,14 @@ import Darwin
         deadline?.cancel(); pending = nil; lockedReplies[sample.register] = frame.command; if sample.register == profile.speedRegister { evidence?.replyCommand = frame.command }
         sample.value = value; sample.result = "accepted"; let retained = append(sample)
         if sample.register==profile.speedRegister { if !telemetryReady { recordProof("telemetryVerified") }; telemetryReady=true }
+        if diagnosticWithoutRaw && connectionOnly && ["validation","revalidation"].contains(sample.stage) {
+            // A diagnostic read is not a durable sample. Permit the independent
+            // connection/credential proof but never enter the capture journey.
+            closeWindow(at: Self.now)
+            captureReady = false
+            advanceAfterRead(sample, value:value, received:received, retained:false)
+            return
+        }
         guard retained else {captureReady=false;stop(reason:"streamAdmissionFailure",message:"已收到车辆数据，但采集写入队列不可用；本轮已停止。",failed:true);return}
         guard checkStreamHealth() else {return}
         if ["validation","revalidation","benchmarkValidation","rideValidation"].contains(sample.stage) {
@@ -1031,6 +1266,7 @@ import Darwin
         if sample.register == profile.speedRegister {
             if !rideHasStarted || (sample.stage == "ride" && received <= rideStart + plannedRideSeconds) { liveVehicle.record(sample: received, received: received, usable: true, retained: retained, value: value) }
             if retained { observedSpeed = value; observedSpeedCount += 1; lastReceivedUptime = received; if !rideHasStarted || sample.stage == "ride" { liveLatency = sample.latencyMS } }
+            else if diagnosticWithoutRaw && connectionOnly { observedSpeed = value; lastReceivedUptime = received }
         } else if sample.register == profile.powerRegister { livePower.record(sample: received, received: received, usable: true, retained: retained, value: value) }
         if sample.stage == "benchmarkValidation" {
             resumePreparation = nil; linkRecoveries = 0
@@ -1069,7 +1305,7 @@ import Darwin
                     return
                 }
                 if var record = target {
-                    record.reuseVerified = true; record.conservativeTransport = conservative; record.transportPolicyVersion = 1; record.acknowledgedTransport = writeWithResponse
+                    record.reuseVerified = true; record.conservativeTransport = conservative; record.transportPolicyVersion = 2; record.acknowledgedTransport = writeWithResponse
                     do { try persistRemembered(record) }
                     catch { fail("无法保存长期授权状态，已保留原凭据。", reason: "identitySaveFailed"); return }
                     target = record; lastValidatedTarget = record
@@ -1090,7 +1326,7 @@ import Darwin
                     arm(90) { [weak self] in self?.stop(reason: "rideNotStarted", message: "已保存停车测速记录。") }
                     return
                 }
-                set(.ready, "长期授权已验证，已读取原厂车速。点击下一步即可。"); TraceUXFeedback.saved()
+                set(.ready, diagnosticWithoutRaw ? "长期授权及车速已验证；原始文件不可用，不能开始采集。请检查存储后新建一轮。" : "长期授权已验证，已读取原厂车速。点击下一步即可。"); TraceUXFeedback.saved()
                 checkpointIfDue(force: true)
                 if continueAfterValidation { continueAfterValidation = false; beginBenchmark() }
                 else { arm(90) { [weak self] in self?.stop(reason: "readyTimeout", message: "等待结束，已释放车辆连接，授权仍保留。可直接重新连接。", failed: true) } }
@@ -1133,6 +1369,7 @@ import Darwin
         catch { fail("速度通道未就绪，本轮已保存。", reason: "validationFailed") }
     }
     @discardableResult private func recordLifecycle(_ event:String, mode:String? = nil) -> Bool {
+        if diagnosticWithoutRaw && connectionOnly && streamRecorder == nil { return true }
         if streamRecorder?.lifecycle(event, mode:mode, uptime:Self.now) == true { return true }
         if !stopRequested { stop(reason:"lifecycleWriteFailed",message:"采集阶段记录未保存，已停止本轮。",failed:true) }
         return false
@@ -1140,7 +1377,7 @@ import Darwin
     private func startStreamRecorder(useSaved:Bool) {
         guard let evidence else { return }
         let id = evidence.id, root = StudioStorage.applicationSupport
-        let metadata = SpeedSessionMetadata(sessionID:id,captureBuild:evidence.captureBuild ?? "0.9.69-B97",
+        let metadata = SpeedSessionMetadata(sessionID:id,captureBuild:evidence.captureBuild ?? "0.9.80-B108",
             createdEpoch:evidence.createdEpoch,startUptime:evidence.startUptime,mode:connectionOnly ? "connectionOnly" : "speed")
         setupJob = Task {
             do {
@@ -1157,8 +1394,18 @@ import Darwin
                     stop(reason:request.reason,message:request.message,failed:request.failed,completed:request.completed)
                 } else { recorderPrepared(useSaved:useSaved) }
             } catch {
-                setupJob = nil; stopAfterSetup = nil
-                fail("无法建立采集文件，请检查手机空间后重试。",reason:"streamSetupFailed")
+                guard runToken == id else { return }
+                setupJob = nil
+                if let request = stopAfterSetup {
+                    stopAfterSetup = nil
+                    stop(reason:request.reason,message:request.message,failed:request.failed,completed:request.completed)
+                } else if connectionOnly {
+                    diagnosticWithoutRaw = true; self.evidence?.diagnosticWithoutRaw = true
+                    marker("storageUnavailable", "connectionOnly;noRawCapture;captureNotReady")
+                    recorderPrepared(useSaved: useSaved)
+                } else {
+                    fail("无法建立采集文件，请检查手机空间后重试。",reason:"streamSetupFailed")
+                }
             }
         }
     }
@@ -1186,7 +1433,7 @@ import Darwin
                 case "deniedOrRestricted": gpsStatus = "定位未授权"
                 case "reduced": gpsStatus = "未开启精确位置"
                 case "notDetermined": gpsStatus = "等待授权"
-                default: gpsStatus = ready.gpsReady ? "就绪" : "等待精度合适的定位"
+                default: gpsStatus = ready.gpsReady ? "样本就绪，质量待复核" : "等待精度合适的定位"
                 }
                 self.sensorHint = "GPS：" + gpsStatus + " · IMU：" + (ready.motionReady ? "就绪" : "等待样本")
                 self.progress = min(0.99, elapsed/SpeedRunPolicy.warmupLimit)
@@ -1321,6 +1568,7 @@ import Darwin
     // already lost records. Stop producers and preserve memory/file evidence.
     @discardableResult private func checkStreamHealth() -> Bool {
         guard !stopRequested else { return false }
+        if diagnosticWithoutRaw && connectionOnly && streamRecorder == nil { captureReady = false; return true }
         guard let metrics=streamRecorder?.metrics() else {captureReady=false;return false}
         guard !metrics.captureHealthy(now:Self.now) else { return true }
         captureReady=false
@@ -1364,16 +1612,16 @@ import Darwin
         }; ticker = timer; RunLoop.main.add(timer, forMode: .common)
     }
     private func arm(_ seconds: Double, _ action: @escaping () -> Void) {
-        deadline?.cancel(); let ticket = epoch
-        let work = DispatchWorkItem { [weak self] in guard let self, self.epoch == ticket, !self.stopRequested else { return }; self.deadline = nil; action() }
+        deadline?.cancel(); let ticket = epoch; let generation = UUID(); deadlineGeneration = generation
+        let work = DispatchWorkItem { [weak self] in guard let self, self.epoch == ticket, self.deadlineGeneration == generation, !self.stopRequested else { return }; self.deadline = nil; action() }
         deadline = work; DispatchQueue.main.asyncAfter(deadline: .now()+seconds, execute: work)
     }
     private func resetProtocol() {
         readinessJob?.cancel(); readinessJob = nil
         closeWindow(at:Self.now,outcome:"interrupted");sessionAuthenticated=false;captureReady=false;telemetryReady=false;responseAssociation = .init();linkStep = 0; pairingWait = nil; pairingSecondsLeft = 0; subscriptionRefreshPending = false
-        deadline?.cancel(); deadline = nil; writeWork?.cancel(); writeWork = nil; pollWork?.cancel(); pollWork = nil
+        deadline?.cancel(); deadline = nil; deadlineGeneration = UUID(); handshakeRetry = nil; writeWork?.cancel(); writeWork = nil; pollWork?.cancel(); pollWork = nil
         wire = nil; wireOffset = 0; writeWaiting = false; deferredFrames = []; lockedReplies = [:]; handshake = .none; transport.reset()
-        tx = nil; rx = nil; authParameter = nil; serial = nil; currentKey = nil; candidatesKeys = []; authSubmitted = false; previouslyConfirmedKey = nil
+        tx = nil; rx = nil; authParameter = nil; serial = nil; currentKey = nil; candidatesKeys = []; authCandidatesAtPre = []; authSubmitted = false; previouslyConfirmedKey = nil
     }
     private func releasePeer(then continuation: @escaping () -> Void) {
         // A stop during an in-flight release replaces its continuation, not the
@@ -1422,6 +1670,15 @@ import Darwin
         let completion = nextAfterDisconnect; nextAfterDisconnect = nil; completion?()
     }
     private func fail(_ message: String, reason: String) {
+        // SET/P timeout and interrupted setup are distinct from a rejected AUTH.
+        // Keep the candidate; expose explicit resume/replacement once saved.
+        if !rideHasStarted, !recoveryAfterRateFailure, !reuseProofInProgress,
+           reason != "systemPairingRemoved", (handshake == .pair || reason == "ownerDecisionTimeout" || reason == "pendingCandidateMissing") {
+            retryNeedsPair = lastValidatedTarget != nil
+            recommendOwnerAuthorization = retryNeedsPair && pendingDraftAvailable
+            marker("setupRecoveryAvailable", "candidateRetained;ownerDecisionRequired")
+        }
+        pairingRecovery.cancel()
         // Preserve the independent sensor experiment if a vehicle link cannot
         // be recovered. No further reads, pairing or reconnects in this run.
         if !stopRequested, !phoneOnlyRide, SpeedRunPolicy.canContinuePhoneOnly(rideStarted: rideHasStarted, elapsed: Self.now-rideStart, duration:plannedRideSeconds) {
@@ -1444,7 +1701,14 @@ import Darwin
             if stopAfterSetup == nil { stopAfterSetup = (reason,message,failed,completed) }
             return
         }
-        stopRequested = true; finishMessage = message; transport.quiesce(); durableAuthorizationVerified = false;captureReady=false;telemetryReady=false;healthTicker?.invalidate();healthTicker=nil
+        if reason != "localCredentialsCleanup" && reason != "systemPairingRemoved" && reason != "identityMismatch" && reason != "unsupportedProfile" {
+            restoreDraftRecoveryOffer()
+            if !failed, recommendOwnerAuthorization, retryNeedsPair, pendingDraftAvailable,
+               ["background","viewLeft","operatorStopped"].contains(reason) {
+                connectionFailureHint = "授权已中断，待确认候选已保留；停车后可继续同一份授权。"
+            }
+        }
+        pairingRecovery.cancel(); stopRequested = true; finishMessage = message; transport.quiesce(); durableAuthorizationVerified = false;captureReady=false;telemetryReady=false;healthTicker?.invalidate();healthTicker=nil
         if failed && !rideHasStarted { failureStep = guidanceStep; connectionFailureHint = message }
         rideDeadline?.cancel(); rideDeadline = nil
         if let originalIdleTimer { UIApplication.shared.isIdleTimerDisabled = originalIdleTimer; self.originalIdleTimer = nil }
@@ -1460,10 +1724,12 @@ import Darwin
             value.externalReference = SpeedReferenceCollector.shared.summary
             value.closeEvidence(at: Self.now, epoch: Date().timeIntervalSince1970, reason: completed && !phoneOnlyRide ? "completed" : (completed ? "phoneOnlyCompleted" : reason))
             finishedReport = value; reportIncomplete = value.incomplete
-            if let q = value.quality, value.rideSummary != nil {
-                resultHint = "骑行原厂车速 \(q.speedReplies) 条 · 有效 GPS \(q.gpsFreshUnique) 条 · IMU \(q.imuFreshUnique) 条"
+            if value.hasIncompleteSpeedPreview && value.rideSummary != nil {
+                resultHint = "骑行记录已保留；摘要只含部分样本，请导出 ZIP 进行全量统计。"
+            } else if let q = value.quality, value.rideSummary != nil {
+                resultHint = "骑行摘要 · 原厂车速 \(q.speedReplies) 条 · GPS \(q.gpsFreshUnique) 条 · IMU \(q.imuFreshUnique) 条"
                 if let coverage = value.coverage, coverage.gpsCalibrationSamples < q.gpsFreshUnique { resultHint += " · 部分 GPS 精度不足" }
-                if q.lowSpeedOnly { resultHint += " · 25 km/h 以上读数未验证" }
+                if q.lowSpeedOnly { resultHint += " · 较高速度区间证据不足（不必为测试加速）" }
             } else { resultHint = connectionFailureHint.isEmpty ? "停车及连接证据已保留 · 未完成骑行测试" : "本轮未进入骑行采集，已保留故障诊断。" }
         }
         canRetry = false; set(finishedReport == nil ? (failed ? .failed : .finished) : .saving, message)
@@ -1510,7 +1776,7 @@ import Darwin
         selected = nil; target = nil; lastValidatedTarget = nil; retryTarget = nil; peer = nil; peripherals = [:]; scanEvidence = [:]; candidates = []
         latestSpeed = nil; observedSpeed = nil; lastReceivedUptime = nil; vehicleName = ""
         liveVehicle.invalidateFreshness(); livePower.invalidateFreshness(); liveLatency = nil
-        retryNeedsPair = false; forcePairPrompt = false; continueAfterValidation = false
+        retryNeedsPair = false; unacknowledgedDraftOnly = false; recommendOwnerAuthorization = false; forcePairPrompt = false; pairingRecovery.cancel(); pendingDraftAvailable = false; resumeDraftPrompt = false; continueAfterValidation = false
         do {
             switch operation {
             case .vehicle(let target):
@@ -1537,11 +1803,30 @@ import Darwin
     }
     func retry() { guard !claimed, !saving, !checkingExport, !clearingCredentials else { return }; retryTarget = lastValidatedTarget; let mode = connectionOnly; begin(connectionOnly: mode) }
     func retryPairing() {
-        guard !claimed, !saving else { return }
+        guard offersRepair, !checkingExport, !clearingCredentials else { return }
         retryTarget = lastValidatedTarget; let mode = connectionOnly; begin(connectionOnly: mode, forceRepair: true)
     }
     func chooseOther() { guard !claimed, !saving else { return }; retryTarget = nil; begin(connectionOnly: connectionOnly, useSaved: false) }
-    var offersRepair: Bool { retryNeedsPair && !claimed && !saving }
+    var offersRepair: Bool { retryNeedsPair && !claimed && !saving && !originalNeedsSaving && !checkingExport && !clearingCredentials }
+    var prefersRepair: Bool { offersRepair && recommendOwnerAuthorization }
+    var offersResumeDraft: Bool { offersRepair && pendingDraftAvailable && pendingAuthorizationTarget() != nil }
+    var isResumeDraftDecision: Bool { phase == .needsPairing && resumeDraftPrompt }
+    var isReplacementDecision: Bool { phase == .needsPairing && forcePairPrompt }
+    var lastConnectionSummary: String? {
+        guard let report = finishedReport else { return nil }
+        let authenticated = report.authVerified
+        let telemetry = report.proofs?["telemetryVerified"] != nil
+        let storage = report.proofs?["captureHealthy"] != nil
+        return "本轮曾验证：认证 \(authenticated ? "通过" : "未通过") · 车速 \(telemetry ? "通过" : "未通过") · 写盘 \(storage ? "通过" : "未通过")。当前连接已结束。"
+    }
+    var identityRecoveryNeeded: Bool { finishedReport?.stopReason == "identityMismatch" && !claimed && !saving }
+    var publicDiagnosticJSON: String? { finishedReport.flatMap { try? SpeedPublicDiagnostic(report: $0).json() } }
+    func retryPendingAuthorization() {
+        guard offersResumeDraft else { return }
+        guard let record = pendingAuthorizationTarget() else { return }
+        retryTarget = record
+        begin(connectionOnly: connectionOnly, resumeDraft: true)
+    }
     private func endSaveLease() {
         guard saveLease != .invalid else { return }
         let owned = saveLease; saveLease = .invalid; UIApplication.shared.endBackgroundTask(owned)
@@ -1550,7 +1835,7 @@ import Darwin
         // Extended captures already have periodic durable raw checkpoints. Avoid
         // rewriting a full preview every five seconds throughout a two-hour run.
         let interval = rideHasStarted && plannedRideSeconds > SpeedRunPolicy.rideSeconds ? 120 : SpeedRunPolicy.checkpointInterval
-        guard !stopRequested, checkpointJob == nil, var snapshot = evidence,
+        guard !diagnosticWithoutRaw, !stopRequested, checkpointJob == nil, var snapshot = evidence,
               force || Self.now-lastCheckpointAt >= interval else { return }
         lastCheckpointAt = Self.now
         sensors.populate(&snapshot)
@@ -1705,11 +1990,18 @@ import Darwin
 
 extension SpeedVehicleConnection {
     func retryAutomaticRadioIfReady() {
-        guard (radioWait || (identityWait && protectedDataAvailable)), !claimed, !saving, !originalNeedsSaving, !clearingCredentials,
+        guard !recommendOwnerAuthorization, (radioWait || (identityWait && protectedDataAvailable)), !claimed, !saving, !originalNeedsSaving, !clearingCredentials,
               UIApplication.shared.applicationState == .active,
               UserDefaults.standard.object(forKey:"trace.speed.autoConnectOnLaunch") as? Bool != false,
-              Self.savedIdentityStatus == .available else { return }
-        if radioWait, transport.managerState(central) != .poweredOn { return }
+              Self.automaticEntryStatus == .available else { return }
+        if radioWait {
+            guard canResumeRememberedConnection else {
+                // A different vehicle was being selected/authorized. Do not
+                // silently start a new session with the globally saved car.
+                radioWait = false; transport.detach(central); central = nil; return
+            }
+            guard transport.managerState(central) == .poweredOn else { return }
+        }
         radioWait = false; identityWait = false; protectedDataAvailable = false
         begin(connectionOnly:connectionOnly)
     }
@@ -1753,15 +2045,6 @@ extension SpeedVehicleConnection {
             }
         }
         startScan()
-        if target == nil && selected == nil {
-            // First use may have no broadcast (e.g. phone already connected).
-            // These are user-selectable candidates, not authenticated vehicles.
-            for item in connected.prefix(24) {
-                guard let name = transport.withIO({ item.name }), !name.isEmpty else { continue }
-                peripherals[item.identifier] = item
-                candidates.append(.init(id: item.identifier, name: name, signal: 0, model: nil, version: nil, serialHint: nil))
-            }
-        }
     }
     func transportDiscovered(_ central:CBCentralManager,item:CBPeripheral,manufacturer:Data?,name:String?,connectable:Bool?,signal:Int) {
         guard central === self.central, claimed, !stopRequested, phase == .scanning else { return }
@@ -1769,7 +2052,16 @@ extension SpeedVehicleConnection {
         var discovery = scanEvidence[item.identifier] ?? DiscoveryEvidence()
         discovery.merge(manufacturerData:manufacturer,localName:name,isConnectable:connectable)
         scanEvidence[item.identifier] = discovery
-        guard discovery.isEligible, let adv = discovery.advertisement else { return }
+        guard discovery.isEligible, let adv = discovery.advertisement else {
+            // A checksum-verified unsupported protocol revokes a previously
+            // eligible row (including a system-inventory fallback). Missing or
+            // malformed packets alone do not revoke verified evidence.
+            if let adv = discovery.advertisement, !adv.canAttemptLocalAuthentication {
+                candidates.removeAll { $0.id == item.identifier }
+                peripherals.removeValue(forKey: item.identifier)
+            }
+            return
+        }
         let value = Candidate(id: item.identifier, name: discovery.localName, signal: signal,
             model: adv.model, version: adv.protocolVersion, serialHint: adv.rawTLVs.first(where: {$0.type == 1})?.value)
         peripherals[item.identifier] = item
@@ -1779,8 +2071,28 @@ extension SpeedVehicleConnection {
         }
         if target == nil, let selected, selected.id == value.id { select(value); return }
         guard target == nil, selected == nil else { return }
-        if let i = candidates.firstIndex(where: {$0.id == item.identifier}) { if candidates[i].name != value.name || abs(candidates[i].signal-value.signal) >= 5 { candidates[i] = value } }
-        else if candidates.count < 24 { candidates.append(value) }
+        if let i = candidates.firstIndex(where: {$0.id == item.identifier}) {
+            let old = candidates[i]
+            if old.name != value.name || old.model != value.model || old.version != value.version ||
+                old.serialHint != value.serialHint || abs(old.signal-value.signal) >= 5 { candidates[i] = value }
+        } else if candidates.count < 24 { candidates.append(value) }
+    }
+    // From Play B146: an explicit system bond error is distinct from silent AUTH.
+    private func systemPairingWasRemoved(_ error: Error?) -> Bool {
+        #if canImport(CoreBluetooth)
+        guard let error else { return false }
+        let ns = error as NSError
+        return ns.domain == CBErrorDomain && ns.code == CBError.Code.peerRemovedPairingInformation.rawValue
+        #else
+        return false
+        #endif
+    }
+    private func stopForSystemPairingFailure(_ error: Error?) -> Bool {
+        guard systemPairingWasRemoved(error) else { return false }
+        retryNeedsPair = false
+        marker("systemPairingRemoved", "explicitCoreBluetoothError;appCredentialRetained")
+        fail("iOS 报告车辆的系统配对记录已失效。先在系统蓝牙设置重新连接；必要时仅忽略这台车辆后重连。Trace 授权已保留。", reason:"systemPairingRemoved")
+        return true
     }
     func centralManager(_ central: CBCentralManager, didConnect item: CBPeripheral) {
         guard central === self.central, item === peer, !stopRequested, nextAfterDisconnect == nil else { return }
@@ -1789,6 +2101,7 @@ extension SpeedVehicleConnection {
     func centralManager(_ central: CBCentralManager, didFailToConnect item: CBPeripheral, error: Error?) {
         guard central === self.central, item === peer else { return }
         if nextAfterDisconnect != nil { finishRelease(); return }
+        if stopForSystemPairingFailure(error) { return }
         if let error { let e = error as NSError; marker("systemBLEError", "domain=\(e.domain);code=\(e.code)") }
         transport.detach(item); peer = nil
         if recoverLink(reason: "connectFailed") { return }
@@ -1797,6 +2110,7 @@ extension SpeedVehicleConnection {
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral item: CBPeripheral, error: Error?) {
         guard central === self.central, item === peer else { return }
         if nextAfterDisconnect != nil { finishRelease(); return }
+        if stopForSystemPairingFailure(error) { return }
         if let error { let e = error as NSError; marker("systemBLEError", "domain=\(e.domain);code=\(e.code)") }
         // A local disconnect callback proves this local connection ended even
         // when another app still holds the underlying physical connection.
@@ -1815,12 +2129,14 @@ extension SpeedVehicleConnection {
 extension SpeedVehicleConnection {
     func peripheral(_ item: CBPeripheral, didDiscoverServices error: Error?) {
         guard item === peer, !stopRequested, handshake == .discover else { return }
+        if stopForSystemPairingFailure(error) { return }
         let identifier=service
         guard error == nil, let service = transport.withIO({ item.services?.first(where: {$0.uuid == identifier}) }) else { if !recoverLink(reason: "serviceMissing") { fail("此设备未提供已支持的九号服务。", reason: "serviceMissing") }; return }
         let identifiers=[txUUID,rxUUID]; transport.withIO { item.discoverCharacteristics(identifiers, for: service) }
     }
     func peripheral(_ item: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         guard item === peer, !stopRequested, handshake == .discover else { return }
+        if stopForSystemPairingFailure(error) { return }
         let characteristics=transport.withIO { service.characteristics }
         guard error == nil, service.uuid == self.service,
             let write = characteristics?.first(where: {$0.uuid == txUUID}),
@@ -1834,8 +2150,7 @@ extension SpeedVehicleConnection {
         if properties.contains(.write) {supportedAcknowledgements.append(true)}
         let unacknowledgedMax = transport.maximumWriteLength(item,withResponse:false) ?? 0
         let acknowledgedMax = transport.maximumWriteLength(item,withResponse:true) ?? 0
-        let wholeFrameAdvantage = plannedAuthKey == nil && !conservative && unacknowledgedMax < 45 && acknowledgedMax >= 45
-        writeWithResponse = !properties.contains(.writeWithoutResponse) || ((preferAcknowledgedWrite || wholeFrameAdvantage) && properties.contains(.write))
+        writeWithResponse = !properties.contains(.writeWithoutResponse)
         handshake = .subscribe; linkStep = 2
         transport.configure(tx:write,rx:notify,withResponse:writeWithResponse,conservative:conservative)
         if !rideInProgress { status = "车辆读写通道已找到，正在订阅回包。" }
@@ -1850,6 +2165,7 @@ extension SpeedVehicleConnection {
     }
     func peripheral(_ item: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
         guard item === peer, characteristic === rx, !stopRequested, nextAfterDisconnect == nil else { return }
+        if stopForSystemPairingFailure(error) { return }
         if error == nil && handshake == .subscribe && subscriptionRefreshPending {
             guard !transport.notifying(characteristic) else { return }
             subscriptionRefreshPending = false

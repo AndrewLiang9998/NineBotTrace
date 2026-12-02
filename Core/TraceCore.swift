@@ -396,6 +396,13 @@ struct Recorder {
     }
 }
 enum UploadPolicy {
+    static var maintainerUploadEnabled: Bool {
+        #if TRACE_PRIVATE_REPORT_UPLOAD
+        return true
+        #else
+        return false
+        #endif
+    }
     static let repoID: Int64 = 1469532741
     static let repo = "AndrewLiang9998/NineBotTrace"
     static let root = URL(string:"https://api.github.com/repos/AndrewLiang9998/NineBotTrace")!

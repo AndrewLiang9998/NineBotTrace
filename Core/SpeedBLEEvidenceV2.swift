@@ -329,8 +329,8 @@ struct HandshakeRecoveryPlanner: Sendable {
         // Prefer the negotiated/last-known good framing, change one dimension
         // at a time. Explicitly rejected credentials are never retried.
         var modes: [Mode] = []
-        for conservative in [current.conservative, !current.conservative] {
-            for ack in [current.acknowledged, !current.acknowledged] where supportedAcknowledgements.contains(ack) {
+        for ack in [current.acknowledged, !current.acknowledged] where supportedAcknowledgements.contains(ack) {
+            for conservative in [current.conservative, !current.conservative] {
                 let m = Mode(conservative:conservative,acknowledged:ack)
                 if !modes.contains(m) { modes.append(m) }
             }
@@ -387,6 +387,20 @@ struct SpeedVehicleProfile: Sendable, Equatable {
         return legacyUART.protocolVersions.contains(version) ? legacyUART : nil
     }
     func permitsRead(_ register: UInt8) -> Bool { readRegisters.contains(register) }
+}
+
+/// Data-driven active-read admission. Other models can still use passive tools.
+/// A protocol version alone never identifies a compatible model. The user must
+/// confirm the current model or have a matching persisted profile binding.
+struct SpeedVehicleProfileCatalog {
+    enum Support: String, Codable { case ownerConfirmedCandidate, passiveOnly, unsupportedProtocol }
+    struct Entry { let model: String; let support: Support; let profile: SpeedVehicleProfile }
+    static let entries = [Entry(model: "MMAX2", support: .ownerConfirmedCandidate, profile: .mmax2)]
+    static func activeProfile(version: UInt8?, ownerConfirmed: Bool, systemInventory: Bool = false) -> SpeedVehicleProfile? {
+        guard ownerConfirmed, let entry = entries.first, let version else { return nil }
+        guard entry.profile.protocolVersions.contains(version) || (version == 0 && systemInventory) else { return nil }
+        return entry.profile
+    }
 }
 
 struct SpeedCaptureWindow: Codable, Sendable, Equatable {

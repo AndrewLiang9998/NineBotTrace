@@ -1,4 +1,4 @@
-// Adapted from user-provided NineBotPlay B119 VehicleWake sources.
+// V2 frame/crypto and authentication attempt policy from user-provided NineBotPlay B146 VehicleWake sources.
 // See Verification/B83/Reuse.md and the retained upstream license.
 import Foundation
 import CommonCrypto
@@ -12,8 +12,9 @@ private func CWL(_ text: String, _ args: [String] = []) -> String {
 
 // Original: NinebotWakeVehicleBLEFrame.swift
 
-/// Prefer a complete negotiated write. Compatibility fragmentation is
-/// selected on a fresh link only; cipher counters belong to complete frames.
+/// Keep the normal negotiated write path. Only a fresh handshake after an
+/// inconclusive AUTH uses BLE 4.0-sized fragments; the cipher still encrypts
+/// one complete protocol frame, so fragments never consume extra counters.
 enum VehicleBLEWritePolicy {
     static let fragmentDelay = 0.01
     static func maximumFragmentLength(negotiatedMaximum: Int, conservative: Bool) -> Int {
@@ -22,17 +23,111 @@ enum VehicleBLEWritePolicy {
     }
 }
 
+// Original: NinebotWakeVehicleAuthenticationAttempts.swift (B146, verbatim except import above)
+/// Keep verified rejections separate from unanswered exchanges. Each saved key
+/// gets one normal handshake and at most one fresh handshake with conservative
+/// UART fragments. Neither silence nor a link loss proves that a key is wrong.
+public struct VehicleAuthenticationAttempts {
+    public static let maximumUnconfirmedRounds = 2
+    private var rejected = Set<Data>()
+    private var unconfirmed = Set<Data>()
+    private var unconfirmedRounds: [Data: Int] = [:]
+    public init() {}
+
+    public var hasUnconfirmedCandidate: Bool {
+        unconfirmed.contains { !rejected.contains($0) && rounds(for: $0) < Self.maximumUnconfirmedRounds }
+    }
+
+    public func allExplicitlyRejected(from candidates: [Data]) -> Bool {
+        !candidates.isEmpty && candidates.allSatisfy { rejected.contains($0) }
+    }
+
+    public func hasRetryableCandidate(from candidates: [Data]) -> Bool {
+        candidates.contains { !rejected.contains($0) && rounds(for: $0) < Self.maximumUnconfirmedRounds }
+    }
+
+    public func requiresConservativeWrite(for key: Data) -> Bool { rounds(for: key) > 0 }
+
+    private func rounds(for key: Data) -> Int { unconfirmedRounds[key, default: 0] }
+
+    public mutating func reopenUnconfirmedRoundIfNeeded(from candidates: [Data]) {
+        guard remaining(from: candidates).isEmpty else { return }
+        unconfirmed.removeAll()
+    }
+
+    public mutating func markUnconfirmed(_ key: Data) {
+        guard !rejected.contains(key) else { return }
+        // Failure handling can observe both a timeout and its disconnect.
+        // Count that physical attempt once, until a fresh round is opened.
+        if unconfirmed.insert(key).inserted {
+            unconfirmedRounds[key] = min(Self.maximumUnconfirmedRounds, rounds(for: key) + 1)
+        }
+    }
+
+    public func remaining(from candidates: [Data]) -> [Data] {
+        var seen = Set<Data>()
+        return candidates.filter {
+            !rejected.contains($0) && !unconfirmed.contains($0)
+                && rounds(for: $0) < Self.maximumUnconfirmedRounds && seen.insert($0).inserted
+        }
+    }
+
+    public mutating func reject(_ key: Data) {
+        rejected.insert(key)
+        unconfirmed.remove(key)
+    }
+}
+
+/// Same-link PRE/AUTH retry policy shared by both phases. Based on the
+/// actual Play B146 scheduleHandshakeRetry implementation; no new credentials, commands or crypto.
+/// Time is monotonic; a busy write never consumes another attempt.
+struct SpeedHandshakeRetryPolicy {
+    enum Action: Equatable { case wait, resend, noReply, writeBlocked }
+    static let maximumAttempts = 3
+    static let retryInterval = 3.0
+    static let maximumDuration = 12.0
+    let started: Double
+    private(set) var attempts = 0
+    private(set) var completedAt: Double?
+    private(set) var queuedAt: Double?
+    mutating func noteSend(at now: Double) {
+        attempts += 1; queuedAt = now; completedAt = nil
+    }
+    mutating func noteCompletion(at now: Double) {
+        guard let queuedAt, now >= queuedAt else { return }
+        completedAt = now
+    }
+    func action(at now: Double, busy: Bool) -> Action {
+        guard now >= started else { return .wait }
+        if now-started >= Self.maximumDuration {
+            return busy || completedAt == nil ? .writeBlocked : .noReply
+        }
+        guard !busy, let completedAt, now-completedAt >= Self.retryInterval else { return .wait }
+        return attempts < Self.maximumAttempts ? .resend : .noReply
+    }
+    func nextDelay(at now: Double, busy: Bool) -> Double {
+        let remaining = max(0.01, started + Self.maximumDuration - now)
+        guard !busy, let completedAt else { return min(0.15, remaining) }
+        return min(remaining, max(0.01, completedAt + Self.retryInterval - now))
+    }
+}
+
 // One owner-confirmed candidate, bounded waiting, and no extension from repeated
 // pending acknowledgements. No acknowledgement is not evidence of rejection.
 struct SpeedPairingWaitPolicy {
-    enum Action: Equatable { case wait, resend, noReply, confirmationTimeout }
+    enum Action: Equatable { case wait, resend, noReply, writeBlocked, confirmationTimeout }
     let started: Double
     private(set) var promptAt: Double?
     private(set) var attempts = 0
+    private(set) var submittedAttempts = 0
+    // Match B151's initial send + seven 2-second retries. Once the vehicle
+    // requests physical confirmation, retain the same candidate for 60 s.
     static let retryInterval = 2.0
-    static let replyWindow = 24.0
+    static let maximumInitialSends = 8
+    static let replyWindow = 16.0
     static let confirmationWindow = 60.0
     mutating func noteSend() { attempts += 1 }
+    mutating func noteCompletion() { if submittedAttempts < attempts { submittedAttempts += 1 } }
     @discardableResult mutating func notePrompt(at now: Double) -> Bool {
         guard promptAt == nil, now >= started, now-started < Self.replyWindow else { return false }
         promptAt = now; return true
@@ -41,8 +136,12 @@ struct SpeedPairingWaitPolicy {
         max(0, (promptAt.map { $0 + Self.confirmationWindow } ?? started + Self.replyWindow)-now)
     }
     func action(at now: Double, busy: Bool) -> Action {
-        if remaining(at: now) <= 0 { return promptAt == nil ? .noReply : .confirmationTimeout }
-        return (busy || promptAt != nil || attempts >= 3) ? .wait : .resend
+        if remaining(at: now) <= 0 {
+            if promptAt != nil { return .confirmationTimeout }
+            return busy || submittedAttempts == 0 || submittedAttempts < attempts ? .writeBlocked : .noReply
+        }
+        if busy || (promptAt == nil && attempts >= Self.maximumInitialSends) { return .wait }
+        return .resend
     }
 }
 
@@ -128,8 +227,7 @@ public final class VehicleBLEFrameAssembler {
     }
 }
 
-// Original: NinebotWakeV2Crypto.swift
-
+// Original: NinebotWakeV2Crypto.swift (B146; unchanged implementation)
 public enum V2CryptoError: Error, LocalizedError, Equatable {
     case invalidAuthParameter
     case authenticationFailed
@@ -495,6 +593,10 @@ struct NinebotWakeCredentialRecord: Codable, Equatable {
     var pendingKey: Data?
     var pendingWriteAcknowledged = false
 
+    /// A write-ahead draft is not proof that the vehicle accepted a password.
+    var hasUnacknowledgedDraftOnly: Bool {
+        confirmedKey == nil && pendingKey != nil && !pendingWriteAcknowledged
+    }
     var authenticationCandidates: [Data] {
         var result: [Data] = []
         if let pendingKey { result.append(pendingKey) }
@@ -610,8 +712,9 @@ struct NinebotVehicleKeyStore {
     /// both the original confirmed key and the write-ahead candidate.
     func confirmAuthentication(_ key: Data, for id: UUID) throws {
         var record = try load(for: id)
+        let previous = record
         try record.confirm(key)
-        try save(record, for: id)
+        if record != previous { try save(record, for: id) }
     }
 
     // Synchronous durable identity index. Unlike UserDefaults, it is committed

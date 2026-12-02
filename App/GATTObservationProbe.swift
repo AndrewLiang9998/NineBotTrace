@@ -904,7 +904,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
 
         writer.append([
             "type": "session_start",
-            "tool": "NineBotTrace-GATT-0.9.69-B97",
+            "tool": "NineBotTrace-GATT-0.9.80-B108",
             "candidateRevision": "MultiEndpoint-r14-polish-origin",
             "epochSeconds": Date().timeIntervalSince1970,
             "deviceName": device.name,
@@ -1364,7 +1364,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
             }
         }
         let payload: [String: Any] = [
-            "tool": "NineBotTrace-GATT-0.9.69-B97",
+            "tool": "NineBotTrace-GATT-0.9.80-B108",
             "note": "手机摘要仅供快速预览，最终分析请使用已保存 JSONL 原件和 .sha256.json 校验文件，并检查观察范围是否截断。",
             "device": connectedDeviceName,
             "subscribedCount": subscribedChars.count,
@@ -1464,7 +1464,7 @@ final class GATTObservationController: NSObject, ObservableObject, CBCentralMana
         }
         writer.append([
             "type": "session_start",
-            "tool": "NineBotTrace-GATT-0.9.69-B97",
+            "tool": "NineBotTrace-GATT-0.9.80-B108",
             "candidateRevision": "MultiEndpoint-r14-polish-origin",
             "epochSeconds": Date().timeIntervalSince1970,
             "deviceName": deviceName,
@@ -1902,10 +1902,10 @@ struct GATTHandlebarLabView: View {
                         characteristicsDisclosure
                     }
                 }
-                if !controller.savedHistoryFiles.isEmpty {
+                if [0, 8].contains(phaseStep) && !controller.savedHistoryFiles.isEmpty {
                     historyFilesDisclosure
                 }
-                if controller.historyLoading {
+                if [0, 8].contains(phaseStep) && controller.historyLoading {
                     ProgressView("正在检查历史文件…").font(.caption)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("gatt.historyLoading")
@@ -2026,7 +2026,7 @@ struct GATTHandlebarLabView: View {
                 Text("文件写入或校验出现 \(controller.writeErrors) 次异常。可导出已保留文件排查，请勿当作完整证据。")
                     .font(.caption2).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
             }
-            HStack(spacing: 10) {
+            if [0, 8].contains(phaseStep) {
                 Button {
                     copyFeedback = ""
                     controller.startScan()
@@ -2038,16 +2038,15 @@ struct GATTHandlebarLabView: View {
                 .disabled(![0, 8].contains(phaseStep))
                 .accessibilityIdentifier("gatt.search")
 
-                if ![0, 8, 9].contains(phaseStep) {
+            } else if phaseStep != 9 {
                     Button(role: .destructive) {
                         controller.stopAll(reason: "user_stopped")
                     } label: {
                         Text(phaseStep == 1 ? "停止搜索" : "断开并保存")
                     }
                     .buttonStyle(.bordered)
-                }
             }
-            if controller.totalNotifications > 0 || !controller.exportBundleURLs.isEmpty {
+            if [0, 8].contains(phaseStep) && (controller.totalNotifications > 0 || !controller.exportBundleURLs.isEmpty) {
                 VStack(spacing: 8) {
                     Button {
                         guard controller.phase == .idle || isDisconnected else { return }

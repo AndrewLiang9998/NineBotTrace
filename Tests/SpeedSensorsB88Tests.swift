@@ -269,3 +269,78 @@ extension SpeedSensorsB88Tests {
         XCTAssertEqual(buffer.extendedSummary().rawAccelerometer.uniqueSamples,1)
     }
 }
+
+
+extension SpeedSensorsB88Tests {
+    // Real production writer: the preview must stop growing without freezing
+    // live state or falsely reporting a sensor interruption.
+    func testR4LiveHealthBeyondPreviewCapacity() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("r4-live-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var limits = SpeedStreamRecorder.Limits(); limits.reserveBytes = 0
+        let recorder = try SpeedStreamRecorder(root: root, sessionID: UUID(), limits: limits)
+        let buffer = SpeedSensorBuffer(motionLimit: 32)
+        buffer.attach(recorder); buffer.beginLiveWindow(at: 1)
+        let ticket = buffer.begin()
+        for i in 0..<60000 {
+            let t = 1 + Double(i) / 100
+            buffer.append(motion(t), ticket: ticket)
+            if i % 200 == 0 { try recorder.flush() }
+        }
+        try recorder.flush()
+        let live = buffer.liveSnapshot(at: 601.01, available: true)
+        XCTAssertEqual(buffer.snapshot().0.count, 32)
+        XCTAssertEqual(buffer.snapshot().1, 59968)
+        XCTAssertEqual(live.state, .receiving)
+        XCTAssertEqual(live.validCount, 60000)
+        XCTAssertEqual(live.omitted, 0)
+        XCTAssertEqual(live.recentHz ?? -1, 100, accuracy: 0.001)
+        XCTAssertEqual(recorder.metrics().durableCounts["DeviceMotion"], 60000)
+        buffer.stop()
+        XCTAssertTrue(try recorder.finish().complete)
+    }
+    func testR4GPSAdmissionAndStrictSourcePolicy() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("r4-gps-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var limits = SpeedStreamRecorder.Limits(); limits.reserveBytes = 0
+        let recorder = try SpeedStreamRecorder(root: root, sessionID: UUID(), limits: limits)
+        let buffer = SpeedSensorBuffer(); buffer.attach(recorder)
+        let ticket = buffer.begin()
+        var location = gps(1, speed: 20).location
+        XCTAssertFalse(SpeedSensorReadiness.gpsStrictReferenceCandidate(location))
+        location.simulatedBySoftware = false; location.producedByAccessory = false
+        XCTAssertTrue(SpeedSensorReadiness.gpsStrictReferenceCandidate(location))
+        location.producedByAccessory = true
+        XCTAssertFalse(SpeedSensorReadiness.gpsStrictReferenceCandidate(location))
+        location.producedByAccessory = false
+        var poor = B82RideEvidence.Location(sampleEpoch: location.sampleEpoch, receivedEpoch: location.receivedEpoch,
+            receivedUptime: location.receivedUptime, speedMPS: location.speedMPS, speedAccuracyMPS: location.speedAccuracyMPS,
+            horizontalAccuracyM: 31, courseDegrees: 0, courseAccuracyDegrees: 3)
+        poor.preciseAuthorization = true; poor.simulatedBySoftware = false; poor.producedByAccessory = false
+        XCTAssertFalse(SpeedSensorReadiness.gpsStrictReferenceCandidate(poor))
+        XCTAssertTrue(buffer.appendGPS(gps(1), ticket: ticket))
+        buffer.stop()
+        XCTAssertFalse(buffer.appendGPS(gps(2), ticket: ticket))
+        XCTAssertTrue(try recorder.finish().complete)
+        let next = buffer.begin()
+        XCTAssertFalse(buffer.appendGPS(gps(3), ticket: next))
+    }
+    func testR4NoSinkCannotQualifyLiveMotion() {
+        let buffer = SpeedSensorBuffer(motionLimit: 32)
+        buffer.beginLiveWindow(at: 1)
+        let ticket = buffer.begin()
+        for i in 0..<100 { buffer.append(motion(1 + Double(i)/100), ticket: ticket) }
+        XCTAssertFalse(buffer.liveSnapshot(at: 2.01, available: true).state == .receiving)
+        XCTAssertTrue(buffer.recent().isEmpty)
+        XCTAssertEqual(buffer.snapshot().0.count, 32)
+    }
+    func testR4SameSampleTimeCannotInflateLiveHz() {
+        var signal = SpeedLiveAccumulator(); signal.reset(at: 1)
+        for i in 0..<1000 {
+            signal.record(sample: 1 + Double(i/10)/100, received: 2.0, usable: true, retained: true, identity: Double(i))
+        }
+        let status = signal.snapshot(now: 2.01, freshFor: 3, active: true)
+        XCTAssertEqual(status.validCount, 1000)
+        XCTAssertEqual(status.recentHz ?? -1, 100, accuracy: 0.001)
+    }
+}

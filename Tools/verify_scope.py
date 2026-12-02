@@ -90,7 +90,8 @@ assert p.get("NSHumanReadableCopyright") == "NineBotTrace · Original project: "
 assert f'maintainer: "{maintainer}"' in identity and f'repository: "{repository}"' in identity
 assert f'version: "{p["CFBundleShortVersionString"]}", build: "{p["CFBundleVersion"]}"' in identity
 assert "TraceProjectIdentity.current" in (root/"App/NineBotTraceApp.swift").read_text(encoding="utf-8")
-assert "studio.home.source" in (root/"App/CaptureStudioView.swift").read_text(encoding="utf-8")
+assert "home.tools" in (root/"App/CaptureStudioView.swift").read_text(encoding="utf-8")
+assert "home.aboutSource" in (root/"App/NineBotTraceApp.swift").read_text(encoding="utf-8") and "NavigationLink { TraceProjectAboutView() }" in (root/"App/NineBotTraceApp.swift").read_text(encoding="utf-8")
 assert "generator: TraceProjectIdentity.current" in (root/"Core/EvidenceBundle.swift").read_text(encoding="utf-8")
 for name in ("ATTRIBUTION.md", "CITATION.cff"):
     notice = (root/name).read_text(encoding="utf-8")

@@ -48,21 +48,43 @@ struct SpeedRateSummary: Codable, Sendable, Equatable {
     let stable: Bool
     static func calculate(rate: Int, elapsed: Double, reads: [SpeedReadObservation], speedRegister:UInt8 = 0x26) -> Self {
         let speed = reads.filter { $0.register == speedRegister }
-        let replies = speed.filter { $0.result == "accepted" && $0.value != nil }
+        let unique = Dictionary(grouping: speed, by: \.id)
+        let single = unique.values.filter { $0.count == 1 }.compactMap(\.first)
+        // Count actual distinct host receipts, not repeated IDs or callback batches.
+        let replies = single.filter { r in
+            guard r.result == "accepted", let v = r.value, v.isFinite, (0...300).contains(v),
+                  let sent = r.submittedUptime, let received = r.receivedUptime,
+                  r.queuedUptime.isFinite, r.queuedUptime >= 0, sent >= r.queuedUptime,
+                  received >= sent, r.latencyMS != nil else { return false }
+            return true
+        }.sorted { ($0.receivedUptime ?? 0) < ($1.receivedUptime ?? 0) }
         let latency = replies.compactMap(\.latencyMS).sorted()
         func quantile(_ p: Double) -> Double? {
             guard !latency.isEmpty else { return nil }
             return latency[max(0, min(latency.count - 1, Int(ceil(Double(latency.count) * p)) - 1))]
         }
         let values = replies.compactMap(\.value)
-        let changed = zip(values, values.dropFirst()).filter { $0.0 != $0.1 }.count
-        let measured = elapsed > 0 ? Double(replies.count) / elapsed : 0
-        let sent = speed.filter { $0.submittedUptime != nil }.count
-        // Fail closed: no higher rate if a request timed out/was rejected,
-        // insufficient samples, or effective throughput is under 85% of target.
-        let stable = rate > 0 && elapsed.isFinite && elapsed > 0 && sent >= 8 && latency.count == replies.count && replies.count == sent && replies.count == speed.count && measured >= Double(rate) * 0.85 && (quantile(0.95) ?? .infinity) <= 1000 / Double(rate)
-        return Self(targetHz: rate, elapsed: elapsed, sent: sent, received: replies.count, changed: changed,
-                    actualHz: measured, p50MS: quantile(0.5), p95MS: quantile(0.95), p99MS: quantile(0.99), stable: stable)
+        let times = replies.compactMap(\.receivedUptime)
+        let distinct = Set(times).count
+        let changed = distinct == times.count ? zip(values, values.dropFirst()).filter { $0.0 != $0.1 }.count : 0
+        let measured = elapsed.isFinite && elapsed > 0 ? Double(distinct) / elapsed : 0
+        let sent = single.filter { $0.submittedUptime != nil }.count
+        let gaps = zip(times,times.dropFirst()).map { $1-$0 }
+        let span = (times.last ?? 0) - (times.first ?? 0)
+        let chronological = replies.sorted { ($0.submittedUptime ?? 0) < ($1.submittedUptime ?? 0) }
+        let overlap = zip(chronological,chronological.dropFirst()).contains { pair in
+            (pair.1.submittedUptime ?? 0) + 0.000001 < (pair.0.receivedUptime ?? 0)
+        }
+        // A concentrated burst cannot pass the steady-rate gate.
+        let validWindow = rate > 0 && elapsed.isFinite && elapsed > 0 && sent >= 8
+        let uniqueReceipts = unique.count == speed.count && distinct == replies.count && !overlap
+        let allAnswered = latency.count == replies.count && replies.count == sent && sent == speed.count
+        let sustained = measured.isFinite && measured >= Double(rate) * 0.85 && span >= elapsed * 0.75
+        let withinGap = rate > 0 && (gaps.max() ?? .infinity) <= max(0.1, 2.5 / Double(rate))
+        let withinLatency = rate > 0 && (quantile(0.95) ?? .infinity) <= 1000 / Double(rate)
+        let stable = validWindow && uniqueReceipts && allAnswered && sustained && withinGap && withinLatency
+        return Self(targetHz: rate, elapsed: elapsed.isFinite ? max(0, elapsed) : 0, sent: sent, received: replies.count, changed: changed,
+                    actualHz: measured.isFinite ? measured : 0, p50MS: quantile(0.5), p95MS: quantile(0.95), p99MS: quantile(0.99), stable: stable)
     }
 }
 
@@ -98,6 +120,15 @@ struct SpeedSensorReadiness: Equatable, Sendable {
     // Keep all raw samples even when they cannot calibrate vehicle speed.
     static func gpsCalibrationCandidate(_ value: B82RideEvidence.Location) -> Bool {
         gpsFresh(value) && value.speedAccuracyMPS <= 2 && value.preciseAuthorization != false
+    }
+    // Current live reference quality, aligned with desktop strict eligibility.
+    // Historical preview/readiness functions remain readable without provenance.
+    static func gpsStrictReferenceCandidate(_ value: B82RideEvidence.Location) -> Bool {
+        guard gpsCalibrationCandidate(value), value.preciseAuthorization == true,
+              value.simulatedBySoftware == false, value.producedByAccessory == false,
+              (0...30).contains(value.horizontalAccuracyM), value.speedMPS <= 300 / 3.6 else { return false }
+        let age = value.receivedEpoch - value.sampleEpoch
+        return age >= 0 && age <= 2
     }
     // Convert the GPS sample wall-clock to an estimated boot-clock using that
     // callback's clock pair. Never interpret this as the vehicle sample time.
@@ -170,6 +201,7 @@ struct SpeedBenchmarkEvidence: Codable, Sendable, Equatable {
     var sensorExtension: SpeedSensorExtension? = nil
     var captureBuild: String? = nil
     var captureMode: String? = nil
+    var diagnosticWithoutRaw: Bool? = nil
     struct Proof: Codable, Sendable, Equatable { let linkID:UUID; let uptime:Double }
     // Last positive observation per state, scoped to the connection where it occurred.
     var proofs: [String:Proof]? = nil
@@ -181,6 +213,10 @@ struct SpeedBenchmarkEvidence: Codable, Sendable, Equatable {
     }
     var recoveredRawCounts: [String:Int]? = nil // complete raw stream object counts, not valid vehicle samples
     var recoveredSummaryScope: String? = nil
+    // Optional metadata preserves previous Codable archives. Raw stream counts
+    // must not be confused with a bounded in-memory preview.
+    var speedSummaryScope: String? = nil
+    var hasIncompleteSpeedPreview: Bool { omittedReads > 0 || omittedMotion > 0 || omittedLocations > 0 || omittedMarkers > 0 }
     var phoneOnlyAfterBLELoss: Bool? = nil
     var recoverySnapshot: Bool? = nil
     var targetRideEndUptime: Double? = nil
@@ -277,6 +313,7 @@ struct SpeedBenchmarkEvidence: Codable, Sendable, Equatable {
         }
     }
     var incomplete: Bool {
+        if diagnosticWithoutRaw == true { return true }
         if captureMode == "connectionOnly" {
             return streams?.complete != true || recoverySnapshot == true || !authVerified ||
                 !reads.contains { $0.register == captureProfile?.speedRegister && $0.result == "accepted" } ||
@@ -313,10 +350,10 @@ struct SpeedRideSummary: Codable, Sendable, Equatable {
             return Double(unique.count-1)/(last-first)
         }
         return .init(vehicleReplies: replies.count, vehicleChangedValues: zip(v,v.dropFirst()).filter { $0.0 != $0.1 }.count,
-                     vehicleMaxKPH: v.max(), vehicleActualHz: Double(replies.count)/(end-start), gpsValidSamples: Set(gps.map(\.sampleEpoch)).count,
-                     gpsMaxKPH: gps.map { $0.speedMPS * 3.6 }.max(), gpsObservedHz: observedHz(gps.map(\.sampleEpoch)),
-                     motionObservedHz: observedHz(motion.map(\.sampleUptime)),
-                     speedSourceCoverage: "compare aligned samples; GPS is not independent ground truth; a flat register does not prove saturation")
+                     vehicleMaxKPH: v.max(), vehicleActualHz: evidence.omittedReads == 0 ? Double(replies.count)/(end-start) : nil, gpsValidSamples: Set(gps.map(\.sampleEpoch)).count,
+                     gpsMaxKPH: gps.map { $0.speedMPS * 3.6 }.max(), gpsObservedHz: evidence.omittedLocations == 0 ? observedHz(gps.map(\.sampleEpoch)) : nil,
+                     motionObservedHz: evidence.omittedMotion == 0 ? observedHz(motion.map(\.sampleUptime)) : nil,
+                     speedSourceCoverage: evidence.hasIncompleteSpeedPreview ? "boundedPreviewOnly; recompute from complete raw streams" : "compare aligned samples; GPS is not independent ground truth; a flat register does not prove saturation")
     }
 }
 
@@ -360,7 +397,7 @@ struct SpeedEvidenceQuality: Codable, Sendable, Equatable {
         // Conservative calibration readiness, not a certification. Raw partial
         // evidence is still exportable and useful for fault investigation.
         let coverageQuality = SpeedCoverage.calculate(e)
-        let usable = coverageQuality?.calibrationCoverageOK == true && duration >= 30 && fraction >= 0.95 && coverage >= duration*0.8 && uniqueGPS >= 10 && (hz ?? 0) >= 40 && discontinuities == 0 && e.locationAuthorization == "precise" && (e.rideSummary?.vehicleChangedValues ?? 0) > 0
+        let usable = !e.hasIncompleteSpeedPreview && coverageQuality?.calibrationCoverageOK == true && duration >= 30 && fraction >= 0.95 && coverage >= duration*0.8 && uniqueGPS >= 10 && (hz ?? 0) >= 40 && discontinuities == 0 && e.locationAuthorization == "precise" && (e.rideSummary?.vehicleChangedValues ?? 0) > 0
         return .init(rideSeconds: duration, speedRequests: reads.count, speedReplies: good.count, speedReplyFraction: fraction,
                      maxSpeedGapMS: maxGap(receipts), gpsFreshUnique: uniqueGPS, gpsStaleOrInvalid: locations.count-uniqueGPS,
                      imuFreshUnique: imu.count, imuActualHz: hz, imuMaxGapMS: maxGap(imu), clockDiscontinuities: discontinuities,
@@ -415,7 +452,7 @@ struct SpeedCoverage: Codable, Equatable, Sendable {
             sample.stage.hasPrefix("rate-") && sample.register == e.captureProfile?.speedRegister && sample.result == "accepted" && (sample.value ?? 0) > 2
         }.count
         let gapsOK = (s ?? Double.infinity) <= 1500 && (g ?? Double.infinity) <= 5000 && (m ?? Double.infinity) <= 500
-        let coverageOK = duration >= 30 && gapsOK && sm >= 5 && gm >= 3 && calibrationGPS.count >= 10 && e.phoneOnlyAfterBLELoss != true
+        let coverageOK = !e.hasIncompleteSpeedPreview && duration >= 30 && gapsOK && sm >= 5 && gm >= 3 && calibrationGPS.count >= 10 && e.phoneOnlyAfterBLELoss != true
         return Self(rideSeconds: duration, speedMaxGapMS: s, gpsMaxGapMS: g, imuMaxGapMS: m,
                     speedMovingSamples: sm, gpsMovingSamples: gm, powerReplies: powerReplies,
                     gpsCalibrationSamples: calibrationGPS.count, gpsAccuracyP95MPS: p95Accuracy,
@@ -440,6 +477,7 @@ extension SpeedBenchmarkEvidence {
     mutating func closeEvidence(at uptime: Double, epoch: Double, reason: String, recovery: Bool = false) {
         endUptime = uptime; endEpoch = epoch; stopReason = reason
         recoverySnapshot = recovery ? true : nil
+        speedSummaryScope = hasIncompleteSpeedPreview ? "boundedPreviewOnlyUseRawStreams" : "retainedPreviewNotPhysicalGroundTruth"
         rideSummary = SpeedRideSummary.calculate(self)
         coverage = SpeedCoverage.calculate(self)
         quality = SpeedEvidenceQuality.calculate(self)
@@ -490,7 +528,7 @@ struct SpeedLiveAccumulator: Sendable {
         }
     }
     func snapshot(now: Double, freshFor: Double, active: Bool, unavailable: Bool = false) -> SpeedLiveSignal {
-        let recent = receipts.filter { now >= $0 && now - $0 <= 5 }.sorted()
+        let recent = Set(receipts.filter { now >= $0 && now - $0 <= 5 }).sorted()
         let hz: Double? = recent.count >= 2 && recent.last! > recent.first! ? Double(recent.count-1)/(recent.last!-recent.first!) : nil
         let fresh = lastValid.map { now - $0 >= -0.1 && now - $0 <= freshFor } == true && lastReceipt.map { now - $0 >= 0 && now - $0 <= freshFor } == true
         let state: SpeedLiveSignal.State
@@ -528,11 +566,11 @@ struct SpeedFinalCounts: Equatable, Sendable {
     let power: Int
     static func calculate(_ e: SpeedBenchmarkEvidence) -> Self {
         if e.rideSummary != nil, let q = e.quality {
-            return .init(scope: "骑行有效记录", vehicle: q.speedReplies,
+            return .init(scope: e.hasIncompleteSpeedPreview ? "骑行摘要（部分样本，完整统计请分析 ZIP）" : "骑行有效记录", vehicle: q.speedReplies,
                          gps: e.coverage?.gpsCalibrationSamples ?? q.gpsFreshUnique,
                          imu: q.imuFreshUnique, power: e.coverage?.powerReplies ?? 0)
         }
-        return .init(scope: "连接 / 停车有效记录（未完成骑行）",
+        return .init(scope: e.hasIncompleteSpeedPreview ? "连接 / 停车摘要（部分样本）" : "连接 / 停车有效记录（未完成骑行）",
                      vehicle: e.reads.filter { $0.register == e.captureProfile?.speedRegister && $0.result == "accepted" && $0.value != nil }.count,
                      gps: Set(e.locations.filter { SpeedSensorReadiness.gpsCalibrationCandidate($0) }.map(\.sampleEpoch)).count,
                      imu: Set(e.motion.filter { SpeedSensorReadiness.imuFresh($0) }.map(\.sampleUptime)).count,
@@ -545,5 +583,60 @@ enum SpeedCaptureSchema {
     static func validBuild(_ value: String) -> Bool {
         guard !value.isEmpty, value.utf8.count <= 64 else { return false }
         return value.range(of: #"^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}-B[0-9]{1,9}$"#, options:.regularExpression) != nil
+    }
+}
+
+
+/// Public-share representation is built from an allowlist, never a filtered
+/// raw JSON object. Counts are from bounded report preview, not full raw streams.
+struct SpeedPublicDiagnostic: Codable, Sendable, Equatable {
+    let schema: String
+    let exporter: String
+    let outcome: String
+    let authenticationConfirmed: Bool
+    let durableReuseObserved: Bool
+    let previewCounts: [String: Int]
+    let stageCounts: [String: Int]
+    let omittedPreview: Bool
+    let diagnosticWithoutRaw: Bool
+    let transportCounts: [String: Int]
+    let firstMilestoneOffsetSeconds: [String: Int]
+    init(report: SpeedBenchmarkEvidence) {
+        schema = "TracePublicDiagnostic-v1"; exporter = "0.9.80-B108"
+        let reasons: Set<String> = ["pairTimeout", "pairWriteBlocked", "pConfirmTimeout", "pairSendFailed", "ownerDecisionTimeout", "ownerDecisionRequired", "pendingCandidateMissing", "authenticationUnconfirmed", "authenticationRejected", "authNotSubmitted", "storedAuthorizationUnconfirmed", "recoveryAuthUnavailable", "systemPairingRemoved", "identityMismatch", "identityStoreUnavailable", "keychainWriteFailed", "unsupportedProfile", "preTimeout", "notFound", "connectTimeout", "streamSetupFailed", "streamStorageFailure", "streamAdmissionFailure", "streamReadinessFailed", "bluetoothUnavailable", "radioUnavailable", "preWriteBlocked", "authWriteBlocked", "writeFailed", "handshakeSendFailed", "handshakeError", "keychainOrPre", "identitySaveFailed", "connectFailed", "disconnected", "discoveryTimeout", "serviceMissing", "characteristicMissing", "subscriptionFailed", "servicesChanged", "previousDisconnectPending", "radioReset", "transportOverload", "lifecycleWriteFailed", "profileUnconfirmed", "identityMissing", "completed", "operatorStopped", "background", "viewLeft"]
+        outcome = report.stopReason.flatMap { reasons.contains($0) ? $0 : nil } ?? "other"
+        authenticationConfirmed = report.authVerified
+        durableReuseObserved = report.proofs?["durableReuseVerified"] != nil
+        previewCounts = ["reads": report.reads.count, "motion": report.motion.count, "locations": report.locations.count, "reconnects": max(0, report.reconnects ?? 0)]
+        let kinds: Set<String> = ["preAttempt", "preReply", "authTransmission", "auth", "pairRequest", "pairRequestSubmitted", "pairReply", "setupRecoveryAvailable", "systemPairingRemoved", "handshakeWriteCompleted", "handshakeTransportBlocked", "vehicleProtocolResponse", "linkRecovery"]
+        var counts: [String: Int] = [:]
+        for item in report.markers where kinds.contains(item.kind) { counts[item.kind, default: 0] += 1 }
+        stageCounts = counts
+        omittedPreview = report.hasIncompleteSpeedPreview
+        diagnosticWithoutRaw = report.diagnosticWithoutRaw == true
+        // Only fixed event names and known stage prefixes; never copy free-form
+        // text, identifiers, absolute timestamps, or payloads into public output.
+        var tx: [String:Int] = [:]
+        var offsets: [String:Int] = [:]
+        for item in report.markers {
+            if item.kind == "handshakeWriteCompleted" {
+                for stage in ["PRE", "SET", "AUTH"] where item.detail.uppercased().hasPrefix("STAGE=\(stage);") {
+                    tx[stage + "Completed",default:0] += 1
+                    if item.detail.contains("acknowledged=true") { tx[stage + "Acknowledged",default:0] += 1 }
+                }
+            } else if item.kind == "handshakeTransportBlocked" { tx["blocked",default:0] += 1 }
+            else if item.kind == "pairRequestSubmitted" { tx["SETSubmitted",default:0] += 1 }
+            let relative = item.uptime - report.startUptime
+            if ["preReply", "pairReply", "vehicleProtocolResponse"].contains(item.kind), offsets[item.kind] == nil,
+               relative.isFinite, relative >= 0, relative <= 86400 {
+                offsets[item.kind] = Int(relative.rounded(.down))
+            }
+        }
+        transportCounts = tx
+        firstMilestoneOffsetSeconds = offsets
+    }
+    func json() throws -> String {
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return String(decoding: try encoder.encode(self), as: UTF8.self)
     }
 }

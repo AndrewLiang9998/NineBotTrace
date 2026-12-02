@@ -9,7 +9,7 @@ struct TraceProjectIdentity: Codable, Sendable, Equatable {
     let version: String
     let build: String
     static let current = TraceProjectIdentity(project: "NineBotTrace", maintainer: "AndrewLiang9998",
-        repository: "https://github.com/AndrewLiang9998/NineBotTrace", version: "0.9.69", build: "97")
+        repository: "https://github.com/AndrewLiang9998/NineBotTrace", version: "0.9.80", build: "108")
     var displayVersion: String { version + " / B" + build }
     var citation: String { project + " · " + maintainer + " · " + displayVersion + " · " + repository }
 }
@@ -678,4 +678,154 @@ struct StudioBatchChecklist: Encodable, Sendable {
     let steps: [Step]
     let physicalKeyConfirmed = false
     let associationPolicy = "manual_checklist_local_snapshot_candidates_not_device_or_session_proof"
+}
+
+// Explicit local deletion, separate from the export selection. Never delete a
+// directory recursively: a confirmed group contains only inventoried originals.
+extension EvidenceCatalog {
+    struct DeletionGroup: Identifiable, Equatable, Sendable {
+        let id: String
+        let records: [Record]
+        let protectedReason: String?
+        var representative: Record {
+            records.first { $0.category == "speedBenchmark" || $0.category == "wizard" || $0.category == "localCapture" }
+                ?? records.first { !EvidenceCatalog.isAuxiliary($0) } ?? records[0]
+        }
+        var bytes: Int64 { records.reduce(0) { $0 + max(0, $1.bytes) } }
+    }
+    struct DeletionResult: Sendable {
+        var deletedFiles = 0
+        var deletedBytes: Int64 = 0
+        var deletedGroups = 0
+        var failures: [String] = []
+    }
+    static var managementLimits: Limits {
+        var limits = Limits(); limits.maxRecords = 100_000; limits.maxDirectoryEntries = 1_000_000
+        return limits
+    }
+    // Only generated ZIP names are added for management. The export catalogue
+    // still excludes PreparedExports-v1, so archives cannot recursively export themselves.
+    static func isPreparedCopyPath(_ relative: String) -> Bool {
+        let parts = relative.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts[0] == "PreparedExports-v1" else { return false }
+        let name = String(parts[1])
+        if name == "NineBotTrace-Evidence.zip" || name == "NineBotTrace-Evidence.zip.rebuild-needed" { return true }
+        if name.hasPrefix("NineBotTrace-"), name.hasSuffix(".zip"),
+           let id = UUID(uuidString: String(name.dropFirst("NineBotTrace-".count).dropLast(4))) { return name == "NineBotTrace-" + id.uuidString + ".zip" }
+        return false
+    }
+    static func managementInventory(applicationSupport: URL) throws -> Inventory {
+        var inventory = try scan(applicationSupport: applicationSupport, limits: managementLimits)
+        guard FileManager.default.fileExists(atPath: applicationSupport.path) else { return inventory }
+        let root = try EvidenceFileIO.canonicalDirectory(applicationSupport)
+        let directory = root.appendingPathComponent("PreparedExports-v1", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: directory.path) else { return inventory }
+        do {
+            try EvidenceFileIO.validateDirectory(directory)
+            let files = try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
+            for name in files {
+                try Task.checkCancellation()
+                let path = "PreparedExports-v1/" + name
+                guard isPreparedCopyPath(path) else { continue }
+                if inventory.records.count >= managementLimits.maxRecords { inventory.omittedRecords += 1; break }
+                do {
+                    let snap = try EvidenceFileIO.managementSnapshot(path, root: root)
+                    inventory.records.append(Record(source: "PreparedExports-v1", category: "preparedCopy", relativePath: path, name: name,
+                        bytes: snap.bytes, modifiedEpoch: snap.modifiedEpoch, parseStatus: "originalOnly", incomplete: false,
+                        notes: ["Generated ZIP copy; not an independent capture."], snapshotToken: snap.token))
+                } catch { inventory.unreadableFiles += 1; inventory.records.append(Record(source: "PreparedExports-v1", category: "preparedCopy", relativePath: path, name: name, bytes: -1, parseStatus: "unreadable", incomplete: true, notes: ["Generated ZIP copy could not be read."])) }
+            }
+        } catch is CancellationError { throw CancellationError() }
+        catch { inventory.unreadableFiles += 1; inventory.warnings.append("Prepared ZIP directory unavailable; copies retained.") }
+        return inventory
+    }
+    private static func deletionGroupID(_ record: Record) -> String {
+        let path = record.relativePath, parts = path.split(separator: "/").map(String.init)
+        if path == "PreparedExports-v1/NineBotTrace-Evidence.zip.rebuild-needed" { return "PreparedExports-v1/NineBotTrace-Evidence.zip" }
+        if let id = speedSession(relativePath: path) { return "speed:" + id.uuidString }
+        if parts.count >= 3, parts[0] == "SpeedStreams-v2", let id = UUID(uuidString: parts[1]) { return "speed:" + id.uuidString }
+        if parts.first == "WizardDiagnostics" {
+            if parts.count == 2, let id = UUID(uuidString: String(parts[1].dropLast(5))), parts[1].hasSuffix(".json") { return "wizard:" + id.uuidString }
+            if path == "WizardDiagnostics/current.json", let id = record.wizardSessionID { return "wizard:" + id.uuidString }
+            if parts.count >= 4, parts[1] == "Originals", let id = UUID(uuidString: parts[2]) { return "wizard:" + id.uuidString }
+        }
+        if path.hasPrefix("SessionDiagnostics-v1/ride-"), path.hasSuffix(".json"),
+           let id = UUID(uuidString: String(path.dropFirst("SessionDiagnostics-v1/ride-".count).dropLast(5))) { return "wizard:" + id.uuidString }
+        if parts.count >= 3, ["NineBotTrace-LocalCaptures", "EvidenceImports-v1"].contains(parts[0]), UUID(uuidString: parts[1]) != nil {
+            return parts[0] + "/" + parts[1]
+        }
+        if path.hasSuffix(".sha256.json") { return String(path.dropLast(".sha256.json".count)) }
+        if path.hasSuffix(".import.json") { return String(path.dropLast(".import.json".count)) }
+        return path
+    }
+    static func deletionGroups(_ inventory: Inventory, root: URL, pendingSpeedIDs: Set<UUID> = [], protectedCopy: String? = nil) -> [DeletionGroup] {
+        let current = inventory.records.first { $0.relativePath == "WizardDiagnostics/current.json" }
+        let fm = FileManager.default
+        let recovery = root.appendingPathComponent("SpeedRecovery-v1", isDirectory: true)
+        let legacyRecovery = fm.fileExists(atPath: recovery.appendingPathComponent("current.json").path)
+        // A corrupt or inaccessible index remains fail-closed.
+        let legacyID = legacyRecovery ? (try? SpeedRecoveryJournal.legacy(root: root))?.id : nil
+        let unknownLegacy = legacyRecovery && legacyID == nil
+        let groups = Dictionary(grouping: inventory.records, by: deletionGroupID)
+        return groups.map { key, records in
+            let sorted = records.sorted { $0.relativePath < $1.relativePath }
+            var reason: String?
+            if inventory.omittedRecords > 0 { reason = "盘点未完整，请先刷新或在电脑备份处理。" }
+            else if sorted.contains(where: { $0.snapshotToken == nil || $0.bytes < 0 || ["changed", "unreadable"].contains($0.parseStatus) }) { reason = "存在不可核验文件，请刷新后重试。" }
+            else if sorted.contains(where: { $0.relativePath == protectedCopy }) { reason = "当前测速页正在使用的 ZIP；新建一轮或重启 App 后可删除。" }
+            else if sorted.contains(where: { $0.relativePath == "WizardDiagnostics/current.json" || $0.relativePath.hasPrefix("WizardDiagnostics/Recovery/") }) || (key.hasPrefix("wizard:") && current != nil && current?.wizardSessionID == nil) { reason = "当前轮次或恢复索引受保护；先结束并新建一轮。" }
+            else if key.hasPrefix("speed:"), let id = UUID(uuidString: String(key.dropFirst(6))),
+                    pendingSpeedIDs.contains(id) || unknownLegacy || legacyID == id || fm.fileExists(atPath: recovery.appendingPathComponent(id.uuidString + ".json").path) { reason = "待恢复或待导出的测速原件，先完成恢复。" }
+            else if sorted.contains(where: { record in
+                let name = record.relativePath.lowercased()
+                return (name.hasSuffix(".tmp") || name.hasSuffix(".partial") || name.hasSuffix(".partial.jsonl")) && (record.modifiedEpoch ?? .infinity) > Date().timeIntervalSince1970 - 86400
+            }) { reason = "可能仍在写入的临时文件，24 小时内受保护。" }
+            else if sorted.contains(where: { $0.category == "localCapture" && $0.incomplete }) { reason = "未完成或异常的旧版采集，请先结束该轮。" }
+            return DeletionGroup(id: key, records: sorted, protectedReason: reason)
+        }.sorted { ($0.records.map { $0.modifiedEpoch ?? 0 }.max() ?? 0, $0.id) > ($1.records.map { $0.modifiedEpoch ?? 0 }.max() ?? 0, $1.id) }
+    }
+    static func deleteConfirmed(_ confirmed: [DeletionGroup], applicationSupport: URL, pendingSpeedIDs: Set<UUID> = [], protectedCopy: String? = nil) throws -> DeletionResult {
+        guard !confirmed.isEmpty, Set(confirmed.map(\.id)).count == confirmed.count, confirmed.allSatisfy({ $0.protectedReason == nil }) else { throw Failure.invalidSelection }
+        let root = try EvidenceFileIO.canonicalDirectory(applicationSupport)
+        let inventory = try managementInventory(applicationSupport: root)
+        let current = Dictionary(uniqueKeysWithValues: deletionGroups(inventory, root: root, pendingSpeedIDs: pendingSpeedIDs, protectedCopy: protectedCopy).map { ($0.id, $0) })
+        var result = DeletionResult()
+        // All selected groups must still match the exact confirmed membership and
+        // identity before the first unlink. A new companion is never silently removed.
+        for group in confirmed {
+            guard let fresh = current[group.id], fresh.protectedReason == nil,
+                  fresh.records.map(\.relativePath) == group.records.map(\.relativePath),
+                  fresh.records.map(\.snapshotToken) == group.records.map(\.snapshotToken) else { throw Failure.sourceChanged }
+            for record in group.records {
+                guard let token = record.snapshotToken, try EvidenceFileIO.managementSnapshot(record.relativePath, root: root).token == token else { throw Failure.sourceChanged }
+            }
+        }
+        // If the fixed prepared archive was selected, delete it before any
+        // originals. Failure here leaves the remaining selection intact.
+        let fixedCopyID = "PreparedExports-v1/NineBotTrace-Evidence.zip"
+        let orderedGroups = confirmed.filter { $0.id == fixedCopyID } + confirmed.filter { $0.id != fixedCopyID }
+        for group in orderedGroups {
+            var directories = Set<String>()
+            do {
+                // Remove reports/manifests first: an interrupted deletion must not
+                // leave a valid-looking report claiming missing raw stream bytes.
+                let ordered = group.records.sorted { a, b in
+                    func priority(_ r: Record) -> Int { isAuxiliary(r) || r.category == "speedBenchmark" || r.category == "wizard" || r.category == "localCapture" || r.name == "Manifest.json" ? 0 : 1 }
+                    return (priority(a), a.relativePath) < (priority(b), b.relativePath)
+                }
+                for record in ordered {
+                    try EvidenceFileIO.unlinkConfirmed(record.relativePath, root: root, expected: record.snapshotToken!)
+                    result.deletedFiles += 1; result.deletedBytes += max(0, record.bytes)
+                    let parts = try EvidenceFileIO.components(record.relativePath, allowPreparedCopy: true)
+                    if parts.count > 2 { for count in 2..<parts.count { directories.insert(parts.prefix(count).joined(separator: "/")) } }
+                }
+                result.deletedGroups += 1
+            } catch {
+                result.failures.append(group.representative.name + "：" + error.localizedDescription)
+                if group.id == fixedCopyID { break } // no original deletion before clearing the selected fixed ZIP
+            }
+            for directory in directories.sorted(by: { $0.count > $1.count }) { try? EvidenceFileIO.removeEmptyRelativeDirectory(directory, root: root) }
+        }
+        return result
+    }
 }

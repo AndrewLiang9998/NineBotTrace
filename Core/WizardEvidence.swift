@@ -528,7 +528,7 @@ enum WizardSDKImportPolicy {
 }
 
 struct WizardSanitizedReport: Encodable {
-    let tool = "NineBotTrace-OneButtonWizard-0.9.69-B97"
+    let tool = "NineBotTrace-OneButtonWizard-0.9.80-B108"
     let modeClassification = "passive-observation-only"
     let timeBasis = "device-wall-clock"
     let clockValid: Bool
@@ -2107,7 +2107,7 @@ extension WizardDraft {
             && (self.operationEvidence?.consistent ?? true)
             && (step == .switchToNinebot || self.operationEvidence?.guidedKeys?.active != true)
             && (self.metadataBudget?.consistent ?? true)
-            && (self.captureBuild == nil || ["0.9.24-B52","0.9.25-B53","0.9.26-B54","0.9.27-B55","0.9.28-B56","0.9.29-B57","0.9.30-B58","0.9.31-B59","0.9.32-B60","0.9.33-B61","0.9.34-B62","0.9.35-B63","0.9.36-B64","0.9.37-B65","0.9.38-B66","0.9.39-B67","0.9.40-B68","0.9.41-B69","0.9.42-B70","0.9.43-B71","0.9.44-B72","0.9.45-B73","0.9.46-B74","0.9.47-B75","0.9.48-B76","0.9.49-B77","0.9.53-B81","0.9.54-B82","0.9.55-B83","0.9.56-B84","0.9.57-B85","0.9.58-B86","0.9.59-B87","0.9.60-B88","0.9.61-B89","0.9.62-B90","0.9.63-B91","0.9.64-B92","0.9.65-B93","0.9.66-B94","0.9.67-B95","0.9.68-B96","0.9.69-B97"].contains(self.captureBuild ?? ""))
+            && (self.captureBuild == nil || ["0.9.24-B52","0.9.25-B53","0.9.26-B54","0.9.27-B55","0.9.28-B56","0.9.29-B57","0.9.30-B58","0.9.31-B59","0.9.32-B60","0.9.33-B61","0.9.34-B62","0.9.35-B63","0.9.36-B64","0.9.37-B65","0.9.38-B66","0.9.39-B67","0.9.40-B68","0.9.41-B69","0.9.42-B70","0.9.43-B71","0.9.44-B72","0.9.45-B73","0.9.46-B74","0.9.47-B75","0.9.48-B76","0.9.49-B77","0.9.53-B81","0.9.54-B82","0.9.55-B83","0.9.56-B84","0.9.57-B85","0.9.58-B86","0.9.59-B87","0.9.60-B88","0.9.61-B89","0.9.62-B90","0.9.63-B91","0.9.64-B92","0.9.65-B93","0.9.66-B94","0.9.67-B95","0.9.68-B96","0.9.69-B97","0.9.70-B98","0.9.71-B99","0.9.72-B100","0.9.73-B101","0.9.74-B102","0.9.75-B103","0.9.76-B104","0.9.77-B105","0.9.78-B106","0.9.79-B107","0.9.80-B108"].contains(self.captureBuild ?? ""))
             && (self.bleBroadcastStats?.consistent ?? true)
             && (self.buttonOnly != true || (self.operationEvidence.map { $0.foregroundCallbacks == 0 && $0.backgroundCallbacks == 0 && $0.foregroundScanStarts == 0 && $0.backgroundScanStarts == 0 && $0.activityObservation == nil } ?? true))
             // The operation monitor does not exist until the baseline has been saved.
